@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#19272b">
+    <title>First Lift — Wengen to Männlichen</title>
+    <link rel="icon" type="image/svg+xml" href="./lift.svg">
+    <link id="font-license" rel="license" title="Inter font license">
+    <link rel="stylesheet" href="./src/style.css">
+  </head>
+  <body data-state="loading">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 4.7c0-1.4 1.5-2.3 2.8-1.6l13 7.3c1.3.7 1.3 2.5 0 3.2l-13 7.3C6.5 21.6 5 20.7 5 19.3Z"/></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8.5 5v14m7-14v14"/></symbol>
+      <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13"/></symbol>
+      <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16.5 9.5l5 5m0-5-5 5"/></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+      <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+      <symbol id="keyboard" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M5.5 9h.1m4.2 0h.1m4.2 0h.1m4.2 0h.1m-13 3h.1m4.2 0h.1m4.2 0h.1m4.2 0h.1M8 15h8"/></symbol>
+      <symbol id="camera" viewBox="0 0 24 24"><path d="M4 6.8h3l1.7-2.5h6.6L17 6.8h3a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13.3" r="4.1"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+      <symbol id="mountain" viewBox="0 0 24 24"><path d="M2 19 10 5l8 14H2Zm12-8 2-3 6 11h-4M7 11l2 1 2-1 3 1"/></symbol>
+      <symbol id="gondola" viewBox="0 0 32 32"><path d="m1 10 30-8m-20 7 10-2.6M16 8v6M7 26V17a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3Zm0-3h18m-12-9v9m6-9v9"/></symbol>
+    </svg>
+    <main>
+      <canvas id="scene" aria-label="View from inside the Wengen–Männlichen cable car. Drag to look around and use WASD to walk."></canvas>
+      <div id="boot" role="status">
+        <svg><use href="#gondola"/></svg>
+        <span id="load-message">Preparing the ride</span>
+        <progress max="1" value="0"></progress>
+        <button class="pill" id="retry" hidden>Reload</button>
+        <noscript>First Lift requires JavaScript and WebGL 2.</noscript>
+      </div>
+      <div id="overlay">
+        <header>
+          <div class="location"><span class="flag" aria-hidden="true"></span>Bernese Oberland<span class="country">, Switzerland</span></div>
+          <div class="instruments riding">
+            <svg><use href="#mountain"/></svg><span id="altitude"></span>
+          </div>
+          <div class="actions">
+            <button class="circle riding help" title="Controls (?)" aria-label="Controls"><svg><use href="#keyboard"/></svg></button>
+            <button class="circle" id="audio" title="Mute sound (M)" aria-label="Mute sound"><svg><use href="#sound"/></svg></button>
+            <button class="circle" id="fullscreen" title="Full screen (F)" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
+          </div>
+        </header>
+        <section id="welcome">
+          <h1>First Lift</h1>
+          <p class="route">Wengen <svg viewBox="0 0 40 20" aria-label="to"><path d="M1 10h36m-8-8 8 8-8 8"/></svg> Männlichen</p>
+          <div class="buttons">
+            <button class="pill primary" id="start"><svg><use href="#play"/></svg>Start ride<span class="length">1 min</span></button>
+            <button class="pill help"><svg><use href="#keyboard"/></svg>Controls</button>
+          </div>
+        </section>
+        <section id="finish">
+          <p class="eyebrow">End of the one-minute ride</p>
+          <h2>Above Wengen</h2>
+          <div class="buttons">
+            <button class="pill primary" id="replay"><svg><use href="#play"/></svg>Ride again</button>
+            <button class="pill" id="return">Back to start</button>
+          </div>
+        </section>
+        <div id="journey" class="riding">
+          <div class="playback">
+            <button id="toggle" aria-label="Pause ride" title="Pause ride (P)"><svg><use href="#pause"/></svg></button>
+            <div class="timeline"><div id="elapsed"></div></div>
+            <span id="time">1:00</span>
+          </div>
+          <p id="hint">Drag to look <span></span> WASD to walk</p>
+          <button id="camera-on" class="pill"><svg><use href="#camera"/></svg>Camera <kbd>C</kbd></button>
+        </div>
+        <div id="finder">
+          <div class="grid"></div>
+          <button class="circle" id="freeze" aria-label="Pause ride" title="Pause ride (P)"><svg><use href="#pause"/></svg></button>
+          <button class="circle" id="camera-off" aria-label="Close camera" title="Close camera (Esc)"><svg><use href="#close"/></svg></button>
+          <div class="camera-tools">
+            <div class="zoom">
+              <button id="minus" aria-label="Zoom out">&minus;</button>
+              <output id="zoom">1.0&times;</output>
+              <button id="plus" aria-label="Zoom in">+</button>
+            </div>
+            <button id="shutter" title="Take photo (Space)" aria-label="Take photo"></button>
+          </div>
+        </div>
+        <button id="album" aria-label="View photos" title="View photos" hidden>
+          <img alt=""><span></span>
+        </button>
+      </div>
+      <small class="credit">©swisstopo</small>
+      <div id="notice" role="status"></div>
+    </main>
+    <dialog id="controls" aria-labelledby="control-title">
+      <button class="circle close" aria-label="Close controls"><svg><use href="#close"/></svg></button>
+      <h2 id="control-title">Controls</h2>
+      <p>One minute midway up the Wengen–Männlichen cableway. Explore the cabin or just enjoy the view.</p>
+      <dl>
+        <div><dt>Look around</dt><dd>Drag or arrow keys</dd></div>
+        <div><dt>Walk in the cabin</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
+        <div><dt>Open / close camera</dt><dd><kbd>C</kbd></dd></div>
+        <div><dt>Zoom in camera</dt><dd>Scroll or <kbd>+</kbd><kbd>&minus;</kbd></dd></div>
+        <div><dt>Take photo</dt><dd><kbd>Space</kbd></dd></div>
+        <div><dt>Pause / resume ride</dt><dd><kbd>P</kbd></dd></div>
+        <div><dt>Hide / show display</dt><dd><kbd>H</kbd></dd></div>
+        <div><dt>Sound / full screen</dt><dd><kbd>M</kbd><kbd>F</kbd></dd></div>
+      </dl>
+      <small>Terrain, imagery &amp; buildings ©swisstopo. Route: Swiss Federal Office of Transport. Sky &amp; rock: Greg Zaal, Jarod Guest &amp; Amal Kumar, Poly Haven.</small>
+    </dialog>
+    <dialog id="photos" aria-labelledby="album-title">
+      <button class="circle close" aria-label="Close photos"><svg><use href="#close"/></svg></button>
+      <h2 id="album-title">Ride photos</h2>
+      <p>Save your favorites before closing this tab.</p>
+      <img id="print" alt="Your photo from the ride">
+      <div class="photo-actions">
+        <button id="previous" class="circle" aria-label="Previous photo"><svg><use href="#arrow"/></svg></button>
+        <span id="count"></span>
+        <button id="next" class="circle" aria-label="Next photo"><svg><use href="#arrow"/></svg></button>
+        <a id="download" class="primary pill" download><svg><use href="#save"/></svg>Save photo</a>
+      </div>
+    </dialog>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
