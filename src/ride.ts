@@ -165,7 +165,9 @@ export class Ride {
 
   // Leave the menu, paused scene and camera at full detail. Only reduce the
   // live city buffer after sustained slow frames, never after a single stall.
-  setMotion(active: boolean) {
+  setMotion(playing: boolean, viewfinder: boolean) {
+    this.passenger.setViewfinder(viewfinder)
+    const active = playing && !viewfinder
     if (!this.city || this.motion === active) return
     this.motion = active
     this.sampleSeconds = this.sampleFrames = 0
@@ -302,7 +304,7 @@ export class Ride {
     const time = sway ? trip.clock : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
     this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds)
-    this.passenger.setDoorOpening(trip.doors)
+    this.passenger.setDoorOpening(trip)
     if (this.stations) {
       this.stations.group.visible = !trip.quick
       if (!trip.quick) this.stations.update(trip, sway)

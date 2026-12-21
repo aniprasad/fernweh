@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { cableSpacing as CABLE_HALF_X, hangerHeight as BOGIE_Y } from './lift';
+import type { Journey } from './journey';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   getInteriorTextures,
@@ -22,6 +23,12 @@ const SILL_Y = 0.64;
 const GLASS_BOT_Y = 0.675;
 const GLASS_TOP_Y = 2.33;
 const HANDRAIL_Y = 0.85;
+const RAIL_W = IN_W - 0.13;
+const RAIL_L = IN_L - 0.13;
+const RAIL_BEND = 0.095;
+const RAIL_RADIUS = 0.016;
+const END_MOUNTS = [0.42, 1.25];
+const SIDE_MOUNTS = [1.35, 2.22];
 
 const END_WIN_HALF_X = 1.54;
 const DOOR_HALF_Z = 0.84;
@@ -533,7 +540,7 @@ function addRailStandoffMount(
 ): void {
   // Baseplate mounted to lower dado/sill step, rising gracefully with angled neck & rail collar
   const sillInner = wallAxis === 'x' ? IN_W - 0.04 : IN_L - 0.04;
-  const railCoord = wallAxis === 'x' ? IN_W - 0.13 : IN_L - 0.13;
+  const railCoord = wallAxis === 'x' ? RAIL_W : RAIL_L;
   const inward = -wallSign; // Points into cabin
 
   const toWorld = (across: number, y: number, along: number): [number, number, number] =>
@@ -597,12 +604,11 @@ interface PassengerMaterials extends SharedMaterials, LiveryMaterials {
   dadoComposite: THREE.MeshStandardMaterial;
   warmBrushedMount: THREE.MeshStandardMaterial;
   floorRubber: THREE.MeshStandardMaterial;
-  interiorGlass: THREE.ShaderMaterial;
   passengerExteriorGlass: THREE.MeshPhysicalMaterial;
   routePlaque: THREE.MeshStandardMaterial;
   intercomPanel: THREE.MeshStandardMaterial;
   doorDecal: THREE.MeshBasicMaterial;
-  statusGreenLed: THREE.MeshBasicMaterial;
+  doorIndicator: THREE.MeshBasicMaterial;
 }
 
 interface PassingMaterials extends SharedMaterials, LiveryMaterials {
@@ -753,32 +759,99 @@ function getLiveryMaterials(carNumber: 1 | 2, city: boolean): LiveryMaterials {
   return mats;
 }
 
-// Subtle view-dependent reflection of the cabin interior and opposite sky without extra passes.
-function glazing(city: boolean, blueHour: THREE.IUniform<boolean>, leafOffset = new THREE.Vector3()) {
-  return new THREE.ShaderMaterial({
+// All panes look back into the same cabin, including the moving door leaves.
+function glazing(city: boolean, blueHour: THREE.IUniform<boolean>) {
+  const offset = new THREE.Vector2();
+  const glare = { value: 1 };
+  const pane = (leaf: -1 | 0 | 1 = 0) => new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
-      uLeafOffset: { value: leafOffset }, blueHour,
+      uDoor: { value: offset }, uLeaf: { value: leaf }, blueHour, glare,
     },
     vertexShader: `
-      uniform vec3 uLeafOffset;
+      uniform vec2 uDoor;
+      uniform float uLeaf;
       varying vec3 vLocal, vPane, vInward, vSight, vWorldSight, vWorldNormal;
       void main() {
         vLocal = position;
-        vPane = position + uLeafOffset;
+        vPane = position + vec3(uDoor.x * abs(uLeaf), 0., uDoor.y * uLeaf);
         vInward = normal;
-        mat3 rot = mat3(modelMatrix);
-        vec3 worldPos = (modelMatrix * vec4(position, 1.)).xyz;
-        vWorldSight = worldPos - cameraPosition;
-        vSight = vWorldSight * rot;
-        vWorldNormal = rot * normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+        vec4 view = modelViewMatrix * vec4(position, 1.);
+        vSight = view.xyz * mat3(modelViewMatrix);
+        vWorldSight = mat3(modelMatrix) * vSight;
+        vWorldNormal = mat3(modelMatrix) * normal;
+        gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `
       const vec3 sunDir = normalize(vec3(${city ? '-.86, .68, -.42' : '9., 11., 5.'}));
       uniform bool blueHour;
+      uniform vec2 uDoor;
+      uniform float glare;
       varying vec3 vLocal, vPane, vInward, vSight, vWorldSight, vWorldNormal;
+
+      const vec2 railSize = vec2(${RAIL_W.toFixed(3)}, ${RAIL_L.toFixed(3)});
+      float mountGap(float along, float side) {
+        vec2 pins = mix(vec2(${END_MOUNTS.join(', ')}), vec2(${SIDE_MOUNTS.join(', ')}), side);
+        vec2 d = abs(pins - along);
+        return min(d.x, d.y);
+      }
+
+      float bracket(vec3 ray, float t, float side, float blur) {
+        vec3 p = vPane + ray * t;
+        float gap = mountGap(mix(abs(p.x), abs(p.z), side), side);
+        float radius = .012 + .012 * (1. - smoothstep(.652, .676, p.y));
+        return (1. - smoothstep(radius - blur, radius + blur, gap))
+          * smoothstep(.64, .662, p.y) * (1. - smoothstep(.82, .85, p.y));
+      }
+
+      // Intersect at rail height, not at the far wall. One rounded footprint
+      // catches the nearby rail, its return around the corner and the far rail.
+      vec2 railReflection(vec3 ray, vec3 n, float pixel) {
+        if (ray.y > -.04) return vec2(0.);
+        float t = (vPane.y - ${HANDRAIL_Y}) / -ray.y;
+        if (t > 7.) return vec2(0.);
+        vec2 p = vPane.xz + t * ray.xz;
+        vec2 q = abs(p) - railSize;
+        vec2 bend = max(q + ${RAIL_BEND}, 0.);
+        float side = step(q.y, q.x);
+        vec2 normal = length(bend) > 0. ? normalize(bend) : vec2(side, 1. - side);
+        float dist = length(bend) + min(max(q.x, q.y) + ${RAIL_BEND}, 0.) - ${RAIL_BEND};
+        float along = mix(abs(p.x), abs(p.y), side);
+        float radius = ${RAIL_RADIUS} + .006 * (1. - smoothstep(.012, .027, mountGap(along, side)));
+        float visible = step(0., t);
+        if (side > .5 && along < .88) {
+          bool sliding = p.x < 0.;
+          float handle = along - (sliding ? uDoor.y : 0.);
+          visible *= step(.10, handle) * step(handle, .78);
+          dist = abs(p.x) - (sliding ? 1.85 - uDoor.x : 1.715);
+          radius = sliding ? .009 : .015;
+        }
+        // Project the tube cross-section perpendicular to the reflected ray.
+        vec2 outward = normal * sign(p);
+        float slope = dot(ray.xz, outward);
+        float h = dist * -ray.y * (slope < 0. ? -1. : 1.) * inversesqrt(slope*slope + ray.y*ray.y);
+        float blur = .0025 + pixel * (length(vSight) + t);
+        float tube = visible * (1. - smoothstep(radius - blur, radius + blur, abs(h)));
+        float shine = 1. - smoothstep(0., radius * .54 + blur, abs(h - radius * .43));
+        vec2 towardLamp = -p * inversesqrt(2.89 + dot(p, p));
+        float axial = dot(vec2(-outward.y, outward.x), towardLamp - ray.xz);
+        shine *= 1. - .54 * smoothstep(.04, .76, abs(axial));
+
+        // The standoffs lean out from the rail to the sill on both sides.
+        vec2 extent = railSize + .40 * (${HANDRAIL_Y} - vPane.y);
+        float here = dot(abs(n.xz), abs(vPane.xz) - extent) / (dot(n, ray) - .40 * ray.y);
+        vec2 farT = (extent - sign(ray.xz) * vPane.xz) / max(abs(ray.xz) + .40 * ray.y, .001);
+        float post = max(.80 * bracket(ray, here, abs(n.x), blur),
+                         .56 * bracket(ray, min(farT.x, farT.y), step(farT.x, farT.y), blur));
+        return post > tube ? vec2(post, .54) : vec2(tube, shine);
+      }
+
+      float strip(vec2 p) {
+        return (1. - smoothstep(.024, .049, abs(abs(p.x) - 1.06)))
+             * (1. - smoothstep(2.28, 2.34, abs(p.y)));
+      }
+
       void main() {
         vec3 n = normalize(vInward);
         vec3 eye = normalize(vSight);
@@ -800,14 +873,15 @@ function glazing(city: boolean, blueHour: THREE.IUniform<boolean>, leafOffset = 
         float hitFloor = hitY * (1. - step(0., ray.y));
         float hitX = (1. - hitY) * step(tBox.x, tBox.z);
 
-        // Opposite wall openings, pillars, door stiles, sill bead and brushed handrail.
+        // Opposite wall openings, pillars, moving door stiles and sill bead.
         float winBand = smoothstep(.64, .70, hit.y) * (1. - smoothstep(2.30, 2.36, hit.y));
         float endOpen = 1. - smoothstep(1.50, 1.58, abs(hit.x));
+        float parting = hit.x < 0. ? uDoor.y : 0.;
         float sideOpen = (1. - smoothstep(2.50, 2.58, abs(hit.z)))
           * smoothstep(.045, .105, abs(abs(hit.z) - .90))
-          * smoothstep(.022, .062, abs(hit.z));
+          * smoothstep(.022, .062, abs(abs(hit.z) - parting));
         float oppWindow = (1. - hitY) * winBand * mix(endOpen, sideOpen, hitX);
-        float handrail = (1. - hitY) * (1. - smoothstep(.012, .036, abs(hit.y - .85)));
+        vec2 rail = railReflection(ray, n, .45 * length(fwidth(eye)));
         float sillBead = (1. - hitY) * (1. - smoothstep(.010, .032, abs(hit.y - .64)))
           * (1. - hitX * (1. - smoothstep(.80, .86, abs(hit.z))));
 
@@ -817,18 +891,19 @@ function glazing(city: boolean, blueHour: THREE.IUniform<boolean>, leafOffset = 
         outsideRefl += vec3(1., .95, .85) * (.38 * pow(max(dot(wRay, sunDir), 0.), 10.));
         if (blueHour) outsideRefl = mix(vec3(.09,.11,.18),vec3(.22,.29,.5),smoothstep(-.13,.27,wRay.y));
 
-        // Acoustic ceiling cassettes & warm overhead linear LED strips (x = +/-1.06, |z| < 2.31).
-        float ledBand = (1. - smoothstep(.022, .075, abs(abs(hit.x) - 1.06)))
-          * (1. - smoothstep(2.24, 2.36, abs(hit.z)));
+        // The outer surface of the double glazing returns a softer second image.
+        float ledBand = strip(hit.xz) + .24 * strip(hit.xz - .05 * n.xz);
         float ceilRib = 1. - smoothstep(.018, .05, abs(mod(hit.z + .45, .9) - .45));
-        vec3 ceilCol = mix(vec3(.42, .44, .46), vec3(.22, .24, .26), ceilRib * .45);
-        ceilCol = mix(ceilCol, vec3(1., .97, .90), ledBand * .88);
+        ledBand *= 1. - .74 * ceilRib;
+        vec3 ceilCol = blueHour ? vec3(.58, .49, .38) : vec3(.42, .44, .46);
+        ceilCol = mix(ceilCol * (1. - .64 * ceilRib), vec3(1., .90, .73), min(ledBand, 1.));
 
         vec3 wallCol = mix(vec3(.13, .15, .17), outsideRefl, oppWindow);
         wallCol = mix(wallCol, vec3(.54, .50, .46), sillBead * .48);
-        wallCol = mix(wallCol, vec3(.84, .86, .88), handrail * .72);
         vec3 refl = mix(wallCol, ceilCol, hitCeil);
         refl = mix(refl, vec3(.09, .10, .11), hitFloor);
+        vec3 metal = mix(vec3(.34, .39, .46), blueHour ? vec3(1., .87, .68) : vec3(.96, .98, 1.), rail.y);
+        refl = mix(refl, metal, rail.x);
         refl = mix(refl, refl * vec3(.95, .99, 1.), .30);
 
         float grazing = 1. - ndv;
@@ -846,22 +921,29 @@ function glazing(city: boolean, blueHour: THREE.IUniform<boolean>, leafOffset = 
         float edge = 1. - smoothstep(.006, .028, min(dx, dy));
 
         float reflAlpha = fresnel * (.35 + .65 * smoothstep(.10, .82, luma)) + sunGlint * .04;
-        if (blueHour) reflAlpha += hitCeil*ledBand*.105+handrail*.022;
+        float room = smoothstep(.25, 1.8, length(vSight) * ndv);
+        float interior = (blueHour ? .12 : .034) * (.62 + .38 * room + .45 * grazing);
+        reflAlpha += interior * (hitCeil * (.25 + ledBand * 1.18) + rail.x * (.55 + .86 * rail.y));
+        reflAlpha *= glare;
         vec3 finalCol = mix(refl, vec3(.045, .052, .058), edge);
         float finalAlpha = max(reflAlpha * (1. - .65 * edge), .30 * edge);
         gl_FragColor = vec4(finalCol, clamp(finalAlpha, 0., .34));
       }`,
   });
+  return { pane, offset, glare };
 }
 
-function getPassengerMaterials(city: boolean, blueHour: THREE.IUniform<boolean>): PassengerMaterials {
+function getPassengerMaterials(city: boolean): PassengerMaterials {
   const shared = getSharedMaterials();
+  const frame = shared.anthraciteFrame.clone();
+  frame.roughness = .76;
   const sTex = getSharedTextures();
   const iTex = getInteriorTextures(city);
   const livery = getLiveryMaterials(1, city);
   return {
     ...shared,
     ...livery,
+    anthraciteFrame: frame,
     dadoComposite: new THREE.MeshStandardMaterial({
       color: city ? 0x254457 : 0x393e45,
       metalness: 0.12,
@@ -886,7 +968,6 @@ function getPassengerMaterials(city: boolean, blueHour: THREE.IUniform<boolean>)
       metalness: 0.06,
       envMapIntensity: 0.45,
     }),
-    interiorGlass: glazing(city, blueHour),
     // Outward-facing reflective glass (backface-culled from inside so valley vistas stay clear).
     passengerExteriorGlass: new THREE.MeshPhysicalMaterial({
       color: 0x23313d,
@@ -923,7 +1004,7 @@ function getPassengerMaterials(city: boolean, blueHour: THREE.IUniform<boolean>)
       polygonOffset: true,
       polygonOffsetFactor: -2,
     }),
-    statusGreenLed: new THREE.MeshBasicMaterial({
+    doorIndicator: new THREE.MeshBasicMaterial({
       color: 0x52c878,
     }),
   };
@@ -1160,7 +1241,7 @@ function addRoofCrownAndBalcony(
 function buildMovingDoorLeaf(
   mats: PassengerMaterials,
   leafSign: 1 | -1,
-  innerGlass: THREE.Material = mats.interiorGlass,
+  innerGlass: THREE.Material,
 ): THREE.Group {
   const leaf = new THREE.Group();
   leaf.name = leafSign < 0 ? 'PlayerDoorLeafNegZ' : 'PlayerDoorLeafPosZ';
@@ -1266,6 +1347,7 @@ function buildMovingDoorLeaf(
 function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: THREE.IUniform<boolean>) {
   const root = new THREE.Group();
   root.name = city ? 'EastRiverPassenger' : 'WengenCabinPassenger';
+  const glass = glazing(city, blueHour);
 
   const frameB = new GeometryBucket();
   const dadoB = new GeometryBucket();
@@ -1296,6 +1378,25 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
     -IN_L,
     IN_L,
   );
+  // Project the narrowing patch of platform light through the actual gap.
+  mats.floorRubber.onBeforeCompile = shader => {
+    shader.uniforms.doorOffset = { value: glass.offset };
+    shader.uniforms.blueHour = blueHour;
+    shader.vertexShader = 'varying vec2 floorPoint;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n floorPoint = position.xz;');
+    shader.fragmentShader = 'varying vec2 floorPoint; uniform vec2 doorOffset; uniform bool blueHour;\n' +
+      shader.fragmentShader.replace('#include <opaque_fragment>', `
+        vec2 inset = vec2(${IN_W.toFixed(2)}, ${IN_L.toFixed(2)}) - abs(floorPoint);
+        float depth = floorPoint.x + 1.85;
+        float feather = .035 + depth * .18;
+        float gap = doorOffset.y * (1. + depth * .23);
+        float spill = (1. - smoothstep(gap - feather, gap + feather, abs(floorPoint.y)))
+          * smoothstep(.0, .22, gap) * (1. - smoothstep(.1, 2.25, depth));
+        outgoingLight *= .48 + .52 * smoothstep(0., .26, min(inset.x, inset.y));
+        outgoingLight += diffuseColor.rgb * spill * (blueHour ? vec3(1.56, .93, .48) : vec3(.56, .62, .73));
+        #include <opaque_fragment>
+      `);
+  };
   const floorMesh = new THREE.Mesh(floorGeo, mats.floorRubber);
   floorMesh.name = 'CabinFloor';
   floorMesh.receiveShadow = true;
@@ -1494,11 +1595,14 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
       frameB.addBox(0.014, SILL_Y - 0.086, 0.04, sx * (IN_W - 0.006), (SILL_Y + 0.086) * 0.5, sz * (DOOR_HALF_Z + 0.02));
     }
 
-    // Interior recessed sliding-door drive header box + green lock status LED
+    // Recessed drive header and the boarding-side door indicator.
     frameB.addBox(0.088, 0.125, DOOR_HALF_Z * 2.18, sx * (IN_W - 0.008), 2.408, 0);
     stainlessB.addBox(0.008, 0.042, DOOR_HALF_Z * 1.98, sx * (IN_W - 0.053), 2.408, 0);
     frameB.addCylinder(0.014, 0.014, 0.01, 10, sx * (IN_W - 0.054), 2.408, 0, 0, 0, Math.PI / 2);
-    statusLedB.addCylinder(0.008, 0.008, 0.012, 8, sx * (IN_W - 0.056), 2.408, 0, 0, 0, Math.PI / 2);
+    if (sx < 0) {
+      frameB.addBox(.012, .027, .145, -IN_W + .058, 2.408, 0);
+      statusLedB.addBox(.003, .012, .12, -IN_W + .065, 2.408, 0);
+    }
   }
 
   // -X active doorway jamb weather seals & full-travel exterior overhead sliding door track rail (z in [-1.72, +1.72])
@@ -1564,24 +1668,22 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
   }
 
   // 6. Continuous Slim Brushed Stainless Perimeter Handrail (y = 0.85 m, skips side doorways) + Warm Mounts
-  const railW = IN_W - 0.13;
-  const railL = IN_L - 0.13;
-  addHorizontalRoundedTubeLoop(stainlessB, railW, railL, 0.095, HANDRAIL_Y, 0.016, 10, 6, true, DOOR_HALF_Z);
+  addHorizontalRoundedTubeLoop(stainlessB, RAIL_W, RAIL_L, RAIL_BEND, HANDRAIL_Y, RAIL_RADIUS, 10, 6, true, DOOR_HALF_Z);
   for (const sx of [-1, 1] as const) {
     for (const sz of [-1, 1] as const) {
       const zEnd = sz * (DOOR_HALF_Z + 0.04);
-      warmB.addCylinder(0.015, 0.015, 0.135, 8, sx * (railW + 0.068), HANDRAIL_Y, zEnd, 0, 0, Math.PI / 2);
+      warmB.addCylinder(0.015, 0.015, 0.135, 8, sx * (RAIL_W + 0.068), HANDRAIL_Y, zEnd, 0, 0, Math.PI / 2);
       warmB.addCylinder(0.024, 0.024, 0.01, 10, sx * (IN_W - 0.002), HANDRAIL_Y, zEnd, 0, 0, Math.PI / 2);
       const cap = new THREE.SphereGeometry(0.017, 8, 6);
-      cap.translate(sx * railW, HANDRAIL_Y, zEnd);
+      cap.translate(sx * RAIL_W, HANDRAIL_Y, zEnd);
       stainlessB.add(cap);
     }
   }
-  for (const sz of [-1, 1] as const) {
-    for (const xPos of [-1.25, -0.42, 0.42, 1.25]) addRailStandoffMount(warmB, stainlessB, 'z', sz, xPos, HANDRAIL_Y);
-  }
-  for (const sx of [-1, 1] as const) {
-    for (const zPos of [-2.22, -1.35, 1.35, 2.22]) addRailStandoffMount(warmB, stainlessB, 'x', sx, zPos, HANDRAIL_Y);
+  for (const wall of [-1, 1] as const) {
+    for (const side of [-1, 1]) {
+      for (const x of END_MOUNTS) addRailStandoffMount(warmB, stainlessB, 'z', wall, side * x, HANDRAIL_Y);
+      for (const z of SIDE_MOUNTS) addRailStandoffMount(warmB, stainlessB, 'x', wall, side * z, HANDRAIL_Y);
+    }
   }
 
   // 7. Upper Window Header, Interior Ceiling Valance, Perforated Acoustic Ceiling & LEDs
@@ -1743,10 +1845,8 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
   root.add(bogie);
 
   // 12. Moving -X Bi-Parting Plug-Sliding Doors
-  const doorNegOffset = new THREE.Vector3();
-  const doorPosOffset = new THREE.Vector3();
-  const doorNegZ = buildMovingDoorLeaf(mats, -1, glazing(city, blueHour, doorNegOffset));
-  const doorPosZ = buildMovingDoorLeaf(mats, 1, glazing(city, blueHour, doorPosOffset));
+  const doorNegZ = buildMovingDoorLeaf(mats, -1, glass.pane(-1));
+  const doorPosZ = buildMovingDoorLeaf(mats, 1, glass.pane(1));
   root.add(doorNegZ, doorPosZ);
 
   // 13. Finalize Batched Static Meshes
@@ -1761,10 +1861,10 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
     steelB.buildMesh(mats.machinedSteel, 'ExteriorMachinedHardware', true, true),
     accentB.buildMesh(mats.safetyAccent, 'ExteriorSafetyAccents', true, true),
     ledB.buildMesh(mats.ledDiffuser, 'InteriorCeilingLEDs', false, false),
-    statusLedB.buildMesh(mats.statusGreenLed, 'InteriorDoorStatusLEDs', false, false),
+    statusLedB.buildMesh(mats.doorIndicator, 'InteriorDoorStatusLEDs', false, false),
     headLampB.buildMesh(mats.headlampWarm, 'ExteriorHeadlamps', false, false),
     tailLampB.buildMesh(mats.tailLampRed, 'ExteriorTailMarkers', false, false),
-    innerGlassB.buildMesh(mats.interiorGlass, 'InteriorPanoramicGlass', false, false, 2),
+    innerGlassB.buildMesh(glass.pane(), 'InteriorPanoramicGlass', false, false, 2),
     outerGlassB.buildMesh(mats.passengerExteriorGlass, 'PassengerExteriorGlass', false, false, 2),
     balconyGlassB.buildMesh(mats.balconyClearGlass, 'ExteriorBalconyWindscreens', false, false, 3),
   ];
@@ -1775,13 +1875,17 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
   return {
     car: root,
     bogie,
-    setDoorOpening(fraction: number) {
-      const x = -DOOR_PLUG_X * THREE.MathUtils.smoothstep(fraction, 0, .18);
-      const z = DOOR_SLIDE_Z * THREE.MathUtils.smoothstep(fraction, .18, 1);
+    setDoorOpening({ phase, doorPlug, doorSlide }: Pick<Journey, 'phase' | 'doorPlug' | 'doorSlide'>) {
+      const x = -DOOR_PLUG_X * doorPlug;
+      const z = DOOR_SLIDE_Z * doorSlide;
       doorNegZ.position.set(x, 0, -z);
       doorPosZ.position.set(x, 0, z);
-      doorNegOffset.set(x, 0, -z);
-      doorPosOffset.set(x, 0, z);
+      glass.offset.set(x, z);
+      const cycling = phase === 'closing' || phase === 'opening';
+      mats.doorIndicator.color.setHex(cycling ? 0xffae42 : phase === 'station' ? 0x67e8a2 : 0x23302b);
+    },
+    setViewfinder(raised: boolean) {
+      glass.glare.value = raised ? .16 : 1;
     },
   };
 }
@@ -2257,7 +2361,7 @@ function tramFinish(mats: PassengerMaterials | PassingMaterials) {
 }
 
 export function createPassengerCar(city: boolean, blueHour: THREE.IUniform<boolean>) {
-  const materials = getPassengerMaterials(city, blueHour);
+  const materials = getPassengerMaterials(city);
   const lighting = city ? tramFinish(materials) : undefined;
   const cabin = buildPassengerCabin(materials, city, blueHour);
   if (lighting) cabin.car.add(lighting.lamp);

@@ -22,6 +22,7 @@ type Point = [x: number, z: number]
 export const quickDuration = 60
 const ramp = 12
 const doorSeconds = 2.4
+const plugTravel = .18
 const cabinEdge = -1.52
 const platformEdge = -2.32
 const limit = (v: number, max: number) => Math.max(-max, Math.min(max, v))
@@ -98,10 +99,29 @@ export class Journey {
     return 0
   }
 
+  // Plug doors lift off the seals before the leaves slide apart.
+  get doorPlug() {
+    return smooth(Math.min(1, this.doors / plugTravel))
+  }
+
+  get doorSlide() {
+    return smooth(Math.max(0, (this.doors - plugTravel) / (1 - plugTravel)))
+  }
+
+  private get rampProgress() {
+    return this.quick ? 1 : Math.min(this.seconds, this.duration - this.seconds, ramp) / ramp
+  }
+
   get speed() {
+    return this.phase === 'moving' ? smooth(this.rampProgress) : 0
+  }
+
+  // Signed derivative of the speed ramp, normalized to peak acceleration.
+  get pull() {
     if (this.phase !== 'moving') return 0
-    if (this.quick) return 1
-    return smooth(Math.min(this.seconds, this.duration - this.seconds, ramp) / ramp)
+    const u = this.rampProgress
+    const forward = (this.seconds <= this.duration / 2) === (this.origin === this.line.from)
+    return (forward ? 1 : -1) * 4 * u * (1 - u)
   }
 
   get fraction() {

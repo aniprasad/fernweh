@@ -4,6 +4,7 @@ import type { Journey, Station } from './journey'
 const trackOffset = 5.4
 export const hangerHeight = 7.2
 export const cableSpacing = .38
+const swingRate = Math.sqrt(9.81 / hangerHeight)
 
 // Federal Office of Transport route 71.057, relative to LV95 (2637700, 1162100).
 // The support height and unloaded sag are visual estimates, not surveying data.
@@ -68,7 +69,15 @@ export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolea
   const amplitude = sway ? trip.speed : 0
   const seconds = trip.seconds
   const roll = amplitude * (.0038 * Math.sin(seconds * 1.14 + lane) + .0017 * Math.sin(seconds * .54))
-  const pitch = amplitude * .0019 * Math.cos(seconds * .89)
+  let pitch = amplitude * .0019 * Math.cos(seconds * .89)
+  // The suspended body lags the carriage under power and leads it on braking.
+  // Use journey time so pausing or photographing never advances the swing.
+  const pull = sway ? trip.pull * (passenger ? 1 : -1) : 0
+  if (pull) {
+    const t = Math.min(seconds, trip.duration - seconds)
+    const settle = (1 - Math.cos(t * swingRate)) * Math.exp(-.38 * t)
+    pitch += pull * (.012 * pull * pull + .019 * settle)
+  }
   car.rotation.set(pitch, city ? 0 : heading, roll, 'YXZ')
   // Pivot about the suspension, keeping the roller assembly on the cable.
   car.position.y += hangerHeight

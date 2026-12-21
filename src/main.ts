@@ -87,7 +87,7 @@ function sound(on: boolean, unlock = riding()) {
 
 function togglePause(value = !paused) {
   paused = value
-  ride.setMotion(!paused && !camera)
+  ride.setMotion(!paused, camera)
   viewChanged = true
   lastTime = performance.now()
   for (const id of ['toggle', 'freeze']) {
@@ -136,7 +136,7 @@ function findPeak(direction: number) {
 
 function viewfinder(enabled: boolean) {
   camera = enabled
-  ride.setMotion(riding() && !paused && !camera)
+  ride.setMotion(riding() && !paused, camera)
   const scope = enabled && ride.trip.usingTelescope
   if (!scope) ride.trip.leaveTelescope()
   if (enabled && !scope) ride.trip.cancelGuidedView()

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Frustum, Matrix4, PerspectiveCamera, Vector3 } from 'three'
+import { Frustum, Group, Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { Journey } from '../src/journey.ts'
+import { hangerHeight, placeCar } from '../src/lift.ts'
 import { printSize } from '../src/postcard.ts'
 import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
@@ -51,6 +52,61 @@ test('a full lap waits at both stops, opens only after stopping and can be repea
   walk(trip)
   trip.interact()
   assert.equal(trip.phase, 'closing')
+})
+
+test('the leaves meet before the door seals and unseat before they slide open', () => {
+  const trip = new Journey('round', 'nyc', true)
+  walk(trip)
+  trip.interact()
+  trip.advance(1.4)
+  assert.ok(trip.doorSlide > 0 && trip.doorSlide < 1)
+  assert.equal(trip.doorPlug, 1)
+  trip.advance(.74)
+  assert.equal(trip.doorSlide, 0)
+  assert.ok(trip.doorPlug > 0 && trip.doorPlug < 1)
+  trip.advance(.5)
+  assert.equal(trip.phase, 'moving')
+  assert.equal(trip.doorPlug, 0)
+  trip.advance(trip.duration + .55)
+  assert.equal(trip.phase, 'opening')
+  assert.ok(trip.doorPlug > 0 && trip.doorPlug < 1)
+  assert.equal(trip.doorSlide, 0)
+  trip.advance(.75)
+  assert.equal(trip.doorPlug, 1)
+  assert.ok(trip.doorSlide > 0 && trip.doorSlide < 1)
+})
+
+test('the suspended cabins lag at departure and lead on braking without lifting the bogies off the cable', () => {
+  const car = new Group()
+  const bogie = new Group()
+  bogie.position.y = hangerHeight
+  car.add(bogie)
+  for (const route of ['nyc', 'wengen']) {
+    const trip = new Journey('round', route)
+    function check(direction) {
+      for (const passenger of [true, false]) {
+        placeCar({ car, bogie }, trip, passenger, true)
+        const tilt = car.rotation.x * (passenger ? 1 : -1)
+        assert.ok(tilt * direction > 0 && Math.abs(tilt) < Math.PI / 90)
+        const pivot = bogie.getWorldPosition(new Vector3())
+        placeCar({ car, bogie }, trip, passenger, false)
+        assert.equal(Math.abs(car.rotation.x), 0)
+        assert.ok(pivot.distanceTo(bogie.getWorldPosition(new Vector3())) < 1e-8)
+      }
+    }
+    for (const direction of [1, -1]) {
+      walk(trip)
+      trip.interact()
+      trip.advance(5.4)
+      check(direction)
+      trip.advance(trip.duration - 6)
+      check(-direction)
+      trip.advance(6)
+      placeCar({ car, bogie }, trip, true, true)
+      assert.equal(car.rotation.x, 0)
+      walk(trip)
+    }
+  }
 })
 
 test('manual walking can interrupt the guide, but cannot bypass walls or depart in the doorway', () => {

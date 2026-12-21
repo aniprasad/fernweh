@@ -9,6 +9,8 @@ A first-person travel experience for desktop browsers. Choose a place on the tit
 
 In **New York**, choose **Daylight** (17:40, the default) or **Blue hour** (20:42) before starting either ride. At blue hour the last light fades over Manhattan, windows light up and the ferries cut through the reflections of the city. The station clocks and postcards follow the selected departure, not the computer's clock.
 
+On either line, listen for the platform sounds fading as the doors seal. The cabin swings gently as it accelerates and brakes unless reduced motion is enabled. At blue hour, step back from the window to see the handrail and ceiling lights reflected in the glass. Raise the camera with **C** to cut the glare for photos.
+
 Use **? → Return to menu** to change places or departure time without losing your album. `?route=nyc` opens New York in daylight; `?route=nyc&time=blue-hour` opens the evening version. The Swiss ride stays in the morning.
 
 On the island terrace, press **R** or choose **Walk to river** for a one-minute stroll past the park to the pier. Watch the ferry wakes break up the reflections of the bridge and Midtown. The sound of tires gives way to water against the pier, and distant engines follow the boats. Press **E** to head back to the tram. The promenade is an imagined connection to the real riverbank.
