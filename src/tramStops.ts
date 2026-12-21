@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { Architecture, loadSurfaces, sign, type Surfaces } from './architecture'
 import { routes } from './journey'
-import { trail } from './walkers'
+import { bystanders, trail } from './walkers'
+import { avenueLight, avenueSignal } from './traffic'
 
 type Vec3 = [number, number, number]
 type Finish = THREE.Material | number
@@ -64,58 +65,12 @@ function makePalette(s: Surfaces) {
     tileWall.bumpScale = 0.008
   }
 
-  // Late-summer NYC urban ornamental grass & boxwood planter greenery (alpha cutout)
-  const urbanGrass = sign(384, 192, ctx => {
-    ctx.clearRect(0, 0, 384, 192)
-    const rnd = seeded(2026)
-    const leafCols = ['#243b24', '#2e4a2b', '#3a5931', '#476838', '#33522d']
-    for (let i = 0; i < 78; i++) {
-      const lx = 20 + rnd() * 344, ly = 96 + rnd() * 94
-      const rx = 12 + rnd() * 16, ry = 8 + rnd() * 12
-      ctx.save(); ctx.translate(lx, ly); ctx.rotate((rnd() - 0.5) * 1.4)
-      ctx.fillStyle = leafCols[i % leafCols.length]
-      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, TAU); ctx.fill()
-      ctx.restore()
-    }
-    for (let b = 0; b < 68; b++) {
-      const bx = 24 + rnd() * 336
-      const h = 88 + rnd() * 92
-      const lean = (rnd() - 0.5) * 86
-      const w = 1.6 + rnd() * 2.2
-      const grad = ctx.createLinearGradient(bx, 192, bx + lean, 192 - h)
-      grad.addColorStop(0, '#1f331c')
-      grad.addColorStop(0.6, rnd() > 0.45 ? '#4c6734' : '#5e763a')
-      grad.addColorStop(1, rnd() > 0.35 ? '#9c9558' : '#b7a96c')
-      ctx.fillStyle = grad
-      ctx.beginPath()
-      ctx.moveTo(bx - w, 192)
-      ctx.quadraticCurveTo(bx + lean * 0.4 - w * 0.3, 192 - h * 0.55, bx + lean, 192 - h)
-      ctx.quadraticCurveTo(bx + lean * 0.4 + w * 0.3, 192 - h * 0.55, bx + w, 192)
-      ctx.closePath(); ctx.fill()
-    }
-    const golds = ['#d89c1e', '#e5b32a', '#c9881a']
-    for (let f = 0; f < 10; f++) {
-      const fx = 36 + f * 33 + (rnd() - 0.5) * 14, fy = 78 + rnd() * 58
-      ctx.fillStyle = golds[f % golds.length]
-      for (let p = 0; p < 7; p++) {
-        const a = (p / 7) * TAU
-        ctx.beginPath()
-        ctx.ellipse(fx + Math.cos(a) * 6.5, fy + Math.sin(a) * 6.5, 4.5, 2.3, a, 0, TAU)
-        ctx.fill()
-      }
-      ctx.fillStyle = '#3c2512'
-      ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, TAU); ctx.fill()
-    }
-  }, { roughness: 0.86, metalness: 0.0, emissive: 0.0, castShadow: true })
-  urbanGrass.side = THREE.DoubleSide
-
   return {
     s,
     tileWall,
     signalGreen: new THREE.MeshStandardMaterial({
       color: 0x22b85c, emissive: new THREE.Color(0x1fd168), emissiveIntensity: 0.85, roughness: 0.24, metalness: 0.08,
     }),
-    urbanGrass,
   }
 }
 
@@ -465,76 +420,86 @@ interface ClockRig {
   hands: THREE.Group[]
 }
 
-/** Collects ornamental grass tuft cards into one merged BufferGeometry for subtle East River breeze sway. */
+// The planters can be viewed directly from above: model individual curved
+// leaves and flowers instead of exposing intersecting billboard edges.
 class GrassSwayer {
   private readonly positions: number[] = []
-  private readonly uvs: number[] = []
+  private readonly colors: number[] = []
   private readonly indices: number[] = []
-  private readonly swayWeight: number[] = []
-  private readonly phases: number[] = []
+  private readonly flex: number[] = []
+  private readonly tint = new THREE.Color()
 
-  addBed(cx: number, baseY: number, cz: number, lenX: number, lenZ: number, height: number, count: number, seed: number) {
+  addBed(cx: number, y: number, cz: number, width: number, depth: number, seed: number) {
     const rnd = seeded(seed)
+    const count = Math.ceil(width*depth*(width*depth > 2 ? 22 : 66))
+    const point = (x: number, h: number, z: number, paint: number) => {
+      this.positions.push(x,y+h,z)
+      this.tint.setHex(paint)
+      this.colors.push(this.tint.r,this.tint.g,this.tint.b)
+      this.flex.push(h*h)
+      return this.flex.length-1
+    }
     for (let i = 0; i < count; i++) {
-      const px = cx + (rnd() - 0.5) * lenX
-      const pz = cz + (rnd() - 0.5) * lenZ
-      const h = height * (0.78 + rnd() * 0.42)
-      const w = h * (1.25 + rnd() * 0.45)
-      const baseYaw = rnd() * Math.PI
-      const phase = px * 0.35 + pz * 0.41 + rnd() * TAU
-      for (let k = 0; k < 2; k++) {
-        const a = baseYaw + k * (Math.PI * 0.5)
-        const dx = Math.cos(a) * w * 0.5
-        const dz = Math.sin(a) * w * 0.5
-        const v = this.positions.length / 3
-        this.positions.push(
-          px - dx, baseY, pz - dz,
-          px + dx, baseY, pz + dz,
-          px - dx, baseY + h, pz - dz,
-          px + dx, baseY + h, pz + dz,
-        )
-        this.uvs.push(0, 0, 1, 0, 0, 1, 1, 1)
-        this.swayWeight.push(0, 0, h, h)
-        this.phases.push(phase, phase, phase, phase)
-        this.indices.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
+      const x = cx + ((i+rnd())/count-.5)*width, z = cz + (rnd()-.5)*depth
+      const height = .16+.28*rnd()
+      for (let k=0;k<12;k++) {
+        const a = k*2.39996+i, dx = Math.cos(a), dz = Math.sin(a)
+        const wide = k%3 === 0
+        const half = wide ? .017+.016*rnd() : .004+.006*rnd()
+        const h = height*(.6+.4*rnd())*(wide ? .69 : 1)
+        const reach = (.08+rnd()*.133)*(wide ? 1 : .8)
+        const tint = wide ? 0x46622f : rnd()>.5 ? 0x708239 : 0x9d984b
+        const start = point(x-dz*half*.5,-.01,z+dx*half*.5,0x26321d)
+        point(x+dz*half*.5,-.01,z-dx*half*.5,0x26321d)
+        point(x+dx*reach*.31-dz*half,h*.66,z+dz*reach*.31+dx*half,0x4e6929)
+        point(x+dx*reach*.31+dz*half,h*.66,z+dz*reach*.31-dx*half,0x4b632b)
+        point(x+dx*reach,h,z+dz*reach,tint)
+        this.indices.push(start,start+1,start+2,start+1,start+3,start+2,start+2,start+3,start+4)
+      }
+      if (i%3 === 1) continue
+      const h = height+.057, r = .023 + .024*rnd()
+      const tint = seed%3 === 2 ? 0xffecd1 : rnd()>.5 ? 0xf8b524 : 0xee8322
+      const stem = point(x-.003,0,z,0x30491e)
+      point(x+.003,0,z,0x30491e)
+      point(x-.002,h,z,0x77883b)
+      point(x+.002,h,z,0x77883b)
+      this.indices.push(stem,stem+1,stem+2,stem+2,stem+1,stem+3)
+      const centre = point(x,h+.014,z,0x6d3f18)
+      for (let petal=0;petal<9;petal++) {
+        const a=TAU*petal/9+i
+        const at=(angle: number, size: number, lift: number, col: number) =>
+          point(x+size*Math.sin(angle),h+lift+size*.51*Math.cos(angle+i),z+size*Math.cos(angle),col)
+        const j = at(a-.35,.011,.009,0x663917)
+        at(a+.35,.011,.009,0x633412)
+        at(a-.27,r,0,tint)
+        at(a+.27,r,-.003,tint)
+        this.indices.push(centre,j,j+1,j,j+2,j+1,j+1,j+2,j+3)
       }
     }
   }
 
-  finish(mat: THREE.Material) {
+  finish() {
     const geo = new THREE.BufferGeometry()
-    const base = new Float32Array(this.positions)
-    const attr = new THREE.Float32BufferAttribute(new Float32Array(base), 3)
-    attr.setUsage(THREE.DynamicDrawUsage)
-    geo.setAttribute('position', attr)
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2))
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.positions,3))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.colors,3))
+    geo.setAttribute('bend', new THREE.Float32BufferAttribute(this.flex,1))
     geo.setIndex(this.indices)
     geo.computeVertexNormals()
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    const weights = this.swayWeight
-    const phases = this.phases
-    return {
-      mesh,
-      update(seconds: number) {
-        if (seconds === 0) {
-          for (let i = 0; i < weights.length; i++) {
-            attr.setXYZ(i, base[i * 3], base[i * 3 + 1], base[i * 3 + 2])
-          }
-          attr.needsUpdate = true
-          return
-        }
-        for (let i = 0; i < weights.length; i++) {
-          const w = weights[i]
-          if (w === 0) continue
-          const ph = phases[i]
-          const gust = w * (0.045 * Math.sin(seconds * 1.45 + ph) + 0.018 * Math.sin(seconds * 3.1 + ph * 1.7))
-          attr.setXYZ(i, base[i * 3] + gust * 0.45, base[i * 3 + 1], base[i * 3 + 2] + gust)
-        }
-        attr.needsUpdate = true
-      },
+    const time = { value: 0 }
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.time = time
+      shader.vertexShader = `uniform float time; attribute float bend;\n` + shader.vertexShader.replace(
+        '#include <begin_vertex>', `
+          vec3 transformed = position;
+          float gust = sin(dot(position.xz,vec2(.83,.52))-time*1.7);
+          transformed.xz += bend * (.096*gust+.04*sin(2.58*time+position.z*2.)) * vec2(.85,.46);
+        `)
     }
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    return { mesh, update(seconds: number) { time.value = seconds } }
   }
 }
 
@@ -621,9 +586,12 @@ function addPlanter(
   kit.contactPad(x, y + 0.005, z, w + 0.28, d + 0.28)
   kit.box(p.s.concrete, x, y + h * 0.5, z, w, h, d)
   kit.box(p.s.steel, x, y + h - 0.015, z, w + 0.03, 0.03, d + 0.03)
-  kit.box(p.s.stone, x, y + h + 0.03, z, w + 0.09, 0.06, d + 0.09)
-  kit.box(C.soil, x, y + h - 0.01, z, w - 0.14, 0.06, d - 0.14)
-  grass.addBed(x, y + h + 0.01, z, Math.max(0.25, w - 0.34), Math.max(0.20, d - 0.24), 0.46, Math.max(6, Math.round(w * d * 8)), seed)
+  for (const side of [-1,1]) {
+    kit.box(p.s.stone,x+side*(w-.04)*.5,y+h+.03,z,.13,.06,d+.09)
+    kit.box(p.s.stone,x,y+h+.03,z+side*(d-.04)*.5,w-.17,.06,.13)
+  }
+  kit.box(C.soil, x, y+h+.009, z, w-.14, .028, d-.14)
+  grass.addBed(x, y+h+.022, z, w-.23, d-.23, seed)
 }
 
 function addGlassCableRail(
@@ -840,8 +808,11 @@ function driveVents(kit: Architecture, p: Palette, x: number, z: number) {
   }
 }
 
-function secondAvenue(kit: Architecture, p: Palette) {
+function secondAvenue(kit: Architecture, p: Palette, planting: GrassSwayer) {
   const curb = -5.44
+  const lamps = [
+    { state: 'red', lit: 0xff432b }, { state: 'amber', lit: 0xffb134 }, { state: 'green', lit: 0x45ef96 },
+  ].map(light => ({ ...light, lens: new THREE.MeshBasicMaterial() }))
   kit.box(p.s.paving,-12,curb-.16,11.06,48,.32,2.94)
   kit.box(p.s.concrete,-12,curb-.15,12.63,48,.30,.21)
   for (let i = -34; i < 12; i+=2) {
@@ -858,7 +829,7 @@ function secondAvenue(kit: Architecture, p: Palette) {
     ctx.textAlign = 'center'
     ctx.fillText('2 AV',256,84)
   })
-  for (const [x,z,dir] of [[-13,12.2,1],[26,35,-1]]) {
+  for (const [x,z,dir] of [[-13,12.2,1],[26,36.6,-1]]) {
     const top = curb+6.95
     kit.rod(p.s.metal,[x,curb-.4,z],[x,top,z],.103)
     kit.rod(C.curbDark,[x,curb-.38,z],[x,curb+.84,z],.227)
@@ -866,12 +837,14 @@ function secondAvenue(kit: Architecture, p: Palette) {
     kit.beam(p.s.metal,[x,top-1.1,z],[x,top,z+dir*2.9],.083)
     addSignPanel(kit,p,street,x-.82,curb+3.94,z,1.43,.313,.05,0,street)
     const lightZ = z+dir*6.7
-    kit.box(C.safetyYellow,x,top-.67,lightZ,.36,1.36,.49)
-    for (let i = 0; i < 3; i++) {
+    kit.box(0x836025,x,top-.67,lightZ,.36,1.36,.49)
+    kit.box(C.safetyYellow,x+.171,top-.67,lightZ,.06,1.35,.478)
+    lamps.forEach(({lens},i) => {
       const y = top-.29-i*.396
-      kit.rod(C.charcoal,[x+.17,y,lightZ],[x+.24,y,lightZ],.166)
-      kit.rod(i === 2 ? p.signalGreen : 0x251f21,[x+.24,y,lightZ],[x+.26,y,lightZ],.127)
-    }
+      kit.rod(C.charcoal,[x+.19,y,lightZ],[x+.24,y,lightZ],.166,14)
+      kit.rod(lens,[x+.24,y,lightZ],[x+.26,y,lightZ],.127,14)
+      kit.box(C.charcoal,x+.295,y+.156,lightZ,.199,.026,.28)
+    })
   }
   for (const x of [-32,17]) {
     kit.rod(p.s.steel,[x,-5.98,12],[x,2.7,12],.09)
@@ -879,13 +852,111 @@ function secondAvenue(kit: Architecture, p: Palette) {
     kit.box(C.curbDark,x,3.1,14.74,.46,.18,1.11)
     kit.box(p.s.light,x,3,14.74,.36,.05,1)
   }
-  return trail([[-34,curb,11],[-14,curb,11],[10,curb,11]],1.35,8,[0x455165,0x8d593b],[-.86,-.42])
+  for (const x of [-29,1]) {
+    const z = 12.1
+    kit.rod(C.charcoal,[x,curb,z],[x,curb+.77,z],.155,10)
+    kit.rod(C.charcoal,[x-.30,curb+.44,z],[x+.30,curb+.44,z],.106,10)
+    kit.rod(0xc64226,[x,curb+.72,z],[x,curb+.81,z],.19,12)
+    kit.rod(0xc64226,[x,curb+.8,z],[x,curb+.918,z],.134,10)
+    kit.rod(C.charcoal,[x,curb+.9,z],[x,curb+.963,z],.05,6)
+    kit.contactPad(x,curb+.005,z,.93,.68)
+  }
+  for (const [x,z] of [[11.4,13.12],[10.69,34.6]]) {
+    kit.box(0x908877, x, -5.6, z, 2.86, .014, 1.55)
+    for (let j = -5; j <= 5; j++) {
+      kit.box(0xe2a846, x+j*.212, -5.589, z+(z>20 ? -.49 : .49), .17, .012, .43)
+    }
+  }
+  for (const sx of [-8.75,-6.08,-3.41]) {
+    kit.box(p.s.steel,sx,-3.58,4.38,2.5,3.93,.08)
+    for (let y = -5.44; y < -1.85; y+=.17) kit.box(p.s.metal,sx,y,4.42,2.36,.139,.063)
+    kit.box(C.charcoal,sx,-2.61,4.48,2.21,.31,.034)
+    for (const dx of [-.71,0,.71]) kit.box(0x374652,sx+dx,-2.61,4.51,.61,.225,.03)
+    kit.box(p.s.steel,sx,-1.62,4.51,1.2,.15,.27)
+    kit.box(p.s.light,sx,-1.665,4.66,1.08,.054,.07)
+  }
+  kit.box(p.s.steel,-5.62,-.58,4.38,9.21,.23,.18)
+  kit.box(0x535452,5.51,-3.86,5.76,15.76,3.55,.35)
+  for (const x of [-2.13,2.27,5.4,8.52,12.97]) {
+    kit.box(p.s.concrete,x,-3.78,5.98,.41,3.69,.41)
+    kit.box(p.s.stone,x,-5.38,5.97,.69,.53,.69)
+  }
+  for (let x=-1.51;x<13;x+=1.78) {
+    kit.box(C.charcoal,x,-3.22,5.98,1.54,1.59,.13)
+    for (let k=0;k<9;k++) kit.box(p.s.steel,x,-3.89+.166*k,6.11,1.47,.09,.19,-.32)
+  }
+  kit.box(p.s.stone,5.51,-2.04,5.97,15.7,.19,.52)
+  // Raised beds keep greenery clear of the public sidewalk and track pits.
+  for (const x of [-3.5,2.38,8.26]) {
+    kit.box(p.s.stone,x,-5.36,8.72,5.58,.44,1.38)
+    kit.box(C.soil,x,-5.13,8.72,5.39,.05,1.21)
+    planting.addBed(x,-5.1,8.72,5.28,1.07,Math.round(148+x))
+  }
+  addCart(kit,p,-23.4,curb,10.07)
+  const pedestrians = trail([[-34,curb,11.18],[-14,curb,11.18],[10,curb,11.18]],1.35,8,[0x455165,0x8d593b],[-.86,-.42])
+  const crossing = trail([[11.4,-5.6,13.27],[11.4,-5.6,34.24]],1.74,.22,[0xb1532c,0x46717f],[-.86,-.42],avenueSignal)
+  const group = new THREE.Group()
+  group.add(pedestrians.group, crossing.group)
+  return {
+    group,
+    update(seconds: number) {
+      const active = avenueLight(seconds)
+      for (const {state,lit,lens} of lamps) lens.color.setHex(state === active ? lit : 0x271f1d)
+      pedestrians.update(seconds)
+      crossing.update(seconds)
+    },
+  }
+}
+
+function addCart(kit: Architecture, p: Palette, x: number, y: number, z: number) {
+  const { metal, steel } = p.s
+  kit.contactPad(x,y+.006,z,3,1.3)
+  for (const dx of [-.72,.72]) {
+    kit.rod(C.charcoal,[x+dx,y+.23,z-.5],[x+dx,y+.23,z+.5],.23,12)
+    kit.rod(metal,[x+dx,y+.23,z+.5],[x+dx,y+.23,z+.54],.135,10)
+    kit.rod(metal,[x+dx,y+.93,z],[x+dx,y+1.68,z],.024)
+  }
+  kit.box(metal,x,y+.68,z,2.08,.72,.89)
+  kit.box(steel,x,y+.74,z+.45,1.88,.44,.03)
+  kit.box(metal,x,y+1.06,z,2.17,.08,.96)
+  kit.box(metal,x,y+1.65,z,1.68,.048,.68)
+  kit.panel(p.s.glass,x,y+1.32,z+.24,1.48,.54)
+  for (let i=0;i<6;i++) {
+    kit.rod([0xb83728,0xf5b33b,0xe3dbad][i%3],[x+.37+i*.081,y+1.1,z+.35],[x+.37+i*.081,y+1.28,z+.35],.039,6)
+  }
+  kit.rod(steel,[x,y+1.05,z],[x,y+2.87,z],.032)
+  kit.rod(C.amber,[x,y+2.72,z],[x,y+2.86,z],.073)
+  for (let j=0;j<12;j++) {
+    const yaw = j*TAU/12
+    kit.box(j%2 ? 0x245d91 : 0xf2b731,x+1.29*Math.sin(yaw),y+2.212,z+1.29*Math.cos(yaw),.692,.18,.048,0,yaw)
+  }
+}
+
+function parasol(x: number, y: number, z: number) {
+  const canopy = new THREE.ConeGeometry(1.34,.46,12,1,true,Math.PI/12).toNonIndexed()
+  const colors = new THREE.BufferAttribute(new Float32Array(canopy.attributes.position.count*3),3)
+  const tint = new THREE.Color()
+  for (let i=0; i<colors.count; i++) {
+    tint.setHex(Math.floor(i/3)%2 ? 0xf2b731 : 0x245d91)
+    colors.setXYZ(i,tint.r,tint.g,tint.b)
+  }
+  canopy.setAttribute('color',colors)
+  const mesh = new THREE.Mesh(canopy,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}))
+  mesh.position.set(x,y+2.53,z)
+  mesh.castShadow = true
+  return mesh
 }
 
 function buildManhattan(p: Palette, signs: Signs) {
   const kit = new Architecture()
   const grass = new GrassSwayer()
-  const pavement = secondAvenue(kit,p)
+  const pavement = secondAvenue(kit,p,grass)
+  const people = bystanders([
+    [-11.74,0,-4.17,3.08,9],[-10.85,0,2.11,.77,4],
+    [-7.42,0,2.18,.89,14],[-21.93,0,1.83,-1.62,2],
+    [-23.37,-5.59,9.18,.30,16],[-21.79,-5.44,10.06,-1.74,5],
+    [-9.84,-5.44,12.15,.45,25],[4.94,-5.44,12.08,2.27,8],
+  ],true)
   const groundY = -5.6
   const footY = -7.2
   const subH = Math.abs(footY)
@@ -1245,8 +1316,8 @@ function buildManhattan(p: Palette, signs: Signs) {
 
   const group = kit.finish()
   group.name = 'manhattan-tram-station'
-  const swayingGrass = grass.finish(p.urbanGrass)
-  group.add(...clock.hands, elevatorCab, swayingGrass.mesh, pavement.group)
+  const swayingGrass = grass.finish()
+  group.add(...clock.hands, elevatorCab, swayingGrass.mesh, pavement.group, people.group, parasol(-23.4,-5.44,10.07))
   group.position.set(-5.4, 25.6, 0)
 
   return {
@@ -1255,6 +1326,7 @@ function buildManhattan(p: Palette, signs: Signs) {
       updateClock(clock, stationSeconds)
       swayingGrass.update(seconds)
       pavement.update(seconds)
+      people.update(seconds)
       const cycle = ((seconds % 36) + 36) % 36
       let elevFrac = 0
       if (cycle >= 14 && cycle < 20) {
@@ -1327,6 +1399,10 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
   const groundY = -1.7
   const footY = -3.4
   const subH = Math.abs(footY)
+  const visitors = bystanders([
+    [-21.91,0,-2.49,-2.57,107],[-21.87,0,-1.44,-2.81,7],
+    [-9.64,0,2.51,1.07,0],[-7.27,0,-2.51,1.20,15],
+  ],true)
 
   // 1. Track Bays, Operations Island & Rear (+Z) Return Machinery Substructure (grounded down to y=-3.4)
   kit.box(p.s.paving, -6.18, -0.14, 0, 8.44, 0.28, 7.50)
@@ -1560,8 +1636,8 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
 
   const group = kit.finish()
   group.name = 'roosevelt-island-tram-station'
-  const swayingGrass = grass.finish(p.urbanGrass)
-  group.add(...clock.hands, plaqueMesh, swayingGrass.mesh)
+  const swayingGrass = grass.finish()
+  group.add(...clock.hands, plaqueMesh, swayingGrass.mesh, visitors.group)
   group.position.set(-5.4, 7.2, 957)
 
   return {
@@ -1569,8 +1645,125 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
     update(seconds: number, stationSeconds: number) {
       updateClock(clock, stationSeconds)
       swayingGrass.update(seconds)
+      visitors.update(seconds)
     },
   }
+}
+
+function riversidePark(p: Palette) {
+  const kit = new Architecture()
+  const planting = new GrassSwayer()
+  const west = trail([
+    [-42,3.3,881.3],[-42,4,890],[-42,4.66,899],[-40.2,5.10,905.8],
+    [-38.5,5.35,912.7],[-36.7,5.49,919.5],[-35,5.5,926],[-34.5,5.51,937],[-34,5.51,947],
+  ],1.24,4,[0x9d4936,0xf1d39a],[-.86,-.42])
+  const east = trail([
+    [-13,5.5,945],[-10,5.5,935],[-7,5.5,925],[-6,5.5,922],[-3,5.5,920.8],
+    [7,5.5,917],[16,5.49,915.8],
+  ],1.08,22,[0x477e86,0xd48e45],[-.86,-.42])
+  const bridge = trail([
+    [-39,5.05,904.6],[-33.6,4.85,901.9],[-25.3,4.54,897.9],
+    [-16.9,4.18,893.8],[-9,3.8,890],[0,3.77,890],[17,3.75,890],
+  ],1.48,34,[0x405675,0xc0a984],[-.86,-.42])
+  const regulars = bystanders([
+    [-44.1,5.71,941,-2.25,9],[-44.65,5.71,940.42,.59,17],
+    [-45.02,5.71,951.2,-1.47,25],[-45.5,5.71,934.01,1.27,8],
+    [-38.72,5.49,922.63,.68,12],[-38.2,5.5,923.4,-2.51,2],
+    [-6.93,5.5,934.52,-1.38,6],[13.3,5.48,915.02,1.59,15],
+  ],true)
+  // The low waterfront recreation building fronts the path beneath the bridge.
+  const signboard = sign(1024,138,ctx => {
+    ctx.fillStyle = '#244c47'
+    ctx.fillRect(0,0,1024,138)
+    ctx.font = `600 65px ${FONT}`
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#fcf1d4'
+    ctx.fillText('ISLAND TENNIS CLUB',512,93)
+  })
+  const stone = p.s.stone, steel = p.s.steel
+  kit.box(0x59463c,-48.95,7.05,923.62,.23,6.82,66.4)
+  kit.box(0xb5a794,-48.78,10.58,923.62,.59,.28,66.65)
+  for (let i=0; i<13; i++) {
+    const z=893.32+i*5.06
+    const base = i === 3 ? 5.15 : 5.71
+    kit.box(0x986847,-48.69,7.2,z-2.47,.45,6.64,.36)
+    kit.box(0x364041,-48.75,7.69,z,.15,3.83,4.64)
+    for (const dz of [-1.65,-.55,.55,1.65]) {
+      const tint = i===9 || (dz>0 && i%4===0) ? 0x956a45 : i%3 ? 0x1a3036 : 0x1f282b
+      kit.box(tint,-48.65,7.62,z+dz,.07,3.36,1.)
+      kit.box(0x466166,-48.60,6.46,z+dz,.021,.91,1)
+      kit.box(C.curbDark,-48.58,6.91,z+dz,.025,.057,1)
+      kit.box(0xbca787,-48.60,9.012,z+dz,.021,.5,1)
+      kit.box(0x364146,-48.58,9.095,z+dz,.03,.32,1)
+      if (i===10) kit.box(p.s.metal,-48.46,6.9,z+dz*.78,.05,.72,.047)
+      kit.panel(p.s.glass,-48.54,7.62,z+dz,1,3.36,Math.PI/2)
+    }
+    kit.box(steel,-48.56,8.81,z,.11,.094,4.57)
+    kit.box(stone,-48.57,5.90,z,.47,.17,4.61)
+    kit.box(steel,-48.56,9.58,z,.33,.14,4.63)
+    if (i === 4 || i===6 || i===8 || i===10 || i===11) {
+      const cloth = i>=10 ? 0x3b6759 : 0x996644
+      kit.box(cloth,-47.71,9.14,z,2.1,.09,4.59,0,0,-.32)
+      kit.box(cloth,-46.73,8.72,z,.08,.21,4.59)
+      for (const dz of [-2,2]) kit.beam(steel,[-48.56,8,z+dz],[-46.76,8.82,z+dz],.044)
+    }
+    if (i===3 || i===6 || i===8) {
+      addPlanter(kit,p,planting,-47.47,base-.13,z,1.17,3.73,.78,912+i)
+    }
+  }
+  kit.box(stone,-46.03,5.12,940,5.88,1.04,33.68)
+  kit.box(p.s.paving,-46.03,5.67,940,5.92,.075,33.77)
+  addSignPanel(kit,p,signboard,-48.43,10.03,946.45,7.33,.89,.14,Math.PI/2)
+  for (const [x,y,z,a] of [[-38.64,5.48,920.3,1.31],[-36.43,5.5,931.5,1.51],
+    [-8.08,5.50,934.3,-1.25],[4.7,5.49,920.25,2.82],[-15.1,5.5,946.85,-1.7]]) {
+    kit.box(p.s.stone,x,y-.09,z,2.95,.21,1.39,0,a)
+    addUrbanBench(kit,p,x,y+.02,z,2.36,a)
+  }
+  for (const [x,y,z] of [[-39.1,5.47,918],[-32.3,5.5,943],[-33.1,5.5,929],
+    [-13.1,5.5,938],[-9.2,5.5,927],[5,5.49,915],[-11,3.99,892],[-39.8,4.04,890.5]]) {
+    addPlazaLamp(kit,p,x,y-.07,z,4.03)
+  }
+  for (let i=0;i<5;i++) {
+    const x = 17.5, z = 928+i*1.3
+    kit.contactPad(x,5.52,z,.96,.28)
+    for (const end of [-.4,.4]) kit.rod(p.s.steel,[x+end,5.43,z],[x+end,6.26,z],.044)
+    kit.rod(p.s.steel,[x-.426,6.26,z],[x+.426,6.26,z],.043)
+  }
+  addBicycle(kit,-32.66,5.52,943.3,.68,0x24617c)
+  addBicycle(kit,17.41,5.49,928.46,.53,0xac5735)
+  addBicycle(kit,17.68,5.49,931.02,1.33,0x2d4751)
+  addBicycle(kit,17.78,5.49,933.57,1.84,0x457989)
+  const group = kit.finish()
+  const border = planting.finish()
+  const people = [east,west,bridge,regulars]
+  group.add(border.mesh,...people.map(guest=>guest.group))
+  return {
+    group,
+    update(seconds: number) {
+      border.update(seconds)
+      for (const guest of people) guest.update(seconds)
+    },
+  }
+}
+
+function addBicycle(kit: Architecture, x: number, y: number, z: number, angle: number, paint: number) {
+  const point = frame(x,y,z,angle)
+  for (const dx of [-.51,.51]) {
+    for (let i=0;i<14;i++) {
+      const rim = (j: number) => point(dx+.345*Math.cos(j*TAU/14),.364+.345*Math.sin(j*TAU/14),0)
+      kit.beam(0x202529,rim(i),rim(i+1),.043)
+      if (i%2===0) kit.beam(0x84878b,rim(i),point(dx,.364,0),.011)
+    }
+  }
+  const crank = point(-.1,.36,0), rear = point(-.51,.364,0), seat = point(-.22,.87,0), bar = point(.35,.85,0)
+  for (const [a,b] of [[rear,crank],[crank,seat],[seat,rear],[bar,crank],[seat,bar],[point(.51,.364,0),bar]]) {
+    kit.beam(paint,a,b,.044)
+  }
+  kit.beam(C.charcoal,seat,point(-.25,.97,0),.034)
+  kit.box(0x4c3121,...point(-.24,.98,0),.25,.07,.14,0,angle)
+  kit.beam(C.charcoal,bar,point(.35,1.084,0),.038)
+  kit.beam(C.charcoal,point(.35,1.084,-.29),point(.35,1.084,.29),.035)
+  kit.contactPad(x,y+.012,z,1.85,.31,angle)
 }
 
 export async function createTramStops() {
@@ -1580,22 +1773,25 @@ export async function createTramStops() {
 
   const manhattan = buildManhattan(palette, signs)
   const island = buildRooseveltIsland(palette, signs)
+  const park = riversidePark(palette)
 
   const group = new THREE.Group()
   group.name = 'nyc-tram-stops'
-  group.add(manhattan.group, island.group)
+  group.add(manhattan.group, island.group, park.group)
 
   let lastSeconds = Number.NaN
   let lastStationSeconds = Number.NaN
-  function update(seconds: number, stationSeconds = routes.nyc.start + seconds) {
+  function update(seconds: number, stationSeconds: number, eye: THREE.Vector3) {
+    park.group.visible = eye.z > 610
     if (seconds === lastSeconds && stationSeconds === lastStationSeconds) return
     lastSeconds = seconds
     lastStationSeconds = stationSeconds
-    manhattan.update(seconds, stationSeconds)
-    island.update(seconds, stationSeconds)
+    if (eye.z < 450) manhattan.update(seconds, stationSeconds)
+    if (eye.z > 505) island.update(seconds, stationSeconds)
+    if (park.group.visible) park.update(seconds)
     palette.signalGreen.emissiveIntensity = seconds === 0 ? 0.85 : 0.85 + 0.14 * Math.sin(seconds * 2.2)
   }
 
-  update(0, routes.nyc.start)
+  update(0, routes.nyc.start, manhattan.group.position)
   return { group, update }
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { createTrafficFleet, type TrafficLane, type TrafficSystem } from './traffic'
 
 const Z_MAN_ANCH = 367
 const Z_T1 = 510
@@ -89,11 +90,11 @@ function groundY(z: number): number {
 
 /** Smooth lower roadway top surface elevation; lowest structural soffit clears >= 40.2m over both channels. */
 function lowerDeckY(z: number): number {
-  if (z <= Z_MAN_LOWER_END) return 19.4
+  if (z <= Z_MAN_LOWER_END) return 19.75
   if (z < Z_MAN_ANCH) {
     const t = (z - Z_MAN_LOWER_END) / (Z_MAN_ANCH - Z_MAN_LOWER_END)
     const ease = t < 0.18 ? (t * t) / 0.36 : t - 0.09
-    return 19.4 + (38.8 - 19.4) * (ease / 0.91)
+    return 19.75 + (38.8 - 19.75) * (ease / 0.91)
   }
   if (z <= Z_T1) {
     const t = (z - Z_MAN_ANCH) / (Z_T1 - Z_MAN_ANCH)
@@ -129,10 +130,11 @@ function lowerDeckY(z: number): number {
 function upperDeckY(z: number): number {
   if (z >= Z_MAN_ANCH && z <= Z_QNS_ANCH) return lowerDeckY(z) + 9.0
   if (z < Z_MAN_ANCH) {
-    if (z <= Z_MAN_UPPER_END) return 17.2
+    // Climb early enough to clear buses under the Second Avenue girders.
+    if (z <= Z_MAN_UPPER_END) return 17.8
     const t = (z - Z_MAN_UPPER_END) / (Z_MAN_ANCH - Z_MAN_UPPER_END)
-    const ease = t < 0.14 ? (t * t) / 0.28 : t - 0.07
-    return 17.2 + (47.8 - 17.2) * (ease / 0.93)
+    const ease = t < .08 ? t * t / .16 : t - .04
+    return 17.8 + (47.8 - 17.8) * (ease / .96)
   }
   if (z >= Z_QNS_UPPER_END) return 4.0
   const t = (z - Z_QNS_ANCH) / (Z_QNS_UPPER_END - Z_QNS_ANCH)
@@ -284,9 +286,16 @@ function createMaterials(): BridgeMaterials {
       ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`
       ctx.fillRect(rand() * w, rand() * h, 2 + rand() * 4, 2 + rand() * 5)
     }
-    ctx.fillStyle = 'rgba(26,30,36,0.16)'
     for (const u of [0.12, 0.37, 0.63, 0.88]) {
-      ctx.fillRect(u * w - 12, 0, 24, h)
+      for (const offset of [-12,12]) {
+        const x = u * w + offset
+        const track = ctx.createLinearGradient(x-7,0,x+7,0)
+        track.addColorStop(0,'rgba(24,23,19,0)')
+        track.addColorStop(.5,'rgba(24,23,19,.28)')
+        track.addColorStop(1,'rgba(24,23,19,0)')
+        ctx.fillStyle = track
+        ctx.fillRect(x-7,0,14,h)
+      }
     }
     ctx.fillStyle = '#d4a942'
     ctx.fillRect(w * 0.5 - 3.8, 0, 2.4, h)
@@ -298,6 +307,10 @@ function createMaterials(): BridgeMaterials {
     ctx.fillStyle = 'rgba(226,228,224,0.72)'
     ctx.fillRect(5, 0, 3, h)
     ctx.fillRect(w - 8, 0, 3, h)
+    for (let i = 0; i < 4600; i++) {
+      ctx.fillStyle = rand() < .5 ? 'rgba(14,16,18,.30)' : 'rgba(162,153,145,.23)'
+      ctx.fillRect(rand()*w,rand()*h,1+rand(),1+rand()*3)
+    }
   })
 
   return {
@@ -770,7 +783,8 @@ class Batcher {
       if (!merged) throw new Error('Failed to merge Queensboro Bridge geometry.')
       const mesh = new THREE.Mesh(merged, mat)
       const isUnlit = mat instanceof THREE.MeshBasicMaterial
-      mesh.castShadow = !isUnlit
+      // The bridge shadow is already in the street, tree and river lighting.
+      mesh.castShadow = false
       mesh.receiveShadow = !isUnlit
       group.add(mesh)
     }
@@ -1175,6 +1189,10 @@ function buildAnchorages(b: Batcher, m: BridgeMaterials) {
       const pTur = toWorld(z, side * (TRUSS_HALF + 2.8), 0)
       const hTur = turretTop - (yLower - 1.2)
       b.frustum(m.granite, pTur.x, yLower - 1.2, pTur.z, 6.4, 13.8, 5.4, 11.4, hTur, pose.yaw, stoneMain, 4.2, stoneDark)
+      for (const y of [yUpper + 1.28, turretTop - 2.2]) {
+        b.box(m.granite, pTur.x, y, pTur.z, 6.62, .42, 13.84, pose.yaw, stoneDark, 4.2)
+        b.box(m.granite, pTur.x, y+.41, pTur.z, 6.78, .39, 14, pose.yaw, stoneLight, 4.2)
+      }
       b.box(m.granite, pTur.x, turretTop + 0.55, pTur.z, 6.2, 1.3, 12.2, pose.yaw, stoneLight, 4.0)
       // Matching Beaux-Arts ornamental cap & finial on each anchorage pavilion (~73-74m)
       b.finial(m.bronze, pTur.x, turretTop + 1.2, pTur.z, 0.92, pose.yaw)
@@ -1186,6 +1204,16 @@ function buildAnchorages(b: Batcher, m: BridgeMaterials) {
     const capC = toWorld(z, 0, yChord + 2.65)
     b.box(m.granite, capC.x, capC.y, capC.z, TRUSS_HALF * 2 + 11.2, 1.35, 10.6, pose.yaw, stoneLight, 4.0)
   }
+}
+
+function streetlamp(b: Batcher, m: BridgeMaterials, x: number, y: number, z: number, side: number) {
+  const post = 0x525d61
+  const point = (reach: number, height: number) => new THREE.Vector3(x + side*reach, y + height, z)
+  b.beam(m.steel, point(0,-.14), point(0,7.32), .128, .128, post)
+  b.beam(m.steel, point(0,7.25), point(.46,7.88), .125, .125, post)
+  b.beam(m.steel, point(.41,7.86), point(2.47,8.08), .12, .12, post)
+  b.box(m.steel, x+side*2.57, y+8.04, z, .99, .175, .39, 0, post)
+  b.box(m.lamp, x+side*2.64, y+7.937, z, .67, .045, .32)
 }
 
 function buildApproaches(b: Batcher, m: BridgeMaterials) {
@@ -1239,6 +1267,11 @@ function buildApproaches(b: Batcher, m: BridgeMaterials) {
       for (const side of [-1, 1]) {
         const p = toWorld(z, side * 9.3, yBase + hCol * 0.5)
         b.box(m.steel, p.x, p.y, p.z, 1.05, hCol, 1.15, pose.yaw, steelGirder, 5)
+        b.box(m.steel, p.x, yu-.24, p.z, 1.31, .72, 1.58, pose.yaw, steelDark, 4)
+        if (z > Z_MAN_LOWER_END) {
+          b.box(m.steel, p.x, yl+1.16, p.z, 1.29, .52, 1.46, pose.yaw, steelDark, 4)
+          b.beam(m.steel, toWorld(z,side*9.3,yu-2.3), toWorld(z,side*7.1,yu), .42, .39, steelGirder, 4)
+        }
       }
       b.beam(m.steel, toWorld(z, -9.4, yu), toWorld(z, 9.4, yu), 0.95, 1.35, steelDark, 5)
     }
@@ -1250,6 +1283,28 @@ function buildApproaches(b: Batcher, m: BridgeMaterials) {
     }
   }
   b.embankment(m.granite, sampleZs(Z_MAN_UPPER_END - 8, -36, 12), 9.0, z => upperDeckY(z) - 0.75, 12.0, stoneMain, 4.2)
+
+  for (const side of [-1,1]) {
+    const lat = side*8.61
+    for (let z = -64; z < Z_MAN_ANCH; z += 6) {
+      const end = Math.min(z+6,Z_MAN_ANCH)
+      const at = toWorld(z,lat,upperDeckY(z)+1.34)
+      b.beam(m.steel, at, toWorld(end,lat,upperDeckY(end)+1.34), .12, .14, steelDark)
+      b.box(m.steel, at.x, at.y-.19, at.z, .135, .5, .16, 0, steelDark)
+      if ((z+64)%36 === 0) streetlamp(b,m,at.x,at.y-.39,at.z,-side)
+    }
+  }
+
+  // Curb elevations sampled beside the parking lanes and traffic islands.
+  for (const [x,y,z] of [
+    [19.2,19.94,44], [18.3,19.34,69], [17.2,18.79,100], [15.7,16.83,163], [14.1,16.41,192],
+    [12.5,15.73,221], [10.9,14.32,275], [9.6,13.09,312], [8.4,11.42,349], [6.8,8.2,393],
+    [5.7,7.02,425], [4.9,6.66,453], [4.83,20,40], [3.23,19.11,76], [.6,18.79,99],
+    [-17.25,19.96,42], [-17.8,19.11,72], [-21.9,18.81,84], [-28,17.61,139],
+  ]) {
+    streetlamp(b,m,x,y,z,x < 0 ? 1 : -1)
+    b.box(m.steel,x,y+.37,z,.35,.95,.35,0,steelDark)
+  }
 
   // 2. QUEENS APPROACH VIADUCT (z=1505 -> 2125 lower, 2280 upper, straight along measured axis)
   for (let z = Z_QNS_ANCH + 32; z <= 2020; z += 32) {
@@ -1320,9 +1375,9 @@ function sampleZs(zStart: number, zEnd: number, step: number): number[] {
 }
 
 function buildDecks(b: Batcher, m: BridgeMaterials) {
-  const lowerAll = sampleZs(Z_MAN_LOWER_END - 6, Z_QNS_LOWER_END + 10, 28)
+  const lowerAll = sampleZs(Z_MAN_LOWER_END - 6, Z_QNS_LOWER_END + 10, 10)
   const mainSpan = sampleZs(Z_MAN_ANCH, Z_QNS_ANCH, 28)
-  const upperAll = sampleZs(Z_MAN_UPPER_END - 10, Z_QNS_UPPER_END + 10, 28)
+  const upperAll = sampleZs(Z_MAN_UPPER_END - 10, Z_QNS_UPPER_END + 10, 10)
 
   // 1. Lower inner 4-lane roadway (continuous from Manhattan ground to Queens ground)
   b.ribbon(m.road, lowerAll, -8.35, 8.35, lowerDeckY, 1.15, 0x9ea3a8, 0x676f76, 18, 'full')
@@ -1386,247 +1441,67 @@ function buildDecks(b: Batcher, m: BridgeMaterials) {
   }
 }
 
-interface Vehicle {
-  laneLat: number
-  dir: 1 | -1
-  upper: boolean
-  zMin: number
-  zMax: number
-  phase: number
-  speed: number
-  length: number
-  width: number
-  bodyH: number
-  cabinLen: number
-  cabinH: number
-  cabinShift: number
-  bodyColor: number
-  cabinColor: number
-  isTaxi: boolean
-}
-
-function buildTraffic(): { group: THREE.Group; update(seconds: number): void } {
-  const rand = seeded(202659)
-  const vehicles: Vehicle[] = []
-  const sedanPalette = [0x363c44, 0x8e959c, 0xc9cdd1, 0x2a3c54, 0x565c62, 0x6e3230, 0x3b4d44, 0x8b7e6d, 0x25282d]
-
-  interface LaneSpec {
+function buildTraffic(shade: THREE.Texture): TrafficSystem {
+  interface BridgeLaneSpec {
     lat: number
     dir: 1 | -1
     upper: boolean
     zMin: number
     zMax: number
     count: number
-    speedBase: number
-    allowHeavy: boolean
+    speed: number
+    allowBus: boolean
+    allowVan: boolean
+    fadeStart: number
+    fadeEnd: number
   }
 
-  const lanes: LaneSpec[] = [
+  const specs: BridgeLaneSpec[] = [
     // Lower inner Queens-bound (+Z)
-    { lat: -5.6, dir: 1, upper: false, zMin: Z_MAN_LOWER_END, zMax: Z_QNS_LOWER_END, count: 13, speedBase: 13.4, allowHeavy: true },
-    { lat: -2.1, dir: 1, upper: false, zMin: Z_MAN_LOWER_END, zMax: Z_QNS_LOWER_END, count: 12, speedBase: 14.6, allowHeavy: false },
+    { lat: -5.6, dir: 1, upper: false, zMin: Z_MAN_LOWER_END + 2, zMax: Z_QNS_LOWER_END - 2, count: 16, speed: 13.0, allowBus: true, allowVan: true, fadeStart: 8, fadeEnd: 8 },
+    { lat: -2.2, dir: 1, upper: false, zMin: Z_MAN_LOWER_END + 2, zMax: Z_QNS_LOWER_END - 2, count: 15, speed: 14.6, allowBus: false, allowVan: false, fadeStart: 8, fadeEnd: 8 },
     // Lower inner Manhattan-bound (-Z)
-    { lat: 2.1, dir: -1, upper: false, zMin: Z_MAN_LOWER_END, zMax: Z_QNS_LOWER_END, count: 12, speedBase: 14.2, allowHeavy: false },
-    { lat: 5.6, dir: -1, upper: false, zMin: Z_MAN_LOWER_END, zMax: Z_QNS_LOWER_END, count: 13, speedBase: 13.0, allowHeavy: true },
-    // Lower south outer roadway (Queens-bound, passenger cars & cabs)
-    { lat: -12.1, dir: 1, upper: false, zMin: Z_MAN_ANCH + 15, zMax: Z_QNS_ANCH - 15, count: 8, speedBase: 13.8, allowHeavy: false },
+    { lat: 2.2, dir: -1, upper: false, zMin: Z_MAN_LOWER_END + 2, zMax: Z_QNS_LOWER_END - 2, count: 15, speed: 14.3, allowBus: false, allowVan: false, fadeStart: 8, fadeEnd: 8 },
+    { lat: 5.6, dir: -1, upper: false, zMin: Z_MAN_LOWER_END + 2, zMax: Z_QNS_LOWER_END - 2, count: 16, speed: 12.7, allowBus: true, allowVan: true, fadeStart: 8, fadeEnd: 8 },
+    // Lower south outer roadway: endpoints tucked inside solid granite anchorages (zero visible wrap)
+    { lat: -12.15, dir: 1, upper: false, zMin: Z_MAN_ANCH + 1, zMax: Z_QNS_ANCH - 1, count: 11, speed: 13.6, allowBus: false, allowVan: true, fadeStart: 0, fadeEnd: 0 },
     // Upper deck Queens-bound (+Z)
-    { lat: -5.3, dir: 1, upper: true, zMin: Z_MAN_UPPER_END + 10, zMax: Z_QNS_UPPER_END - 10, count: 12, speedBase: 14.8, allowHeavy: false },
-    { lat: -1.9, dir: 1, upper: true, zMin: Z_MAN_UPPER_END + 10, zMax: Z_QNS_UPPER_END - 10, count: 11, speedBase: 15.6, allowHeavy: false },
+    { lat: -5.4, dir: 1, upper: true, zMin: Z_MAN_UPPER_END + 2, zMax: Z_QNS_UPPER_END - 2, count: 16, speed: 14.6, allowBus: false, allowVan: true, fadeStart: 8, fadeEnd: 8 },
+    { lat: -2.0, dir: 1, upper: true, zMin: Z_MAN_UPPER_END + 2, zMax: Z_QNS_UPPER_END - 2, count: 15, speed: 16.0, allowBus: false, allowVan: false, fadeStart: 8, fadeEnd: 8 },
     // Upper deck Manhattan-bound (-Z)
-    { lat: 1.9, dir: -1, upper: true, zMin: Z_MAN_UPPER_END + 10, zMax: Z_QNS_UPPER_END - 10, count: 11, speedBase: 15.2, allowHeavy: false },
-    { lat: 5.3, dir: -1, upper: true, zMin: Z_MAN_UPPER_END + 10, zMax: Z_QNS_UPPER_END - 10, count: 12, speedBase: 14.3, allowHeavy: false },
+    { lat: 2.0, dir: -1, upper: true, zMin: Z_MAN_UPPER_END + 2, zMax: Z_QNS_UPPER_END - 2, count: 15, speed: 15.6, allowBus: false, allowVan: false, fadeStart: 8, fadeEnd: 8 },
+    { lat: 5.4, dir: -1, upper: true, zMin: Z_MAN_UPPER_END + 2, zMax: Z_QNS_UPPER_END - 2, count: 16, speed: 14.2, allowBus: false, allowVan: true, fadeStart: 8, fadeEnd: 8 },
   ]
 
-  for (const lane of lanes) {
-    const span = lane.zMax - lane.zMin
-    const slot = span / lane.count
-    for (let i = 0; i < lane.count; i++) {
-      // Uniformly spaced slots + restrained jitter so vehicles never overlap
-      const phase = (i + 0.18 + rand() * 0.64) * slot
-      const roll = rand()
-      let v: Vehicle
-      if (lane.allowHeavy && i === 4) {
-        // NYC MTA Transit Bus (real scale 11.6m × 2.5m × 3.1m)
-        v = {
-          laneLat: lane.lat, dir: lane.dir, upper: lane.upper, zMin: lane.zMin, zMax: lane.zMax,
-          phase, speed: lane.speedBase, length: 11.6, width: 2.48, bodyH: 1.45,
-          cabinLen: 11.2, cabinH: 1.38, cabinShift: 0.0, bodyColor: 0x265c99, cabinColor: 0xd9dde2, isTaxi: false,
-        }
-      } else if (lane.allowHeavy && roll < 0.22) {
-        // Box delivery truck
-        v = {
-          laneLat: lane.lat, dir: lane.dir, upper: lane.upper, zMin: lane.zMin, zMax: lane.zMax,
-          phase, speed: lane.speedBase, length: 6.8, width: 2.24, bodyH: 1.25,
-          cabinLen: 4.8, cabinH: 1.55, cabinShift: -0.95, bodyColor: 0xd3d5d8, cabinColor: 0xe2e4e6, isTaxi: false,
-        }
-      } else if (roll < 0.20) {
-        // Iconic NYC Yellow Cab!
-        v = {
-          laneLat: lane.lat, dir: lane.dir, upper: lane.upper, zMin: lane.zMin, zMax: lane.zMax,
-          phase, speed: lane.speedBase, length: 4.65, width: 1.86, bodyH: 0.72,
-          cabinLen: 2.35, cabinH: 0.60, cabinShift: -0.18, bodyColor: 0xe6ad1c, cabinColor: 0x262d36, isTaxi: true,
-        }
-      } else if (roll < 0.56) {
-        // Urban SUV / Crossover
-        const paint = sedanPalette[Math.floor(rand() * sedanPalette.length)]
-        v = {
-          laneLat: lane.lat, dir: lane.dir, upper: lane.upper, zMin: lane.zMin, zMax: lane.zMax,
-          phase, speed: lane.speedBase, length: 4.75, width: 1.94, bodyH: 0.84,
-          cabinLen: 2.95, cabinH: 0.68, cabinShift: -0.35, bodyColor: paint, cabinColor: 0x242a32, isTaxi: false,
-        }
-      } else {
-        // Sedan
-        const paint = sedanPalette[Math.floor(rand() * sedanPalette.length)]
-        v = {
-          laneLat: lane.lat, dir: lane.dir, upper: lane.upper, zMin: lane.zMin, zMax: lane.zMax,
-          phase, speed: lane.speedBase, length: 4.55, width: 1.82, bodyH: 0.68,
-          cabinLen: 2.25, cabinH: 0.56, cabinShift: -0.15, bodyColor: paint, cabinColor: 0x232930, isTaxi: false,
-        }
-      }
-      vehicles.push(v)
+  const lanes: TrafficLane[] = specs.map(spec => {
+    const span = spec.zMax - spec.zMin
+    const yFn = spec.upper ? upperDeckY : lowerDeckY
+    return {
+      length: span,
+      speed: spec.speed,
+      count: spec.count,
+      allowBus: spec.allowBus,
+      allowVan: spec.allowVan,
+      flowPulse: 0.11,
+      waveCount: span > 1500 ? 3 : 2,
+      fadeStart: spec.fadeStart,
+      fadeEnd: spec.fadeEnd,
+      shadowLift: 0.04,
+      sample(s: number, lateral: number, out: THREE.Vector3) {
+        const clamped = THREE.MathUtils.clamp(s, 0, span)
+        const z = spec.dir > 0 ? spec.zMin + clamped : spec.zMax - clamped
+        const pose = bridgePose(z)
+        const lat = spec.lat + spec.dir * lateral
+        out.set(pose.x + pose.nx * lat, yFn(z), pose.z + pose.nz * lat)
+      },
     }
-  }
-
-  const count = vehicles.length
-  const bodyGeo = new THREE.BoxGeometry(1, 1, 1)
-  // Tapered upper-cabin greenhouse silhouette (sloped front windshield & rear window)
-  const cabinGeo = new THREE.BoxGeometry(1, 1, 1)
-  const cabPos = cabinGeo.getAttribute('position')
-  for (let i = 0; i < cabPos.count; i++) {
-    if (cabPos.getY(i) > 0) {
-      cabPos.setX(i, cabPos.getX(i) * 0.86)
-      cabPos.setZ(i, cabPos.getZ(i) * 0.78)
-    }
-  }
-  cabinGeo.computeVertexNormals()
-  const underGeo = new THREE.BoxGeometry(1, 1, 1)
-  const lampGeo = new THREE.BoxGeometry(1, 1, 1)
-
-  const bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.28, envMapIntensity: 0.95 })
-  const cabinMat = new THREE.MeshStandardMaterial({ roughness: 0.24, metalness: 0.35, envMapIntensity: 1.1 })
-  const underMat = new THREE.MeshLambertMaterial({ color: 0x1d2024 })
-  const lampMat = new THREE.MeshBasicMaterial()
-
-  const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, count)
-  // Extra slots in cabins for yellow cab illuminated medallion signs
-  const taxiCount = vehicles.filter(v => v.isTaxi).length
-  const cabins = new THREE.InstancedMesh(cabinGeo, cabinMat, count + taxiCount)
-  const unders = new THREE.InstancedMesh(underGeo, underMat, count)
-  // 2 lamp bars per vehicle (front warm headlights, rear red taillights)
-  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, count * 2)
+  })
 
   const bounds = new THREE.Sphere(new THREE.Vector3(-60, 40, 1100), 1450)
-  for (const mesh of [bodies, cabins, unders, lamps]) {
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    mesh.boundingSphere = bounds
-    mesh.castShadow = mesh === bodies
-    mesh.receiveShadow = mesh === bodies
-  }
-
-  // Assign static per-instance colors once
-  let taxiIdx = count
-  const col = new THREE.Color()
-  const headCol = new THREE.Color(0xfff2cc)
-  const tailCol = new THREE.Color(0xd93026)
-  const signCol = new THREE.Color(0xf6e6a8)
-  for (let i = 0; i < count; i++) {
-    const v = vehicles[i]
-    bodies.setColorAt(i, col.setHex(v.bodyColor))
-    cabins.setColorAt(i, col.setHex(v.cabinColor))
-    lamps.setColorAt(i * 2, headCol)
-    lamps.setColorAt(i * 2 + 1, tailCol)
-    if (v.isTaxi) {
-      cabins.setColorAt(taxiIdx++, signCol)
-    }
-  }
-  if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true
-  if (cabins.instanceColor) cabins.instanceColor.needsUpdate = true
-  if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true
-
-  const group = new THREE.Group()
-  group.add(bodies, cabins, unders, lamps)
-
-  const vehicleObj = new THREE.Object3D()
-  const partObj = new THREE.Object3D()
-  const tmpMat = new THREE.Matrix4()
-
-  function update(seconds: number) {
-    const t = Number.isFinite(seconds) ? seconds : 0
-    let tSign = count
-    for (let i = 0; i < count; i++) {
-      const v = vehicles[i]
-      const span = v.zMax - v.zMin
-      const raw = v.phase + v.dir * v.speed * t
-      const along = ((raw % span) + span) % span
-      const z = v.zMin + along
-      const yFn = v.upper ? upperDeckY : lowerDeckY
-      const y = yFn(z)
-      const yAhead = yFn(Math.min(v.zMax, z + 2.0))
-      const yBehind = yFn(Math.max(v.zMin, z - 2.0))
-      const dzSample = Math.min(v.zMax, z + 2.0) - Math.max(v.zMin, z - 2.0)
-      const pose = bridgePose(z)
-      const grade = dzSample > 0.1 ? (yAhead - yBehind) / dzSample : 0
-      // Vehicle local +Z points along travel direction
-      const heading = v.dir > 0 ? pose.yaw : pose.yaw + Math.PI
-      const pitch = -Math.atan(grade * v.dir)
-
-      vehicleObj.position.set(pose.x + pose.nx * v.laneLat, y, pose.z + pose.nz * v.laneLat)
-      vehicleObj.rotation.set(pitch, heading, 0, 'YXZ')
-      vehicleObj.updateMatrix()
-
-      // Dark wheel/chassis skirt sitting flush on deck
-      partObj.position.set(0, 0.24, 0)
-      partObj.scale.set(v.width * 0.94, 0.44, v.length * 0.92)
-      partObj.rotation.set(0, 0, 0)
-      partObj.updateMatrix()
-      unders.setMatrixAt(i, tmpMat.multiplyMatrices(vehicleObj.matrix, partObj.matrix))
-
-      // Main vehicle body
-      const bodyCenterY = 0.34 + v.bodyH * 0.5
-      partObj.position.set(0, bodyCenterY, 0)
-      partObj.scale.set(v.width, v.bodyH, v.length)
-      partObj.updateMatrix()
-      bodies.setMatrixAt(i, tmpMat.multiplyMatrices(vehicleObj.matrix, partObj.matrix))
-
-      // Upper greenhouse / cargo box / bus roof
-      const cabCenterY = 0.34 + v.bodyH + v.cabinH * 0.5 - 0.04
-      partObj.position.set(0, cabCenterY, v.cabinShift)
-      partObj.scale.set(v.width * 0.88, v.cabinH, v.cabinLen)
-      partObj.updateMatrix()
-      cabins.setMatrixAt(i, tmpMat.multiplyMatrices(vehicleObj.matrix, partObj.matrix))
-
-      // Taxi roof medallion sign
-      if (v.isTaxi) {
-        partObj.position.set(0, 0.34 + v.bodyH + v.cabinH + 0.09, v.cabinShift + 0.15)
-        partObj.scale.set(0.58, 0.2, 0.22)
-        partObj.updateMatrix()
-        cabins.setMatrixAt(tSign++, tmpMat.multiplyMatrices(vehicleObj.matrix, partObj.matrix))
-      }
-
-      // Front warm headlights & rear crisp taillights
-      const lampY = 0.38 + v.bodyH * 0.46
-      partObj.position.set(0, lampY, v.length * 0.5 + 0.02)
-      partObj.scale.set(v.width * 0.78, 0.16, 0.08)
-      partObj.updateMatrix()
-      lamps.setMatrixAt(i * 2, tmpMat.multiplyMatrices(vehicleObj.matrix, partObj.matrix))
-
-      partObj.position.set(0, lampY, -v.length * 0.5 - 0.02)
-      partObj.scale.set(v.width * 0.82, 0.16, 0.08)
-      partObj.updateMatrix()
-      lamps.setMatrixAt(i * 2 + 1, tmpMat.multiplyMatrices(vehicleObj.matrix, partObj.matrix))
-    }
-    bodies.instanceMatrix.needsUpdate = true
-    cabins.instanceMatrix.needsUpdate = true
-    unders.instanceMatrix.needsUpdate = true
-    lamps.instanceMatrix.needsUpdate = true
-  }
-
-  update(0)
-  return { group, update }
+  return createTrafficFleet(lanes, 202659, bounds, new THREE.Vector3(0, 45, 420), shade)
 }
 
-export function queensboro(): { group: THREE.Group; update(seconds: number): void } {
+export function queensboro(shade: THREE.Texture) {
   const materials = createMaterials()
   const batcher = new Batcher()
 
@@ -1639,15 +1514,11 @@ export function queensboro(): { group: THREE.Group; update(seconds: number): voi
 
   const group = new THREE.Group()
   group.name = 'QueensboroBridge'
-  group.add(batcher.finish())
+  const structure = batcher.finish()
+  group.add(structure)
 
-  const traffic = buildTraffic()
+  const traffic = buildTraffic(shade)
   group.add(traffic.group)
 
-  return {
-    group,
-    update(seconds: number) {
-      traffic.update(seconds)
-    },
-  }
+  return { group, structure, update: traffic.update }
 }

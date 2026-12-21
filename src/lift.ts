@@ -170,6 +170,20 @@ function tramTowers() {
   for (const [z, floor, ground] of river.slice(1,-1)) {
     const high = floor + hangerHeight - .34
     const bays = Math.ceil((high - ground) / 5)
+    if (z < 500) {
+      member([0,ground-.66,z],[0,ground+.49,z],7.35,0x928c81,9.96)
+      for (const side of [-1,1]) {
+        for (const h of [.63,1.58]) {
+          member([side*3.48,ground+h,z-4.72],[side*3.48,ground+h,z+4.72],.074,brace)
+          member([-3.48,ground+h,z+side*4.72],[3.48,ground+h,z+side*4.72],.074,brace)
+        }
+        for (let i = -4; i <= 4; i++) {
+          const x = side*3.48, dz = z+i*1.18
+          member([x,ground+.45,dz],[x,ground+1.62,dz],.068,brace)
+          if (Math.abs(i) < 4) member([i*.87,ground+.45,z+side*4.72],[i*.87,ground+1.62,z+side*4.72],.068,brace)
+        }
+      }
+    }
     function corner(level: number, side: number): End {
       const t = level / bays
       return [(side < 2 ? -1 : 1) * (2.32 - t * .92), THREE.MathUtils.lerp(ground + .8, high - 2.4, t),
@@ -194,6 +208,7 @@ function tramTowers() {
     for (const side of [-1,1]) {
       const x = side * trackOffset
       const kz = z+1.62*side
+      member([side*.263,ground+.7,z],[side*.263,high-.38,z],.073,brace)
       member([-3.22,high-.55,kz],[3.22,high-.55,kz], .45)
       member([x,high,z],[0,high,z], .54)
       member([side*1.45,high-3.6,z],[side*3.13,high,z], .37)
@@ -202,6 +217,9 @@ function tramTowers() {
         member([side*3.11,high-.46,z+dz],[side*3.11,high+.64,z+dz], .06, 0xdf9834)
       }
       member([side*3.11,high+.64,z-1.55],[side*3.11,high+.64,z+1.55],.08,0xe9b054)
+    }
+    for (let y = ground+.9; y < high-.38; y += .36) {
+      member([-.27,y,z],[.27,y,z],.043,brace)
     }
   }
   const towers = new THREE.InstancedMesh(new THREE.BoxGeometry(),

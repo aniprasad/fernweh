@@ -69,7 +69,7 @@ function grassTexture() {
 }
 
 // Two crossed, slightly splayed quads keep volume from overhead deck views and under motion.
-function clumpGeometry() {
+function clumpGeometry(samples: Int16Array) {
   const geo = new THREE.InstancedBufferGeometry()
   const pos: number[] = []
   const uvs: number[] = []
@@ -92,15 +92,28 @@ function clumpGeometry() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geo.setIndex(idx)
+  geo.setAttribute('tuft', new THREE.InstancedBufferAttribute(samples, 4))
+  geo.instanceCount = samples.length / 4
   return geo
 }
+
+const bladesFragment = `
+  uniform sampler2D grass;
+  varying vec2 st;
+  varying vec3 vColor;
+  varying float vFade;
+  void main() {
+    if (vFade < .02) discard;
+    vec4 tuft = texture2D(grass, st);
+    float alpha = smoothstep(.24, .88, tuft.a) * vFade;
+    if (alpha < .14) discard;
+    gl_FragColor = vec4(tuft.rgb * vColor, alpha);
+  }`
 
 export function meadow(buffer: ArrayBuffer, time: THREE.IUniform<number>, ridge: THREE.Texture) {
   const samples = new Int16Array(buffer)
   if (!samples.length || samples.length % 4) throw new Error('Invalid Männlichen meadow data.')
-  const blades = clumpGeometry()
-  blades.setAttribute('tuft', new THREE.InstancedBufferAttribute(samples, 4))
-  blades.instanceCount = samples.length / 4
+  const blades = clumpGeometry(samples)
   blades.boundingSphere = new THREE.Sphere(new THREE.Vector3(824, 2200, -368), 190)
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -154,18 +167,56 @@ export function meadow(buffer: ArrayBuffer, time: THREE.IUniform<number>, ridge:
         // Divide by ~0.62 average canvas luminance so blade texture modulates around 1.0 seamlessly.
         vColor = terrainCol * sunLight * survey * tipLift * 1.48;
       }`,
-    fragmentShader: `
-      uniform sampler2D grass;
+    fragmentShader: bladesFragment,
+  })
+  return new THREE.Mesh(blades, material)
+}
+
+export function parkGrass(buffer: ArrayBuffer, time: THREE.IUniform<number>, stops: THREE.Texture) {
+  const samples = new Int16Array(buffer)
+  let split = 0
+  while (split < samples.length && samples[split+2] < 0) split += 4
+  if (samples.length%4 || !split || split >= samples.length) throw new Error('Invalid tramway lawns.')
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time, stops: { value: stops }, grass: { value: grassTexture() } },
+    alphaToCoverage: true, side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec4 tuft;
+      uniform sampler2D stops;
+      uniform float time;
       varying vec2 st;
       varying vec3 vColor;
       varying float vFade;
       void main() {
-        if (vFade < .02) discard;
-        vec4 tuft = texture2D(grass, st);
-        float alpha = smoothstep(.24, .88, tuft.a) * vFade;
-        if (alpha < .14) discard;
-        gl_FragColor = vec4(tuft.rgb * vColor, alpha);
+        vec3 base = tuft.xyz * vec3(.02,.01,.02) + vec3(0.,0.,480.);
+        float seed = fract(dot(tuft.xz,vec2(.2783,.7631)));
+        float h = tuft.w*.01, t = position.y;
+        float viewDist = distance(base,cameraPosition);
+        vFade = 1.-smoothstep(21.,54.,viewDist);
+        float a = seed*6.283185;
+        vec2 offset = mat2(cos(a),sin(a),-sin(a),cos(a))*position.xz*(.09+1.78*h);
+        float wind = .48*sin(dot(base.xz,vec2(.42,.15))-.9*time)
+                   + .27*sin(dot(base.xz,vec2(.91,-.41))-1.69*time);
+        float lean = (.12+.27*wind+.055*sin(3.61*time+7.*a))*t*t*h;
+        vec3 p = base + vec3(offset.x+lean, (t-.22)*h - .064*abs(lean), offset.y+lean*.35);
+        gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
+        st = uv;
+        float island = step(480.,base.z);
+        vec2 ground = (base.xz-vec2(0.,48.+864.*island))/192.+.5;
+        ground = (ground+vec2(0.,island))*vec2(.75,.5);
+        vec3 tint = textureLod(stops,ground,0.).rgb;
+        float lit = max(0., dot(normalize(p-cameraPosition),normalize(vec3(-.86,.68,-.42))));
+        float sheen = .79 + (.43+.07*wind+.27*lit*lit)*t;
+        vColor = tint*vec3(1.63,1.51,1.7)*sheen*(.90+.2*fract(seed*23.93));
       }`,
+    fragmentShader: bladesFragment,
   })
-  return new THREE.Mesh(blades, material)
+  const group = new THREE.Group()
+  for (const [i,data] of [samples.subarray(0,split),samples.subarray(split)].entries()) {
+    const geo = clumpGeometry(data)
+    const centre = i ? new THREE.Vector3(-14,5,913) : new THREE.Vector3(-8,20,30)
+    geo.boundingSphere = new THREE.Sphere(centre,78)
+    group.add(new THREE.Mesh(geo,material))
+  }
+  return group
 }

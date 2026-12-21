@@ -12,6 +12,8 @@ const MAX_TOWER_STEP = 0.005;
 const TOWER_COOLDOWN = 4;
 const ROCKER_DELAYS = [0.03, 0.175, 0.33, 0.475] as const;
 
+type FerrySound = { level: number, dx: number, dz: number, shift: number };
+
 // [baseFreqHz, Q, baseGain]
 const HARMONIC_MODES: readonly (readonly [number, number, number])[] = [
   [124, 8.0, 0.095],
@@ -320,6 +322,14 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   const tires = addBand(ctx, swishSource, traffic, "bandpass", 930, .67, 0);
   const engines = addBand(ctx, rumbleSource, traffic, "bandpass", 116, 1.65, 0);
   const river = addBand(ctx, airSource, ambienceGate, "bandpass", 630, .55, 0);
+  const waterline = ctx.createStereoPanner();
+  waterline.connect(ambienceGate);
+  const lap = addBand(ctx, swishSource, waterline, "bandpass", 1450, 1.15, 0);
+  const wash = addBand(ctx, airSource, waterline, "lowpass", 450, .69, 0);
+  const ferry = ctx.createStereoPanner();
+  ferry.connect(ambienceGate);
+  const propeller = addBand(ctx, rumbleSource, ferry, "bandpass", 86, 4.2, 0);
+  const diesel = addBand(ctx, airSource, ferry, "bandpass", 167, 5.2, 0);
 
   // Layer 1: Enclosed cabin mountain air & subtle high-altitude seal draft
   const airLowpass = makeFilter(ctx, "lowpass", 320, 0.6);
@@ -387,7 +397,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       ambienceGate.gain.setTargetAtTime(playing ? 1 : 0, now, playing ? 0.32 : 0.16);
     },
 
-    updateMix(trip: Journey, pan: number, now: number): void {
+    updateMix(trip: Journey, pan: number, now: number, vessel?: FerrySound): void {
       const ceiling = maxFreq(ctx);
       const t = trip.clock;
       const progress = trip.fraction;
@@ -450,14 +460,28 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       // The avenue traffic recedes behind the cabin. On the river the
       // moving bridge deck is to the south, regardless of travel direction.
       const channel = smoothstep(.54, .68, progress) * (1 - smoothstep(.86, .95, progress));
-      const road = city ? (.65 + .35 * outside) * (1 - .68 * smoothstep(.30, .83, progress)) : 0;
+      const pier = city && progress > .95 ? outside * smoothstep(38, 101, -trip.z) : 0;
+      const road = city ? (.65 + .35 * outside) * (1 - .68 * smoothstep(.30, .83, progress)) * (1-.43*pier) : 0;
       const pass = (.5 + .5 * Math.sin(t * .82 + Math.sin(t * .67) * 2)) ** 4;
       traffic.pan.setTargetAtTime(clamp(-.54 * rightX + .21 * rightZ * Math.sin(t * .67), -.8, .8), now, .15);
       tires.filter.frequency.setTargetAtTime(510 + 650 * outside + 380 * pass, now, .15);
       tires.gain.gain.setTargetAtTime(road * (.066 + .054 * pass), now, .17);
       engines.filter.frequency.setTargetAtTime(84 + 44 * pass, now, .27);
       engines.gain.gain.setTargetAtTime(road * (.095 + .048 * pass), now, .24);
-      river.gain.gain.setTargetAtTime(city ? .061 * (channel + outside * progress) : 0, now, .33);
+      const surge = (.5+.5*Math.sin(2.18*t+1.64*Math.sin(t*.43))) ** 2;
+      river.gain.gain.setTargetAtTime(city ? .038 * (channel + outside * progress) : 0, now, .33);
+      waterline.pan.setTargetAtTime(clamp(-rightZ*.42+.18*rightX*Math.sin(1.17*t),-.66,.66),now,.18);
+      lap.filter.frequency.setTargetAtTime(1020+840*surge,now,.17);
+      lap.gain.gain.setTargetAtTime(pier*(.037+.118*surge),now,.11);
+      wash.gain.gain.setTargetAtTime(pier*(.046+.058*surge),now,.31);
+      const load = vessel ? Math.min(1,vessel.level)*(.27*channel+.79*pier) : 0;
+      const bearing = vessel ? (vessel.dx*rightX+vessel.dz*rightZ)/Math.max(.35,vessel.level) : 0;
+      const pitch = 1 + .003*(vessel?.shift ?? 0) + .007*Math.sin(t*2.8);
+      ferry.pan.setTargetAtTime(clamp(.83*bearing,-.83,.83),now,.12);
+      propeller.filter.frequency.setTargetAtTime(81*pitch,now,.1);
+      diesel.filter.frequency.setTargetAtTime(162*pitch,now,.1);
+      propeller.gain.gain.setTargetAtTime(load*.098*(.94+.06*Math.sin(t*19.2)),now,.14);
+      diesel.gain.gain.setTargetAtTime(load*.046,now,.19);
 
       const atWengen = !city && !trip.quick ? 1 - smoothstep(0, .02, progress) : 0;
       if (atWengen > .001) {
@@ -724,7 +748,7 @@ export class RideAudio {
     this.graph?.setMuted(nextMuted);
   }
 
-  public update(trip: Journey, playing: boolean, pan: number): void {
+  public update(trip: Journey, playing: boolean, pan: number, vessel?: FerrySound): void {
     if (!this.ctx || !this.graph || this.ctx.state !== "running") {
       this.wasWalking = false;
       this.lastFraction = null;
@@ -786,7 +810,7 @@ export class RideAudio {
     this.lastFraction = fraction;
 
     const clampedPan = Number.isFinite(pan) ? clamp(pan, -1, 1) : 0;
-    this.graph.updateMix(trip, clampedPan, now);
+    this.graph.updateMix(trip, clampedPan, now, vessel);
 
     if (trip.walking) {
       if (!this.wasWalking) {

@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { Frustum, Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { Journey } from '../src/journey.ts'
 import { printSize } from '../src/postcard.ts'
+import { avenueLight, avenueTraffic } from '../src/traffic.ts'
+import { waterHeight } from '../src/tidalWater.ts'
 
 function walk(trip, seconds = 30) {
   trip.interact()
@@ -234,4 +238,77 @@ test('manual island exploration respects the pier entrance, rails and guided ret
   assert.equal(trip.guided, false)
   walk(trip, 40)
   assert.equal(trip.action, 'Ride to Manhattan')
+})
+
+function streetScene() {
+  const data = readFileSync(new URL('../public/new-york/lanes.bin', import.meta.url))
+  const fleet = avenueTraffic(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
+  return (t, eye, frustum) => {
+    fleet.update(t, eye, frustum)
+    const result = []
+    const matrix = new Matrix4()
+    for (const mesh of fleet.group.children) {
+      if (!mesh.visible || mesh.material.transparent) continue
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix)
+        assert.ok(matrix.elements.every(Number.isFinite))
+        result.push(new Vector3().setFromMatrixPosition(matrix).toArray())
+      }
+    }
+    return result
+  }
+}
+
+test('traffic keeps its place when the passenger turns away and back with the clock paused', () => {
+  const vehicles = streetScene()
+  const camera = new PerspectiveCamera(55, 16/9, .1, 350)
+  camera.position.set(-5, 34, 65)
+  function snapshot(t, z) {
+    camera.lookAt(-5, 20, z)
+    camera.updateMatrixWorld()
+    const projection = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    return vehicles(t, camera.position, new Frustum().setFromProjectionMatrix(projection))
+  }
+  const avenue = snapshot(42, 23)
+  assert.ok(avenue.some(([x, y, z]) => Math.abs(x)<30 && Math.abs(y-20)<.25 && Math.abs(z-23)<6))
+  assert.notDeepEqual(snapshot(42, 252), avenue)
+  assert.notDeepEqual(snapshot(43, 23), avenue)
+  assert.deepEqual(snapshot(42, 23), avenue)
+})
+
+test('the front of each Second Avenue lane waits behind the crosswalk and starts on green', () => {
+  const vehicles = streetScene()
+  const atLight = t => vehicles(t, new Vector3(23,23,24))
+    .filter(([x, , z]) => Math.abs(z-24)<7 && x>-25 && x<38)
+    .map(([x]) => x).sort((a,b) => a-b)
+  assert.equal(avenueLight(14), 'amber')
+  assert.equal(avenueLight(20), 'red')
+  const waiting = atLight(20)
+  assert.ok(waiting.length>=3 && waiting[0]>26)
+  assert.deepEqual(atLight(22),waiting)
+  assert.equal(avenueLight(29),'green')
+  assert.ok(atLight(29)[0]<20)
+})
+
+test('the cars along East 60th stay parked as traffic turns past the first tram tower', () => {
+  const vehicles = streetScene()
+  const eye = new Vector3(0, 39, 135)
+  const curb = ([x, , z]) => x>8 && x<15 && z>160 && z<232
+  const turn = ([x, , z]) => x>-16 && x<8 && z>140 && z<232
+  const now = vehicles(35, eye)
+  const later = vehicles(41, eye)
+  assert.ok(now.some(curb) && now.some(turn))
+  assert.deepEqual(now.filter(curb), later.filter(curb))
+  assert.notDeepEqual(now.filter(turn), later.filter(turn))
+})
+
+test('a ferry riding the tide is stable at rest and moves continuously through the channel', () => {
+  const height = t => waterHeight(6.65*t-960, 690+.153*(6.65*t-960), t)
+  const start = height(140)
+  const elevations = Array.from({ length: 600 }, (_, i) => height(140 + i/60))
+  assert.ok(Math.max(...elevations) - Math.min(...elevations) > .05)
+  for (let i=1; i<elevations.length; i++) {
+    assert.ok(Math.abs(elevations[i]-elevations[i-1]) < .02, 'no abrupt heave between frames')
+  }
+  assert.equal(height(140),start)
 })

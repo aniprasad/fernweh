@@ -1,6 +1,14 @@
 import * as THREE from 'three'
+import {
+  applyStandPose,
+  applyWalkPose,
+  buildFigureBatch,
+  hashInt,
+  resolveFigureSpec,
+} from './humanFigure'
 
 type Site = [east: number, elevation: number, south: number]
+export type BystanderSite = [x: number, y: number, z: number, yaw: number, style: number]
 
 // Footpaths traced on SWISSIMAGE, with elevations sampled on the rendered
 // terrain. Both paths are outside the playable station and cabin floors.
@@ -21,96 +29,282 @@ const village: Site[] = [
   [-672.54, 1278.3, 303], [-667, 1278.15, 312],
 ]
 
-export function trail(samples: Site[], pace: number, start: number, jackets: [number, number], sun: [number, number] = [9, 5]) {
-  const path = new THREE.CatmullRomCurve3(samples.map(p => new THREE.Vector3(...p)))
-  const towardSun = new THREE.Vector2(...sun).normalize().multiplyScalar(.6)
-  const length = path.getLength()
-  const duration = length / pace + 1
-  const group = new THREE.Group()
-  const people = new THREE.InstancedMesh(new THREE.SphereGeometry(.5, 8, 6),
-    new THREE.MeshLambertMaterial(), jackets.length * 16)
-  const shadows = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0x151b28, transparent: true, opacity: .38, depthWrite: false }), jackets.length)
-  for (const mesh of [people, shadows]) {
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    mesh.boundingSphere = new THREE.Sphere().setFromPoints(path.points)
-    mesh.boundingSphere.radius += 2
-    group.add(mesh)
+/** Soft ground contact + sun-projected shadow shader for trail walkers. */
+function createTrailShadowMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vDist;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vDist = length(mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vDist;
+      void main() {
+        // PlaneGeometry rotated -PI/2 around X maps vUv.y=1 -> z=-0.36 (under feet) and vUv.y=0 -> z=+1.68 (cast tip).
+        float v = 1.0 - vUv.y;
+        vec2 c = (vec2(vUv.x, v) - vec2(0.5, 0.18)) * vec2(2.7, 5.0);
+        float contact = exp(-dot(c, c) * 1.7) * 0.44;
+
+        float along = (v - 0.16) / 0.80;
+        float lateral = abs(vUv.x - 0.5) * 2.0;
+        float taper = mix(0.46, 0.20, clamp(along, 0.0, 1.0));
+        float bodyMask = smoothstep(-0.06, 0.10, along) * (1.0 - smoothstep(0.62, 1.0, along));
+        float castAlpha = exp(-pow(lateral / max(0.08, taper), 2.0) * 1.9) * bodyMask * mix(0.29, 0.07, clamp(along, 0.0, 1.0));
+
+        float fade = 1.0 - smoothstep(220.0, 480.0, vDist);
+        float alpha = clamp(max(contact, castAlpha) + min(contact, castAlpha) * 0.30, 0.0, 0.48) * fade;
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(0.075, 0.095, 0.135, alpha);
+      }`,
+  })
+}
+
+/** Shoe contacts follow the person's stance rather than the axes of the platform. */
+function createContactShadowMesh(sites: BystanderSite[], origin: THREE.Vector3): THREE.Mesh {
+  const pos: number[] = []
+  const uv: number[] = []
+  const idx: number[] = []
+  for (const [sx, sy, sz, yaw, style] of sites) {
+    const dx = Math.cos(yaw), dz = Math.sin(yaw)
+    const y = sy - origin.y + 0.008
+    for (const side of [-1, 1]) {
+      const base = pos.length / 3
+      for (const [u, v] of [[0,0],[1,0],[1,1],[0,1]]) {
+        const across = side*.113 + (u-.5)*.385 + (style%2 ? .022 : -.022)
+        const forward = .046 + (v-.5)*.526
+        pos.push(sx-origin.x+dx*across+dz*forward, y, sz-origin.z-dz*across+dx*forward)
+        uv.push(u, v)
+      }
+      idx.push(base, base + 2, base + 1, base, base + 3, base + 2)
+    }
   }
-  const body = new THREE.Object3D()
-  const part = new THREE.Object3D()
-  const color = new THREE.Color()
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  geo.setIndex(idx)
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      void main() {
+        vec2 d = (vUv - 0.5) * 2.0;
+        float r2 = dot(d, d);
+        if (r2 > 1.0) discard;
+        float soft = exp(-r2 * 2.45) * (1.0 - smoothstep(0.58, 1.0, r2));
+        float alpha = soft * 0.64;
+        if (alpha < 0.006) discard;
+        gl_FragColor = vec4(0.06, 0.075, 0.105, alpha);
+      }`,
+  })
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  return mesh
+}
+
+function trailSeed(samples: Site[], start: number, jacket: number, i: number): number {
+  const p = samples[0] ?? [0, 0, 0]
+  return hashInt(
+    Math.imul(Math.round(p[0] * 10), 73856093)
+    ^ Math.imul(Math.round(p[2] * 10), 19349663)
+    ^ Math.imul(Math.round(start * 10), 83492791)
+    ^ jacket
+    ^ Math.imul(i + 1, 2654435761),
+  ) % 100000
+}
+
+export function trail(
+  samples: Site[],
+  pace: number,
+  start: number,
+  jackets: [number, number],
+  sun: [number, number] = [9, 5],
+  crossing?: { cycle: number, offset: number },
+) {
+  const points = samples.map(p => new THREE.Vector3(p[0], p[1], p[2]))
+  const path = new THREE.CatmullRomCurve3(points)
+  const length = path.getLength()
+  const sunLen = Math.hypot(sun[0], sun[1]) || 1
+  const shadowDirX = -sun[0] / sunLen
+  const shadowDirZ = -sun[1] / sunLen
+  const shadowYaw = Math.atan2(shadowDirX, shadowDirZ)
+
+  // Swiss trails live above 1000m; NYC sidewalks and East River quays live near sea level.
+  const hiker = samples.length > 0 && samples[0][1] > 100
+
+  const bounds = new THREE.Sphere().setFromPoints(points)
+  const origin = bounds.center.clone()
+  const localSphere = new THREE.Sphere(new THREE.Vector3(), bounds.radius + 3)
+
+  const specs = jackets.map((jacket, i) =>
+    resolveFigureSpec(trailSeed(samples, start, jacket, i), hiker ? 'hiker' : 'urban', jacket, false),
+  )
+  const { mesh: people, rigs, clock } = buildFigureBatch(specs)
+  people.position.copy(origin)
+  people.boundingSphere = localSphere
+
+  // Quad spans x in [-0.55, 0.55], z in [-0.36, 1.68] around (0, 0, 0) in shadow local space
+  const shadowGeo = new THREE.PlaneGeometry(1.10, 2.04)
+  shadowGeo.rotateX(-Math.PI / 2)
+  shadowGeo.translate(0, 0, 0.66)
+  const shadows = new THREE.InstancedMesh(shadowGeo, createTrailShadowMaterial(), jackets.length)
+  shadows.position.copy(origin)
+  shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  shadows.boundingSphere = localSphere
+  shadows.castShadow = false
+  shadows.receiveShadow = false
+
+  const group = new THREE.Group()
+  group.add(people, shadows)
+
+  const walkerParams = jackets.map((_, i) => {
+    const walkerPace = pace * (i === 0 ? 1.0 : hiker ? 0.965 : 0.935)
+    const duration = length / walkerPace + 1
+    const rest = crossing ? crossing.cycle - duration : hiker ? (i === 0 ? 8.8 : 10.6) : (i === 0 ? 7.5 : 9.8)
+    // Hikers stroll as a loosely separated pair (~5.5m apart); urban pedestrians pass each other naturally.
+    let offset: number
+    if (crossing) {
+      // Walkers leave opposite curbs on red, then wait for the next cycle.
+      offset = crossing.offset + i*crossing.cycle - start
+    } else if (i === 0) {
+      offset = start
+    } else if (hiker) {
+      offset = start + 5.2
+    } else {
+      // Place walker 1 on the opposing return leg near the visible mid-stretch at t = 0
+      const targetTravel = Math.max(2, Math.min(length - 2, length - pace * start - Math.min(12, length * 0.25)))
+      offset = duration + rest + targetTravel / walkerPace
+    }
+    const strideFreq = (1 / (0.68 * (specs[i].height / 1.72))) * Math.PI
+    const baseLane = i === 0 ? (hiker ? -0.32 : -0.40) : (hiker ? 0.34 : 0.42)
+    return { walkerPace, duration, rest, offset, strideFreq, baseLane }
+  })
+
   const point = new THREE.Vector3()
   const tangent = new THREE.Vector3()
-  let count = 0
-  let painted = false
-
-  function piece(tint: number, x: number, y: number, z: number, w: number, h: number, d: number, pitch = 0) {
-    part.position.set(x, y, z)
-    part.scale.set(w, h, d)
-    part.rotation.set(pitch, 0, 0)
-    part.updateMatrix()
-    people.setMatrixAt(count, part.matrix.premultiply(body.matrix))
-    if (!painted) people.setColorAt(count, color.setHex(tint))
-    count++
-  }
-
+  const shadowObj = new THREE.Object3D()
+  shadowObj.rotation.order = 'YXZ'
   function update(time: number) {
-    count = 0
-    jackets.forEach((jacket, i) => {
-      // Ease into a rest at each junction, then turn before heading back.
-      const t = (time + start + 3.6 * i) % (2 * (duration + 9))
-      const back = t >= duration + 9
-      const leg = back ? t - duration - 9 : t
+    if (time === clock.value) return
+    clock.value = time
+
+    for (let i = 0; i < rigs.length; i++) {
+      const rig = rigs[i]
+      const { walkerPace, duration, rest, offset, strideFreq, baseLane } = walkerParams[i]
+      const cycle = 2 * (duration + rest)
+      const t = (((time + offset) % cycle) + cycle) % cycle
+      const back = t >= duration + rest
+      const leg = back ? t - duration - rest : t
       const speed = Math.max(0, Math.min(leg, 1, duration - leg))
-      const travel = leg < 1 ? pace * leg * leg / 2 : leg > duration - 1
-        ? length - pace * speed * speed / 2 : pace * (leg - .5)
-      const u = back ? 1 - travel / length : travel / length
+      const travel = leg < 1
+        ? walkerPace * leg * leg * 0.5
+        : leg > duration - 1
+          ? length - walkerPace * speed * speed * 0.5
+          : walkerPace * (leg - 0.5)
+      const u = THREE.MathUtils.clamp(back ? 1 - travel / length : travel / length, 0, 1)
+
       path.getPointAt(u, point)
       path.getTangentAt(u, tangent)
+      const horizLen = Math.hypot(tangent.x, tangent.z) || 1
       const heading = Math.atan2(tangent.x, tangent.z)
-      const lane = i ? .3 : -.3
-      point.x += lane * Math.cos(heading)
-      point.z -= lane * Math.sin(heading)
-      const turn = THREE.MathUtils.smoothstep(leg - duration, 5, 8)
-      body.position.copy(point)
-      body.rotation.y = heading + Math.PI * (Number(back) + turn)
-      body.scale.setScalar(i ? .95 : 1.03)
-      body.updateMatrix()
+      const lane = baseLane + Math.sin(u * Math.PI * 3 + i * 2.1) * 0.08
+      const px = point.x + lane * Math.cos(heading)
+      const py = point.y
+      const pz = point.z - lane * Math.sin(heading)
 
-      const phase = travel * (i ? 4.89 : 4.6)
-      const hip = .905 - .034 * speed * Math.cos(phase) ** 2
-      const pack = i ? 0x903f2a : 0x253347
-      piece(0x30353a, 0, hip, 0, .34, .27, .25)
-      piece(jacket, 0, hip + .32, .03, .41, .69, .31, .12)
-      piece(pack, 0, hip + .33, -.16, .37, .56, .29, .13)
-      piece(0xbc8261, 0, hip + .738, .094, .205, .25, .22)
-      piece(0x453932, 0, hip + .815, .06, .23, .15, .23)
-      piece(i ? 0x23384a : 0xe5d7b7, 0, hip + .855, .1, .24, .11, .3)
-      for (const side of [-1, 1]) {
-        const swing = side * speed * Math.cos(phase)
-        const lift = Math.max(0, -side * Math.sin(phase)) * speed
-        const thigh = .06 + swing * .32 + lift * .27
-        const shin = thigh - .11 - lift * .61
-        const kneeY = hip - .415 * Math.cos(thigh)
-        const kneeZ = .415 * Math.sin(thigh)
-        const ankleY = kneeY - .407 * Math.cos(shin)
-        const ankleZ = kneeZ + .407 * Math.sin(shin)
-        piece(0x353b44, side * .095, (hip + kneeY) / 2, kneeZ / 2, .18, .55, .19, -thigh)
-        piece(0x262c36, side * .095, (kneeY + ankleY) / 2, (kneeZ + ankleZ) / 2, .137, .52, .14, -shin)
-        piece(0x302823, side * .095, Math.max(.064, ankleY), ankleZ + .055, .145, .14, .29, lift * .45)
-        piece(jacket, side * .207, hip + .38, .03 - swing * .055, .147, .39, .15, swing * .42)
-        piece(jacket, side * .217, hip + .12, .085 - swing * .154, .115, .32, .124, swing * .4 - .48)
-      }
-      part.position.set(point.x - towardSun.x, point.y + .09 - tangent.y * .45, point.z - towardSun.y)
-      part.rotation.set(-tangent.y, Math.atan2(towardSun.x, towardSun.y), 0, 'YXZ')
-      part.scale.set(.23, 1, .82)
-      part.updateMatrix()
-      shadows.setMatrixAt(i, part.matrix)
-    })
-    painted = true
-    people.instanceMatrix.needsUpdate = shadows.instanceMatrix.needsUpdate = true
+      const turnStart = rest * 0.52
+      const turnEnd = rest * 0.88
+      const turn = THREE.MathUtils.smoothstep(leg - duration, turnStart, turnEnd)
+      const yaw = heading + Math.PI * (Number(back) + turn)
+
+      // Slope along walking direction (uphill positive, downhill negative)
+      const dirSign = back ? -1 : 1
+      const walkSlope = (tangent.y / horizLen) * dirSign
+      const phase = travel * strideFreq + i * 1.93
+
+      applyWalkPose(rig, px - origin.x, py - origin.y, pz - origin.z, yaw, phase, speed, walkSlope, time)
+
+      // Ground-hugging shadow aligned with supplied sun vector and local terrain slope along shadowDir
+      const pathDirX = tangent.x / horizLen
+      const pathDirZ = tangent.z / horizLen
+      const grade = tangent.y / horizLen
+      const shadowSlope = grade * (shadowDirX * pathDirX + shadowDirZ * pathDirZ)
+      const shadowPitch = -Math.atan(Math.max(-0.45, Math.min(0.45, shadowSlope)))
+      shadowObj.position.set(px - origin.x, py - origin.y + 0.016, pz - origin.z)
+      shadowObj.rotation.set(shadowPitch, shadowYaw, 0, 'YXZ')
+      const hRatio = rig.hScale
+      shadowObj.scale.set(hRatio, 1, hRatio)
+      shadowObj.updateMatrix()
+      shadows.setMatrixAt(i, shadowObj.matrix)
+    }
+
+    shadows.instanceMatrix.needsUpdate = true
   }
+
+  update(0)
+  return { group, update }
+}
+
+export function bystanders(sites: BystanderSite[], castShadow = false) {
+  const group = new THREE.Group()
+  if (sites.length === 0) {
+    return {
+      group,
+      update(_time: number) {},
+    }
+  }
+
+  const pts = sites.map(([x, y, z]) => new THREE.Vector3(x, y, z))
+  const bounds = new THREE.Sphere().setFromPoints(pts)
+  const origin = bounds.center.clone()
+  const localSphere = new THREE.Sphere(new THREE.Vector3(), bounds.radius + 2.5)
+
+  const specs = sites.map(([, , , , style]) =>
+    resolveFigureSpec(style, 'urban', undefined, true),
+  )
+  const { mesh: people, rigs, clock } = buildFigureBatch(specs)
+  people.position.copy(origin)
+  people.boundingSphere = localSphere
+  people.castShadow = castShadow
+  people.receiveShadow = castShadow
+
+  const contactShadows = createContactShadowMesh(sites, origin)
+  contactShadows.position.copy(origin)
+  contactShadows.geometry.boundingSphere = localSphere
+
+  group.add(people, contactShadows)
+
+  function update(time: number) {
+    if (time === clock.value) return
+    clock.value = time
+    for (let i = 0; i < rigs.length; i++) {
+      const [sx, sy, sz, yaw] = sites[i]
+      applyStandPose(rigs[i], sx - origin.x, sy - origin.y, sz - origin.z, yaw, time)
+    }
+  }
+
+  update(0)
   return { group, update }
 }
 

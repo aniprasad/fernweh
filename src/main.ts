@@ -86,6 +86,7 @@ function sound(on: boolean, unlock = riding()) {
 
 function togglePause(value = !paused) {
   paused = value
+  ride.setMotion(!paused && !camera)
   viewChanged = true
   lastTime = performance.now()
   for (const id of ['toggle', 'freeze']) {
@@ -134,6 +135,7 @@ function findPeak(direction: number) {
 
 function viewfinder(enabled: boolean) {
   camera = enabled
+  ride.setMotion(riding() && !paused && !camera)
   const scope = enabled && ride.trip.usingTelescope
   if (!scope) ride.trip.leaveTelescope()
   if (enabled && !scope) ride.trip.cancelGuidedView()
@@ -260,8 +262,8 @@ async function snap() {
 function leave(destination: 'finished' | 'ready') {
   cancelAnimationFrame(animation)
   keys.clear()
-  viewfinder(false)
   body.dataset.state = destination
+  viewfinder(false)
   home.hidden = true
   get('notice').textContent = ''
   audio.update(ride.trip, false, 0)
@@ -316,7 +318,7 @@ function frame(now: number) {
     if (trip.usingTelescope !== inScope) viewfinder(trip.usingTelescope)
     ride.draw()
     viewChanged = false
-    audio.update(trip, !paused, ride.pan)
+    audio.update(trip, !paused, ride.pan, ride.ferrySound)
     updateDisplay()
     if (!camera && !body.classList.contains('immersive')) {
       if (trip.laps > laps) notice(`Round trip complete. Welcome back to ${trip.line.from}.`)

@@ -934,7 +934,7 @@ function getPassingMaterials(city: boolean): PassingMaterials {
     exteriorDarkGlass: new THREE.MeshPhysicalMaterial({
       color: 0x23313d,
       transparent: true,
-      opacity: 0.72,
+      opacity: city ? 0.58 : 0.72,
       roughness: 0.07,
       metalness: 0.08,
       clearcoat: 0.65,

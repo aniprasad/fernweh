@@ -9,7 +9,7 @@ A first-person travel experience for desktop browsers. Choose a place on the tit
 
 Use **? → Return to menu** to change places without losing your album. The optional `?route=nyc` URL opens New York directly.
 
-On the island terrace, press **R** or choose **Walk to river** for an optional one-minute stroll to the end of the pier. Look downriver for ferries and gulls, or back across the water at Manhattan. Press **E** to head back to the tram. The promenade is an imagined connection to the real riverbank.
+On the island terrace, press **R** or choose **Walk to river** for a one-minute stroll past the park to the pier. Watch the ferry wakes break up the reflections of the bridge and Midtown. The sound of tires gives way to water against the pier, and distant engines follow the boats. Press **E** to head back to the tram. The promenade is an imagined connection to the real riverbank.
 
 Look for the yellow-billed Alpine chough on Wengen's railing, walkers on the hillside paths, and birds circling over the valley. Wind moves the spruce crowns, meadow grasses and clouds. Pausing the ride also pauses the scenery; the system's reduced-motion setting stills these ambient movements.
 
@@ -26,7 +26,9 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-Three.js draws the moving world locally. First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 5 MB of geographic data, loaded only when selected. Both places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+Three.js draws the moving world locally. First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, loaded only when selected. Both places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, river, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+
+On slower devices the city adjusts the live resolution during the ride. Pausing or opening the camera restores the full display detail. Print resolution is independent of this adjustment.
 
 ## Controls
 
@@ -75,4 +77,8 @@ The ready-to-use files are in `public\wengen` and `public\new-york`; no Python t
 
 `terrain.bin` uses a 32-bit vertex count, signed 16-bit horizontal offsets, unsigned 16-bit decimetre elevations and 32-bit triangle indices. Rebuild the terrain and dependent assets together. `tools\daylight.py` calculates sunlight and terrain occlusion off-line; the runtime adds moving cabin shadows, small cloud and waterfall motions, and distance-dependent atmospheric color. Their clock follows the ride, including pause and reduced-motion settings.
 
-Use `python -m tools.newyork` to rebuild only the city files. This uses the shared sky in `public\wengen` and caches public data pages in `.cache\nyc`. Local distances are metres from the Manhattan station, with +Z toward the island and +X uptown. The ground, waterfront, tree roots and traffic lanes share the same elevation surface; regenerate them together. The facade lighting uses a baked afternoon shadow-height map. The river reflects the live scene. The city is a snapshot; reprocessing current records may change individual buildings and roads.
+Use `python -m tools.newyork` to rebuild only the city files. This uses the shared sky and surface textures in `public\wengen` and caches public data pages in `.cache\nyc`. Local distances are metres from the Manhattan station, with +Z toward the island and +X uptown. The ground, waterfront, tree roots, grass and traffic lanes share the same elevation surface; regenerate them together. The facade lighting uses a baked afternoon shadow-height map. The city is a snapshot; reprocessing current records may change individual buildings and roads.
+
+`stops.webp` packs the plaza, the island park and a strip of East 60th Street below the tram at 12.5 cm per pixel. `lawns.bin` anchors vegetation to the same grid. The 16 profiles in `lanes.bin` cover the avenues, FDR Drive, West Main Street, a turning lane and three parking stretches. The bridge has its own curved lanes. Traffic, pedestrians and boat passages follow the journey clock rather than live schedules. People crossing Second Avenue use the same signal as the cars.
+
+The river reflects the skyline, bridge, trees and ferries. The same long waves set the height of the water and tilt the boats. A locally generated tile of smaller wave slopes (`ripples.png`) breaks up the reflections without needing to animate individual ripples on the CPU.

@@ -1,10 +1,15 @@
 import * as THREE from 'three'
 import { sceneryFiles } from './assets'
 import { soaringBirds } from './birds'
+import { parkGrass } from './meadow'
 import { queensboro } from './queensboro'
 import { skyline } from './skyline'
 import { createTramStops } from './tramStops'
-import { avenueTraffic, ferryService, quays, streetTrees } from './riverLife'
+import { tidalWater } from './tidalWater'
+import { avenueTraffic } from './traffic'
+import { streetTrees } from './cityTrees'
+import { bystanders } from './walkers'
+import { ferryService, quays } from './riverLife'
 
 const { binary, photo } = sceneryFiles('new-york')
 
@@ -79,7 +84,8 @@ function afternoon(sky: THREE.Texture, time: THREE.IUniform<number>) {
   return dome
 }
 
-function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.Texture) {
+function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.Texture, stops: THREE.Texture,
+  grain: THREE.Texture) {
   const count = new DataView(data).getUint32(0, true)
   const start = 4 + count * 6
   if (!count || start >= data.byteLength || (data.byteLength - start) % 6) throw new Error('Invalid New York ground.')
@@ -92,13 +98,17 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
   geo.setAttribute('position', pos)
   geo.setIndex(new THREE.BufferAttribute(triangles, 1))
   const car = new THREE.Vector3(), other = new THREE.Vector3()
+  grain.wrapS = grain.wrapT = THREE.RepeatWrapping
   const land = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    uniforms: { districts: { value: districts }, streets: { value: streets }, car: { value: car }, other: { value: other } },
+    uniforms: {
+      districts: { value: districts }, streets: { value: streets }, car: { value: car }, other: { value: other },
+      stops: { value: stops }, grain: { value: grain },
+    },
     vertexShader: vertex,
     fragmentShader: `
       ${light}
       ${noise}
-      uniform sampler2D streets, districts;
+      uniform sampler2D streets, districts, stops, grain;
       uniform vec3 car, other;
       float shade(vec3 p) {
         vec3 d = p + vec3(0.,1.5,0.) - world;
@@ -111,10 +121,32 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
         vec3 wide = texture2D(districts, world.xz / 6400. + .5).rgb;
         vec3 detail = texture2D(streets, here / 1536. + .5).rgb;
         vec3 rgb = mix(detail,wide,smoothstep(620.,764.,max(abs(here.x),abs(here.y))));
-        float grass = smoothstep(.016,.074,rgb.g-rgb.r);
-        float close = 1.-smoothstep(.08,.42,length(fwidth(world.xz)));
-        float grain = wave(world.xz*3.5) + .55*wave(world.xz*.27);
-        rgb *= 1. + close * (.12+.27*grass) * grain;
+        float island = step(480.,world.z);
+        vec2 site = world.xz - vec2(0.,48.+864.*island);
+        float nearby = 1.-smoothstep(69.,94.,max(abs(site.x),abs(site.y)));
+        vec2 uv = (site/192.+.5+vec2(0.,island))*vec2(.75,.5);
+        rgb = mix(rgb,texture2D(stops,uv).rgb,nearby);
+        vec2 approach = world.xz-vec2(-8.,294.);
+        vec2 ends = smoothstep(vec2(22.,172.),vec2(31.,191.),abs(approach));
+        vec2 road = approach/vec2(256.,384.)+vec2(.875,.5);
+        rgb = mix(rgb,texture2D(stops,road).rgb,1.-max(ends.x,ends.y));
+
+        vec2 p = mat2(.9993,-.036,.036,.9993)*world.xz;
+        float grass = smoothstep(.022,.084,rgb.g-dot(rgb.rb,vec2(.47,.53)));
+        // White road paint lies on asphalt, not jointed paving slabs.
+        float pavement = (1.-grass)*smoothstep(.356,.55,rgb.r)*(1.-smoothstep(.684,.755,rgb.r));
+        float close = 1.-smoothstep(.045,.67,length(fwidth(p)));
+        vec3 small = texture2D(grain,p/3.4).rgb-.5;
+        vec3 coarse = texture2D(grain,mat2(.548,-.836,.836,.548)*p/14.7).rgb-.5;
+        float turf = .48*small.g+.38*coarse.g+.24*coarse.b;
+        float asphalt = small.r*.28 + .19*coarse.b + .10*wave(.21*p);
+        vec2 slab = p / vec2(1.69,1.71);
+        vec2 joints = abs(fract(slab+.5)-.5);
+        vec2 fw = fwidth(slab)+.001;
+        vec2 line = 1.-smoothstep(vec2(0.),fw+.008,joints);
+        float groove = max(line.x*min(1.,.013/fw.x), line.y*min(1.,.013/fw.y));
+        float stone = .14*small.r+.17*coarse.b-.40*groove+.077*(noise(floor(slab))-.5);
+        rgb *= 1. + close * mix(mix(asphalt,stone,pavement),turf,grass);
         rgb *= 1.-.42*max(shade(car),shade(other));
         rgb = mix(vec3(.235,.242,.22),rgb,smoothstep(.8,2.3,world.y));
         gl_FragColor = vec4(aerial(rgb),1.);
@@ -123,86 +155,7 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
   return { land, car, other }
 }
 
-// A single low-resolution reflected view supplies the *current* skyline and
-// the bridge trusses to the ripples, even when looking out the side window.
-function channel(scene: THREE.Scene, time: THREE.IUniform<number>, wakes: THREE.Vector4[]) {
-  const mirror = new THREE.PerspectiveCamera()
-  mirror.layers.set(1)
-  mirror.matrixAutoUpdate = false
-  const flip = new THREE.Matrix4().makeScale(1,-1,1)
-  const projected = new THREE.Matrix4()
-  const target = new THREE.WebGLRenderTarget(640, 384)
-  const geometry = new THREE.PlaneGeometry(16000, 16000).rotateX(-Math.PI / 2)
-  const surface = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
-    uniforms: { time, reflected: { value: target.texture }, projected: { value: projected }, wakes: { value: wakes } },
-    vertexShader: vertex,
-    fragmentShader: `
-      ${light}
-      ${noise}
-      uniform sampler2D reflected;
-      uniform mat4 projected;
-      uniform vec4 wakes[2];
-      void main() {
-        vec2 p = world.xz;
-        vec3 eye = normalize(cameraPosition-world);
-        float range = length(cameraPosition-world);
-        vec2 flow = vec2(time*.51,time*.12);
-        float swell = wave((p + flow)*vec2(.11,.36));
-        float roll = wave((p - flow)*vec2(.41,.95));
-        float ripple = wave(mat2(.77,.64,-.64,.77) * (p + flow) * vec2(.83,2.5));
-        float detail = 1.-smoothstep(210.,720.,range);
-        vec3 n = normalize(vec3(.062*roll+.087*swell,1.,.16*roll+.081*swell+.13*ripple*detail));
-        vec4 clip = projected * vec4(world,1.);
-        vec2 uv = .5*clip.xy/clip.w+.5;
-        vec2 warp = n.xz * vec2(.095,.17);
-        vec3 reflection = texture2D(reflected,clamp(uv+warp, .001,.999)).rgb;
-        float fresnel = .13 + .72*pow(1.-clamp(dot(eye,n),0.,1.),3.6);
-        vec3 base = mix(vec3(.09,.248,.266),vec3(.22,.397,.434),.52+roll*.37+swell*.52);
-        vec3 water = mix(base,reflection*vec3(.83,.945,1.),fresnel);
-        water += (swell*.056+roll*.081+ripple*.08*detail)*vec3(.6,.88,1.);
-        float glint = max(0.,dot(reflect(-eye,n),sun));
-        water += vec3(1.,.828,.51) * (.35*pow(glint,56.)+1.35*pow(glint,540.));
-        float span = abs(p.x + 27. + p.y*.033 - 56.);
-        water *= 1.-.205*(1.-smoothstep(11.,20.,span+2.*roll));
-        for (int i=0;i<2;i++) {
-          vec2 delta = p - wakes[i].xy;
-          vec2 along = wakes[i].zw;
-          float back = -dot(delta,along);
-          float side = abs(dot(delta,vec2(-along.y,along.x)));
-          float foam = 1.-smoothstep(.1,2.1+max(0.,back)*.021,abs(side-3.-back*.18+roll*1.25));
-          foam += .74*(1.-smoothstep(2.,6.,side))*(1.-smoothstep(12.,90.,back));
-          water = mix(water,vec3(.92,.93,.87),.58*foam*smoothstep(1.,10.,back)
-            *(1.-smoothstep(20.,135.,back))*(.67+.76*ripple));
-        }
-        gl_FragColor = vec4(mix(aerial(water),air,smoothstep(2000.,3350.,range)),1.);
-      }`,
-  }))
-  surface.renderOrder = 2
-  scene.add(surface)
-  return {
-    reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
-      mirror.matrix.copy(flip).multiply(camera.matrixWorld).multiply(flip)
-      mirror.updateMatrixWorld(true)
-      mirror.projectionMatrix.copy(camera.projectionMatrix)
-      projected.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse)
-      const previous = renderer.getRenderTarget()
-      const shadows = renderer.shadowMap.enabled
-      try {
-        // Before the first main render no depth texture exists for the
-        // mirror's shadow samplers. The reflection needs only direct light.
-        renderer.shadowMap.enabled = false
-        renderer.setRenderTarget(target)
-        renderer.render(scene, mirror)
-      } finally {
-        renderer.setRenderTarget(previous)
-        renderer.shadowMap.enabled = shadows
-      }
-    },
-    dispose() { target.dispose() },
-  }
-}
-
-export async function eastRiver(scene: THREE.Scene, progress: (fraction: number) => void) {
+export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progress: (fraction: number) => void) {
   let loaded = 0, total = 0
   async function track<T>(request: Promise<T>) {
     total++
@@ -210,11 +163,14 @@ export async function eastRiver(scene: THREE.Scene, progress: (fraction: number)
     progress(++loaded / total)
     return value
   }
-  const [ground, buildings, trees, roads, districts, sky, stations, lanes, environment, shade, banks] = await Promise.all([
+  const shared = sceneryFiles('wengen')
+  const [ground, buildings, trees, roads, districts, sky, stations, lanes, environment, shade, banks, ripples,
+    grass, stops, grain] = await Promise.all([
     track(binary('ground.bin')), track(binary('blocks.bin')), track(binary('trees.bin')),
     track(photo('streets.webp', 4)), track(photo('districts.webp', 2)),
-    track(sceneryFiles('wengen').photo('sky.webp')), track(createTramStops()), track(binary('lanes.bin')),
-    track(photo('skyline.webp')), track(photo('shade.png')), track(binary('quays.bin')),
+    track(shared.photo('sky.webp')), track(createTramStops()), track(binary('lanes.bin')),
+    track(photo('skyline.webp')), track(photo('shade.png')), track(binary('quays.bin')), track(photo('ripples.png', 2)),
+    track(binary('lawns.bin')), track(photo('stops.webp', 6)), track(shared.photo('alpine.webp', 4)),
   ])
   environment.flipY = true
   environment.mapping = THREE.EquirectangularReflectionMapping
@@ -222,36 +178,52 @@ export async function eastRiver(scene: THREE.Scene, progress: (fraction: number)
   scene.environment = environment
   scene.environmentIntensity = 1.15
   const time = { value: 0 }
-  const { land, car, other } = cityGround(ground, districts, roads)
-  const bridge = queensboro()
+  const visible = new THREE.Frustum()
+  const view = new THREE.Matrix4()
+  const eye = new THREE.Vector3()
+  const { land, car, other } = cityGround(ground, districts, roads, stops, grain)
+  const verges = parkGrass(grass, time, stops)
+  const bridge = queensboro(shade)
   const gulls = soaringBirds(time, light, true)
   const ferries = ferryService()
   const waterfront = quays(banks)
-  const traffic = avenueTraffic(lanes)
-  const river = channel(scene, time, ferries.wakes)
+  const traffic = avenueTraffic(lanes, shade)
+  const riders = bystanders([
+    [-1.18,.01,-1.76,-1.98,5], [-1.26,.01,-1.09,-1.08,12],
+    [-1.05,.01,1.49,-1.38,27], [-.07,.01,2.28,.34,9],
+    [.98,.01,1.74,1.34,18], [1.20,.01,-1.29,1.94,31],
+  ])
+  passing.add(riders.group)
+  const river = tidalWater(scene, light, time, ferries.wakes, ripples, banks, shade, car, other)
   scene.fog = new THREE.FogExp2(0xe7d9c6, .00031)
   const city = skyline(buildings, shade)
   const skyDome = afternoon(sky, time)
   scene.traverse(item => {
     if (item instanceof THREE.Light) item.layers.enable(1)
   })
-  for (const item of [city, skyDome, bridge.group, ferries.group, waterfront.group, gulls.birds]) {
+  for (const item of [city, skyDome, bridge.structure, ferries.group, waterfront.group, gulls.birds]) {
     item.traverse((object: THREE.Object3D) => object.layers.enable(1))
-    scene.add(item)
   }
-  scene.add(land, stations.group, traffic.group, streetTrees(trees, roads))
+  scene.add(city, skyDome, bridge.group, ferries.group, waterfront.group, gulls.birds)
+  scene.add(land, stations.group, traffic.group, streetTrees(trees, roads, time, shade), verges)
   return {
     ...river,
-    update(seconds: number, cabin: THREE.Vector3, passing: THREE.Vector3, stationSeconds: number) {
+    ferrySound: ferries.sound,
+    update(seconds: number, cabin: THREE.Vector3, camera: THREE.PerspectiveCamera, stationSeconds: number) {
       time.value = seconds
+      eye.setFromMatrixPosition(camera.matrixWorld)
+      visible.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
       car.copy(cabin)
-      other.copy(passing)
-      stations.update(seconds, stationSeconds)
+      other.copy(passing.position)
+      riders.group.visible = other.distanceToSquared(eye) < 250*250
+      if (riders.group.visible) riders.update(seconds)
+      verges.visible = car.z < 139 || car.z > 802
+      stations.update(seconds, stationSeconds, eye)
       gulls.update(seconds)
-      bridge.update(seconds)
-      ferries.update(seconds)
+      bridge.update(seconds, eye, visible)
+      ferries.update(seconds, eye)
       waterfront.update(seconds)
-      traffic.update(seconds)
+      traffic.update(seconds, eye, visible)
     },
   }
 }

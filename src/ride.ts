@@ -9,6 +9,7 @@ import type { createStations } from './stations'
 import type { eastRiver } from './eastRiver'
 
 const { clamp } = THREE.MathUtils
+const pixelBudget = 2_600_000
 
 export function createRenderer(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
@@ -34,6 +35,10 @@ export class Ride {
   private readonly sunlight = new THREE.Vector3(9, 11, 5).normalize()
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shadowRadius = 0
+  private motionPixels = pixelBudget
+  private motion = false
+  private sampleSeconds = 0
+  private sampleFrames = 0
 
   constructor(private readonly renderer: THREE.WebGLRenderer, readonly route: Route = 'wengen') {
     this.canvas = renderer.domElement
@@ -42,7 +47,7 @@ export class Ride {
     this.passenger = createPassengerCar(city)
     this.other = createPassingCar(city)
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(1536, 1536)
+    this.sun.shadow.mapSize.setScalar(city ? 1024 : 1536)
     this.sun.shadow.normalBias = .008
     this.sun.shadow.bias = -.00025
     this.passenger.car.add(this.camera)
@@ -62,7 +67,7 @@ export class Ride {
   async load(progress: (fraction: number) => void) {
     if (this.route === 'nyc') {
       const { eastRiver } = await import('./eastRiver')
-      this.city = await eastRiver(this.scene, progress)
+      this.city = await eastRiver(this.scene, this.other.car, progress)
     } else {
       this.landscape = await addScenery(this.scene, progress)
     }
@@ -83,6 +88,7 @@ export class Ride {
     }
     this.scene.traverse(object => {
       if (object instanceof THREE.InstancedMesh) object.dispose()
+      if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose()
       if (!(object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points)) return
       geometries.add(object.geometry)
       if (Array.isArray(object.material)) object.material.forEach(m => materials.add(m))
@@ -100,7 +106,7 @@ export class Ride {
     geometries.forEach(geometry => geometry.dispose())
     this.city?.dispose()
     textures.forEach(texture => {
-      if (!texture.isRenderTargetTexture) texture.dispose()
+      if (!texture.renderTarget) texture.dispose()
     })
     this.sun.shadow.dispose()
     this.renderer.renderLists.dispose()
@@ -126,7 +132,8 @@ export class Ride {
   resize() {
     const w = Math.max(1, this.canvas.clientWidth)
     const h = Math.max(1, this.canvas.clientHeight)
-    const density = Math.min(devicePixelRatio, 2, Math.sqrt(2_600_000 / (w * h)))
+    const budget = this.motion ? this.motionPixels : pixelBudget
+    const density = Math.min(devicePixelRatio, 2, Math.sqrt(budget / (w * h)))
     const width = Math.round(w * density)
     const height = Math.round(h * density)
     if (this.canvas.width === width && this.canvas.height === height && this.camera.aspect === w / h) return false
@@ -135,6 +142,27 @@ export class Ride {
     this.camera.fov = clamp(66 + (1.5 - w / h) * 20, 66, 86)
     this.camera.updateProjectionMatrix()
     return true
+  }
+
+  // Leave the menu, paused scene and camera at full detail. Only reduce the
+  // live city buffer after sustained slow frames, never after a single stall.
+  setMotion(active: boolean) {
+    if (!this.city || this.motion === active) return
+    this.motion = active
+    this.sampleSeconds = this.sampleFrames = 0
+    this.resize()
+  }
+
+  private samplePace(dt: number) {
+    if (!this.motion || dt <= 0 || dt > .2 || this.motionPixels <= 1_000_000) return
+    this.sampleFrames++
+    this.sampleSeconds += dt
+    if (this.sampleSeconds < 2) return
+    if (this.sampleFrames / this.sampleSeconds < 33) {
+      this.motionPixels = Math.max(1_000_000, this.canvas.width * this.canvas.height * .71)
+      this.resize()
+    }
+    this.sampleSeconds = this.sampleFrames = 0
   }
 
   cover() {
@@ -147,6 +175,7 @@ export class Ride {
     this.trip.yaw = 1.35 - narrow * .24
     if (this.route === 'nyc') {
       this.trip.seconds = 30.88 - .25 * narrow
+      this.trip.clock = this.trip.seconds
       this.trip.x = -1.42
       this.trip.z = -1.64
       this.trip.yaw = 1.28 - .20 * narrow
@@ -167,6 +196,7 @@ export class Ride {
     }
     await this.waitForGraphics()
     this.trip = new Journey(mode, this.route)
+    this.motionPixels = pixelBudget
     this.zoom = 1
     this.resize()
     this.draw()
@@ -180,6 +210,10 @@ export class Ride {
     const position = this.toOther.setFromMatrixPosition(this.camera.matrixWorld)
     position.subVectors(this.other.car.position, position).normalize()
     return this.cameraRight.setFromMatrixColumn(this.camera.matrixWorld, 0).dot(position)
+  }
+
+  get ferrySound() {
+    return this.city?.ferrySound
   }
 
   set zoom(value: number) {
@@ -207,6 +241,7 @@ export class Ride {
   }
 
   move(dt: number, keys: Set<string>, paused: boolean) {
+    this.samplePace(dt)
     const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
     const horizontal = axis('ArrowRight', 'ArrowLeft')
     const vertical = axis('ArrowDown', 'ArrowUp')
@@ -237,9 +272,10 @@ export class Ride {
     }
     placeCar(this.passenger, trip, true, sway)
     placeCar(this.other, trip, false, sway)
+    const eye = this.camera.getWorldPosition(this.sun.target.position)
     const time = sway ? trip.clock : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
-    this.city?.update(time, this.passenger.car.position, this.other.car.position, trip.stationSeconds)
+    this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds)
     this.passenger.setDoorOpening(trip.doors)
     if (this.stations) {
       this.stations.group.visible = !trip.quick
@@ -255,8 +291,7 @@ export class Ride {
       camera.updateProjectionMatrix()
       this.sun.shadow.normalBias = nearStation ? .022 : .008
     }
-    this.camera.getWorldPosition(this.sun.target.position)
-    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunlight, radius * 2.5)
+    this.sun.position.copy(eye).addScaledVector(this.sunlight, radius * 2.5)
     this.city?.reflect(this.renderer, this.camera)
     this.renderer.render(this.scene, this.camera)
   }
