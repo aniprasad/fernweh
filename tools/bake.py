@@ -5,7 +5,6 @@ Source: Federal Office of Topography swisstopo, in Swiss LV95 metres.
 """
 import gzip
 import math
-import random
 import re
 import struct
 import time
@@ -15,22 +14,26 @@ from pathlib import Path
 
 import numpy as np
 import requests
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage, interpolate, spatial
+from .daylight import alpine_meadow, bake_light, refine_ridges, refine_span
+from .facades import build_atlas
+from .foliage import spruces
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache" / "swiss"
 OUT = ROOT / "public" / "wengen"
 E, N = 2637700, 1162100  # scene origin; +x is east, +z is south
+DOCKS = [(-705, 325, 1282.5), (772, -447, 2229.5)]
 
 
 def download(url):
     name = url.split("?")[0].split("/")
     path = CACHE / ("-".join(name[-3:]) if name[-1].endswith((".jpeg", ".terrain")) else name[-1])
     if not path.exists():
-        time.sleep(.32)  # four workers at most; stay well below the WMTS fair-use limit
-        response = requests.get(url, timeout=60, headers={"User-Agent": "FirstLift/0.1 (scenery preparation)"})
+        time.sleep(.4)  # four workers at most; stay below the WMTS fair-use limit
+        response = requests.get(url, timeout=60, headers={"User-Agent": "Fernweh/0.2 (scenery preparation)"})
         response.raise_for_status()
         path.write_bytes(response.content)
     return path
@@ -61,11 +64,11 @@ def mosaic(product, edition, east, north, count):
     return data
 
 
-def photo(level, step, size, filename):
+def photo(level, step, size, east=0, south=0):
     # Small, fixed near and horizon cutouts of SWISSIMAGE. The middle distance
     # comes from the separate full-resolution 2 m download product.
-    x0 = round((E - 2420000) / step) - size // 2
-    y0 = round((1350000 - N) / step) - size // 2
+    x0 = round((E + east - 2420000) / step) - size // 2
+    y0 = round((1350000 - N + south) / step) - size // 2
     result = Image.new("RGB", (size, size))
 
     def tile(cell):
@@ -77,7 +80,16 @@ def photo(level, step, size, filename):
 
     each_tile(tile, ((x, y) for y in range(y0//256, (y0+size-1)//256+1)
                      for x in range(x0//256, (x0+size-1)//256+1)))
-    result.save(OUT / filename, quality=91, method=5)
+    return result
+
+
+def save_photo(image, filename, width):
+    # Keep the original footprint and georeferencing, but avoid allocating
+    # full survey resolution (and its mip chain) for the distant landscape.
+    if width < image.width:
+        image = image.resize((width, width), Image.Resampling.LANCZOS)
+        image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=45, threshold=2))
+    image.save(OUT / filename, quality=92, method=5)
 
 
 def degrees(x, z):
@@ -88,16 +100,12 @@ def degrees(x, z):
     return lon*100/36, lat*100/36
 
 
-def terrain(ground):
-    # A denser grid around the cabin preserves parallax; the horizon needs far
-    # fewer samples per square kilometre.
-    axis = np.rint(225 * np.sinh(np.linspace(-np.arcsinh(20000/225), np.arcsinh(20000/225), 513))).astype("<i2")
-    x, z = np.meshgrid(axis.astype(float), axis.astype(float))
-    lon, lat = degrees(x, z)
-    heights = np.empty_like(x)
-    radius = np.maximum(np.abs(x), np.abs(z))
-    near = radius < 1240
-    heights[near] = ndimage.map_coordinates(ground, [(1164000-N+z[near])/2-.5, (E-2636000+x[near])/2-.5], order=1)
+def regional_heights(region):
+    """Sample the two Swiss terrain levels on a common 10 m grid for offline lighting."""
+    axis = np.arange(-20000, 20001, 10, dtype=float)
+    heights = np.full((len(axis), len(axis)), np.nan, np.float32)
+    longitudes, _ = degrees(axis, 0)
+    _, latitudes = degrees(0, axis)
 
     def sample(key):
         # Swiss federal 3D terrain service: quantized-mesh vertices are delta
@@ -111,25 +119,58 @@ def terrain(ground):
         count, = struct.unpack_from("<I", raw, 88)
         packed = np.frombuffer(raw, "<u2", 3*count, 92).astype(np.int32).reshape(3, count)
         u, v, h = np.cumsum((packed >> 1) ^ -(packed & 1), axis=1) / 32767
-        select = mask & (tx == i) & (ty == j)
+        # Bound the interpolation work to a single tile plus projection skew.
+        col = np.searchsorted(longitudes, np.array([i, i+1]) * step - 180)
+        row = np.searchsorted(-latitudes, 90 - np.array([j+1, j]) * step)
+        rows = slice(max(0, row[0]-36), row[1]+36)
+        cols = slice(max(0, col[0]-36), col[1]+36)
+        x, z = np.meshgrid(axis[cols], axis[rows])
+        lon, lat = degrees(x, z)
+        px, py = (lon+180)/step-i, (lat+90)/step-j
+        select = (px >= 0) & (py >= 0) & (px < 1) & (py < 1)
+        select &= np.maximum(abs(x), abs(z)) <= extent
         grid = interpolate.LinearNDInterpolator((u, v), low+(high-low)*h)
-        heights[select] = grid(px[select]-i, py[select]-j)
+        heights[rows, cols][select] = grid(px[select], py[select])
 
-    for level, mask in [(13, ~near & (radius < 4500)), (11, radius >= 4500)]:
-        px, py = (lon+180)*2**level/180, (lat+90)*2**level/180
-        tx, ty = px.astype(int), py.astype(int)
-        each_tile(sample, set(zip(tx[mask], ty[mask])))
-    if not np.all(np.isfinite(heights)) or heights[256, 256] < 1400:
-        raise ValueError("Incomplete or misplaced terrain")
-    save_mesh(x, z, heights)
+    for level, extent in [(11, 20000), (13, 11200)]:
+        step = 180 / 2**level
+        bounds = np.array([degrees(x, z) for x in [-extent, extent] for z in [-extent, extent]])
+        ids = ((bounds + [180, 90])/step).astype(int)
+        x0, z0 = ids.min(axis=0)
+        x1, z1 = ids.max(axis=0)
+        each_tile(sample, ((i, j) for j in range(z0, z1+1) for i in range(x0, x1+1)))
+
+    # Keep the sheer west wall opposite Wengen, not just the immediate route,
+    # in the high-resolution swissALTI3D survey. Feather its outside boundary.
+    tile = heights[1710:2410, 1530:2230]
+    x, z = np.meshgrid(np.arange(700), np.arange(700))
+    detail = ndimage.map_coordinates(region, [z*5-.5, x*5-.5], order=1, mode="nearest")
+    feather = np.clip(np.minimum.reduce([z, x, 699-x, 699-z])/14, 0, 1)
+    tile += (detail - tile) * feather
+    if not np.all(np.isfinite(heights)):
+        raise ValueError("Missing Swiss terrain samples")
+    return heights
+
+
+def terrain(ground, regional):
+    axis = np.rint(225 * np.sinh(np.linspace(-np.arcsinh(20000/225), np.arcsinh(20000/225), 513))).astype("<i2")
+    x, z = np.meshgrid(axis.astype(float), axis.astype(float))
+    heights = ndimage.map_coordinates(regional, [2000+z/10, 2000+x/10], order=1)
+    near = np.maximum(abs(x), abs(z)) < 1240
+    heights[near] = ndimage.map_coordinates(ground, [(1164000-N+z[near])/2-.5, (E-2636000+x[near])/2-.5], order=1)
+    mesh = save_mesh(x, z, heights, ground, regional)
     print(f"Terrain: {heights.min():.0f}-{heights.max():.0f} m, center {heights[256, 256]:.1f} m")
-    return axis, heights
+    return axis, heights, mesh
 
 
-def save_mesh(x, z, height):
+def save_mesh(x, z, height, ground, regional):
+    # Give the near field its own detail budget before refining the skylines.
+    outer = np.array([46, 50, 56, 62, 70, 78, 88, 100, 114, 130, 148, 168, 190, 214, 240, 270, 300])
+    samples = np.r_[-outer[::-1], np.arange(-42, 43, 2), outer]
+    budget = 52000
     # Retain the largest *screen-space* departures from a coarse surface, so
     # a flat meadow costs little and the outline of each peak stays sharp.
-    along = np.clip(((x-30)*1477 - (z+66)*772) / (1477**2 + 772**2), -.1, .1)
+    along = np.clip(((x-30)*1477 - (z+66)*772) / (1477**2 + 772**2), -.5, .5)
     distance = np.sqrt((x-1477*along-30)**2 + (z+772*along+66)**2 + (height-1711-947*along)**2)
     keep = np.zeros_like(x, bool)
     keep[::8, ::8] = True
@@ -139,18 +180,50 @@ def save_mesh(x, z, height):
         candidates = np.flatnonzero((error > 1.45) & (error == ndimage.maximum_filter(error, 3)))
         if not len(candidates):
             break
-        available = 65535 - keep.sum()
+        available = budget - keep.sum()
         if len(candidates) >= available:
             keep.flat[candidates[np.argsort(error.flat[candidates])[-available:]]] = True
             break
         keep.flat[candidates] = True
-    triangles = spatial.Delaunay(np.column_stack((z[keep], x[keep]))).simplices
+    points = np.column_stack((x[keep], z[keep], height[keep]))
+    # Concentrate detail at the decks, thinning out towards the far meadows.
+    for dx, dz, floor in DOCKS:
+        gx, gz = np.meshgrid(samples, samples)
+        gx, gz = dx + gx.ravel(), dz + gz.ravel()
+        terrain = ndimage.map_coordinates(ground, [(1164000-N+gz)/2-.5, (E-2636000+gx)/2-.5], order=1)
+        offset = np.column_stack((gx-dx, gz-dz))
+        side, along = offset @ [-.461, -.887], offset @ [.887, -.461]
+        blend = np.clip(np.minimum(17-np.abs(along), 18-np.abs(side+1))/5, 0, 1)
+        if dx < 0:
+            blend = np.maximum(blend, np.clip(np.minimum(23-np.abs(along), 32-np.abs(side+13))/7, 0, 1))
+            pit = (side > -4) & (side < 14.5) & (np.abs(along) < 11)
+            terrain += blend * (floor - np.where(pit, 2.35, .55) - terrain)
+        else:
+            terrain += blend * (np.minimum(terrain, floor - .5) - terrain)
+        # Preserve survey ridges beyond the platform while removing coincident samples.
+        outside = np.max(np.abs(points[:, :2]-[dx, dz]), axis=1) > 48
+        site = np.column_stack((gx, gz, terrain))
+        near = np.max(np.abs(site[:, :2]-[dx,dz]), axis=1) <= 48
+        spacing = spatial.cKDTree(points[outside, :2]).query(site[:, :2])[0]
+        points = np.vstack((points[outside], site[near | (spacing > 3)]))
+    points = refine_span(refine_ridges(points, regional), ground)
+    triangles = spatial.Delaunay(points[:, [1, 0]]).simplices
+    if len(np.unique(points[:, :2], axis=0)) != len(points) or not np.isfinite(points).all():
+        raise ValueError("Invalid or duplicated terrain samples")
+    if (points[:, 2] < 0).any() or (points[:, 2] > 6553.5).any():
+        raise ValueError("Altitude outside the unsigned decimetre range")
+    # Draw nearer ridges first, so the GPU can reject hidden slopes before shading them.
+    radius = np.hypot(*points[triangles[:, 0], :2].T)
+    triangles = triangles[np.argsort(radius // 128, kind="stable")]
     with (OUT / "terrain.bin").open("wb") as out:
-        out.write(struct.pack("<H", keep.sum()))
-        np.column_stack((x[keep], z[keep])).astype("<i2").tofile(out)
-        np.rint(height[keep]*10).astype("<u2").tofile(out)
-        triangles.astype("<u2").tofile(out)
+        out.write(struct.pack("<I", len(points)))
+        points[:, :2].astype("<i2").tofile(out)
+        np.rint(points[:, 2]*10).astype("<u2").tofile(out)
+        if len(points) % 2:
+            out.write(b"\0\0")
+        triangles.astype("<u4").tofile(out)
     print(f"Terrain mesh: {len(triangles)} triangles")
+    return points
 
 
 def buildings(ortho):
@@ -173,6 +246,9 @@ def buildings(ortho):
             cx, _, cz = points.mean(axis=0)
             if np.hypot(cx, cz) > 2100:
                 continue
+            if any(np.hypot(cx-x, cz-z) < radius for x, z, radius in
+                   [(-705, 325, 37), (772, -447, 26), (933, -240, 20)]):
+                continue  # replaced by the detailed, open station models
             indices = np.abs(np.asarray(faces.findall(data), int)) - 1
             triangles = points[indices]
             rgb = ortho[round((1166000-N+cz)/2), round((E-2634000+cx)/2)]
@@ -188,7 +264,7 @@ def buildings(ortho):
     return ndimage.binary_dilation(np.asarray(mask), iterations=2)
 
 
-def forest(ground, built):
+def forest(ground, built, mesh):
     # Lidar crown tops, excluding structures. The imagery still supplies the
     # shadows and ground colour between trees.
     canopy = np.zeros_like(ground)
@@ -208,41 +284,17 @@ def forest(ground, built):
     j, i = np.where(peaks)
     rng = np.random.default_rng(7)
     x, z = i*2+1+2636000-E, j*2+1+N-1164000
-    keep = rng.random(len(i)) > np.clip((np.hypot(x, z)-600)/660, 0, 1)
+    density = np.clip((1260 - np.hypot(x, z))/660, 0, 1)
+    # Thin trees near the alpine treeline; lidar also picks up cliff edges.
+    density *= np.clip((2040 - ground[j, i])/170, 0, 1)
+    keep = rng.random(len(i)) < density
     trees = np.stack([x, ground[j, i]-1.2, z, height[j, i]+2.8], axis=1)[keep]
+    # Triangulate in the same axis order as save_mesh. Swapping the axes
+    # flips diagonals on regular tiles, enough to float trees on a cliff.
+    terrain = interpolate.LinearNDInterpolator(mesh[:, [1, 0]], mesh[:, 2])
+    trees[:, 1] = terrain(trees[:, [2, 0]]) - 1.2
     np.rint(trees * 10).astype("<i2").tofile(OUT / "trees.bin")
     print(f"Forest: {len(trees)} crowns")
-
-
-def spruces():
-    # Draw overlapping whorls of needle-covered boughs at double resolution.
-    # One atlas keeps the whole stand in a single draw call.
-    rng = random.Random(158)
-    atlas = Image.new("RGBA", (2048, 1024))
-    brush = ImageDraw.Draw(atlas)
-    for tree in range(4):
-        cx = tree*512 + 256
-        brush.polygon([(cx-6, 1023), (cx, 8), (cx+6, 1023)], fill="#463f30")
-        start = rng.uniform(.08, .26)
-        for tier in range(64):
-            t = tier/64
-            base = 1004*(1-start)*(1-t) + 12
-            radius = (185+tree*12) * (1-t)**.78
-            for branch in range(7):
-                a = (branch+tier*.6+rng.uniform(-.36, .36))*math.tau/7
-                span = radius*rng.uniform(.55, 1.04)
-                shade = rng.uniform(.62, 1.06) + .28*t - .18*math.cos(a)
-                for j in range(36):
-                    distance = j/36
-                    x = cx + math.cos(a)*span*distance
-                    y = base + span*(.28*math.sin(a)*distance + .46*distance**1.45)
-                    width = (6 + .22*span) * (1-.62*distance)
-                    light = shade * rng.uniform(.69, 1.26) * (.7+.5*distance)
-                    color = (int(48*light), int(75*light), int(49*light))
-                    for side in (-1, 1):
-                        brush.line((x, y, x+side*width*rng.random(), y+width*rng.uniform(-.4, 1.3)),
-                                   fill=color, width=max(2, int(width*.24)))
-    atlas.resize((1024, 512), Image.Resampling.LANCZOS).save(OUT / "spruce.webp", quality=94)
 
 
 def sky():
@@ -271,8 +323,8 @@ def reflection(axis, heights):
     for col in range(1024):
         index = np.searchsorted(horizon[:, col], rays)
         hit = index < len(distance)
-        u = (1792 + x[index[hit], col] / 10).astype(int)
-        v = (1792 + z[index[hit], col] / 10).astype(int)
+        u = (terrain.shape[1] * (.5 + x[index[hit], col] / 35840)).astype(int)
+        v = (terrain.shape[0] * (.5 + z[index[hit], col] / 35840)).astype(int)
         result[hit, col] = terrain[v, u]
     Image.fromarray(result).save(OUT / "reflection.webp", quality=84)
 
@@ -281,20 +333,48 @@ def cliff():
     path = download("https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_cliff_04/marble_cliff_04_diff_1k.jpg")
     with Image.open(path) as image:
         image.convert("L").save(OUT / "limestone.webp", quality=91)
+    # Three independent detail fields, sampled at different scales in the
+    # landscape shader. Retain local contrast without tinting the survey.
+    fields = []
+    for name in ["cliff_side", "aerial_grass_rock", "aerial_rocks_02"]:
+        path = download(f"https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/{name}/{name}_diff_1k.jpg")
+        with Image.open(path) as image:
+            values = np.asarray(image.convert("L"), dtype=np.float32)
+        values = 127.5 + (values-values.mean()) * (43/values.std())
+        fields.append(Image.fromarray(values.clip(0, 255).astype(np.uint8)))
+    Image.merge("RGB", fields).save(OUT / "alpine.webp", quality=94, method=5)
+
+
+def station_surfaces():
+    for name, source in [("timber", "oak_wood_planks"), ("planks", "brown_planks_03"),
+                         ("concrete", "concrete_wall_007"), ("paving", "concrete_pavement")]:
+        path = download(f"https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/{source}/{source}_diff_1k.jpg")
+        with Image.open(path) as image:
+            if name == "planks":
+                image = image.transpose(Image.Transpose.ROTATE_90)
+            image.save(OUT / f"{name}.webp", quality=88, method=5)
+    save_photo(photo(26, .5, 3072, -865, 325), "village.webp", 2560)
+    save_photo(photo(27, .25, 2048, 772, -447), "ridge.webp", 2048)
 
 
 if __name__ == "__main__":
     CACHE.mkdir(exist_ok=True, parents=True)
     OUT.mkdir(exist_ok=True, parents=True)
-    dtm = mosaic("swissalti3d", "2025", 2636, 1160, 4)
-    axis, heights = terrain(dtm)
+    region = mosaic("swissalti3d", "2025", 2633, 1158, 7)
+    dtm = region[500:2500, 1500:3500]
+    regional = regional_heights(region)
+    axis, heights, mesh = terrain(dtm, regional)
     imagery = mosaic("swissimage-dop10", "2024", 2634, 1158, 8)
-    Image.fromarray(imagery).save(OUT / "valley.webp", quality=90, method=5)
+    save_photo(Image.fromarray(imagery), "valley.webp", 3072)
     footprint = buildings(imagery)
-    forest(dtm, footprint)
+    forest(dtm, footprint, mesh)
+    bake_light(OUT, regional, dtm)
     spruces()
-    photo(26, .5, 2560, "slope.webp")
-    photo(20, 10, 3584, "peaks.webp")
+    save_photo(photo(26, .5, 2560), "slope.webp", 2048)
+    save_photo(photo(20, 10, 3584), "peaks.webp", 2560)
     sky()
     reflection(axis, heights)
     cliff()
+    station_surfaces()
+    alpine_meadow(OUT, mesh)
+    build_atlas()

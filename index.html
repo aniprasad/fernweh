@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#19272b">
-    <title>First Lift — Wengen to Männlichen</title>
+    <title>Fernweh — First Lift, Wengen to Männlichen</title>
+    <meta name="description" content="Ride the cable car from Wengen to Männlichen, walk to the alpine lookout and take your own photos. A first-person browser journey through the Bernese Oberland.">
     <link rel="icon" type="image/svg+xml" href="./lift.svg">
     <link id="font-license" rel="license" title="Inter font license">
     <link rel="stylesheet" href="./src/style.css">
@@ -26,33 +27,35 @@
       <symbol id="gondola" viewBox="0 0 32 32"><path d="m1 10 30-8m-20 7 10-2.6M16 8v6M7 26V17a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3Zm0-3h18m-12-9v9m6-9v9"/></symbol>
     </svg>
     <main>
-      <canvas id="scene" aria-label="View from inside the Wengen–Männlichen cable car. Drag to look around and use WASD to walk."></canvas>
+      <canvas id="scene" aria-label="First-person view of the Wengen–Männlichen cableway. Drag to look, WASD to walk, E to use the suggested action."></canvas>
       <div id="boot" role="status">
         <svg><use href="#gondola"/></svg>
-        <span id="load-message">Preparing the ride</span>
+        <span id="load-message">Preparing First Lift</span>
         <progress max="1" value="0"></progress>
         <button class="pill" id="retry" hidden>Reload</button>
-        <noscript>First Lift requires JavaScript and WebGL 2.</noscript>
+        <noscript>Fernweh requires JavaScript and WebGL 2.</noscript>
       </div>
       <div id="overlay">
         <header>
           <div class="location"><span class="flag" aria-hidden="true"></span>Bernese Oberland<span class="country">, Switzerland</span></div>
           <div class="instruments riding">
-            <svg><use href="#mountain"/></svg><span id="altitude"></span>
+            <svg><use href="#mountain"/></svg><span id="place"></span><span id="altitude"></span>
           </div>
           <div class="actions">
-            <button class="circle riding help" title="Controls (?)" aria-label="Controls"><svg><use href="#keyboard"/></svg></button>
+            <button class="circle help" title="Controls (?)" aria-label="Controls"><svg><use href="#keyboard"/></svg></button>
             <button class="circle" id="audio" title="Mute sound (M)" aria-label="Mute sound"><svg><use href="#sound"/></svg></button>
             <button class="circle" id="fullscreen" title="Full screen (F)" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
           </div>
         </header>
-        <section id="welcome">
-          <h1>First Lift</h1>
+        <section id="welcome" aria-label="Fernweh">
+          <p class="edition">01 <span></span> First Lift</p>
+          <h1>Fernweh</h1>
           <p class="route">Wengen <svg viewBox="0 0 40 20" aria-label="to"><path d="M1 10h36m-8-8 8 8-8 8"/></svg> Männlichen</p>
           <div class="buttons">
-            <button class="pill primary" id="start"><svg><use href="#play"/></svg>Start ride<span class="length">1 min</span></button>
-            <button class="pill help"><svg><use href="#keyboard"/></svg>Controls</button>
+            <button class="pill primary" id="start"><svg><use href="#gondola"/></svg>Start journey</button>
+            <button class="pill" id="quick"><svg><use href="#play"/></svg>Quick Ride<span class="length">1 min</span></button>
           </div>
+          <p class="pace">Round trip · 5 min each way, plus time to explore</p>
         </section>
         <section id="finish">
           <p class="eyebrow">End of the one-minute ride</p>
@@ -63,11 +66,12 @@
           </div>
         </section>
         <div id="journey" class="riding">
-          <div class="playback">
+          <div class="playback" id="playback">
             <button id="toggle" aria-label="Pause ride" title="Pause ride (P)"><svg><use href="#pause"/></svg></button>
             <div class="timeline"><div id="elapsed"></div></div>
             <span id="time">1:00</span>
           </div>
+          <button id="action" class="pill primary" hidden><span></span><kbd>E</kbd></button>
           <p id="hint">Drag to look <span></span> WASD to walk</p>
           <button id="camera-on" class="pill"><svg><use href="#camera"/></svg>Camera <kbd>C</kbd></button>
         </div>
@@ -94,10 +98,11 @@
     <dialog id="controls" aria-labelledby="control-title">
       <button class="circle close" aria-label="Close controls"><svg><use href="#close"/></svg></button>
       <h2 id="control-title">Controls</h2>
-      <p>One minute midway up the Wengen–Männlichen cableway. Explore the cabin or just enjoy the view.</p>
+      <p>On the round trip, walk through the open doors or use the suggested action. The cabin waits for you at both stops. Quick Ride starts halfway up the mountain.</p>
       <dl>
         <div><dt>Look around</dt><dd>Drag or arrow keys</dd></div>
-        <div><dt>Walk in the cabin</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
+        <div><dt>Walk freely</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
+        <div><dt>Follow path / depart</dt><dd><kbd>E</kbd></dd></div>
         <div><dt>Open / close camera</dt><dd><kbd>C</kbd></dd></div>
         <div><dt>Zoom in camera</dt><dd>Scroll or <kbd>+</kbd><kbd>&minus;</kbd></dd></div>
         <div><dt>Take photo</dt><dd><kbd>Space</kbd></dd></div>
@@ -105,12 +110,13 @@
         <div><dt>Hide / show display</dt><dd><kbd>H</kbd></dd></div>
         <div><dt>Sound / full screen</dt><dd><kbd>M</kbd><kbd>F</kbd></dd></div>
       </dl>
-      <small>Terrain, imagery &amp; buildings ©swisstopo. Route: Swiss Federal Office of Transport. Sky &amp; rock: Greg Zaal, Jarod Guest &amp; Amal Kumar, Poly Haven.</small>
+      <button id="home" class="pill" hidden>Return to menu</button>
+      <small>Terrain, imagery &amp; buildings ©swisstopo. Route: Swiss Federal Office of Transport. Sky, rock &amp; station surfaces: Poly Haven.</small>
     </dialog>
     <dialog id="photos" aria-labelledby="album-title">
       <button class="circle close" aria-label="Close photos"><svg><use href="#close"/></svg></button>
       <h2 id="album-title">Ride photos</h2>
-      <p>Save your favorites before closing this tab.</p>
+      <p id="caption"></p>
       <img id="print" alt="Your photo from the ride">
       <div class="photo-actions">
         <button id="previous" class="circle" aria-label="Previous photo"><svg><use href="#arrow"/></svg></button>
@@ -118,6 +124,7 @@
         <button id="next" class="circle" aria-label="Next photo"><svg><use href="#arrow"/></svg></button>
         <a id="download" class="primary pill" download><svg><use href="#save"/></svg>Save photo</a>
       </div>
+      <small>Save your favorites before closing this tab.</small>
     </dialog>
     <script type="module" src="./src/main.ts"></script>
   </body>

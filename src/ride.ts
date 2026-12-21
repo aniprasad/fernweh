@@ -1,25 +1,27 @@
 import * as THREE from 'three'
 import { createPassengerCar, createPassingCar } from './cabin'
-import { createLift, crossing, placeCar } from './lift'
+import { createLift, placeCar } from './lift'
 import { addScenery } from './scenery'
+import { Journey, quickDuration, type Mode } from './journey'
+import type { createStations } from './stations'
 
 const { clamp } = THREE.MathUtils
-export const coverTime = crossing + .63
 
 export class Ride {
+  trip = new Journey('quick')
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(66, 1, .12, 36000)
-  private readonly car = createPassengerCar()
+  private readonly passenger = createPassengerCar()
   private readonly other = createPassingCar()
   private readonly renderer: THREE.WebGLRenderer
-  private readonly velocity = new THREE.Vector2()
-  private readonly direction = new THREE.Vector2()
+  private stations?: Awaited<ReturnType<typeof createStations>>
+  private landscape?: Awaited<ReturnType<typeof addScenery>>
   private readonly toOther = new THREE.Vector3()
   private readonly cameraRight = new THREE.Vector3()
-  private readonly sun = new THREE.DirectionalLight(0xfff0cf, 2.35)
+  private readonly sun = new THREE.DirectionalLight(0xfff1d3, 2.73)
+  private readonly sunlight = new THREE.Vector3(9, 11, 5).normalize()
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
-  private walkingPhase = 0
-  walking = false
+  private shadowRadius = 0
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -27,24 +29,40 @@ export class Ride {
     })
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
-    this.sun.target = this.car
     this.sun.castShadow = true
-    Object.assign(this.sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, near: .5, far: 30 })
-    this.sun.shadow.mapSize.set(1024, 1024)
+    this.sun.shadow.mapSize.set(1536, 1536)
     this.sun.shadow.normalBias = .008
     this.sun.shadow.bias = -.00025
-    this.car.add(this.camera)
-    const bounce = new THREE.DirectionalLight(0xe4edff, .94)
+    this.passenger.car.add(this.camera)
+    const bounce = new THREE.DirectionalLight(0xe0edff, .45)
     bounce.position.set(-5, 3, -8)
-    this.scene.add(this.car, this.other.car, createLift(), this.sun, new THREE.HemisphereLight(0xd9edff, 0xe9ddcb, 1.5), bounce)
+    this.scene.add(this.passenger.car, this.other.car, createLift(), this.sun, this.sun.target,
+      new THREE.HemisphereLight(0xe3edff, 0xcac5b4, 1.28), bounce)
   }
 
   async load(progress: (fraction: number) => void) {
-    await addScenery(this.scene, progress)
+    this.landscape = await addScenery(this.scene, progress)
+    await this.waitForGraphics()
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) {
       await this.renderer.compileAsync(this.scene, this.camera)
     }
-    if (this.renderer.getContext().isContextLost()) throw new Error('WebGL context lost during loading')
+  }
+
+  // Three rebuilds its GL resources on restoration. Keep the loaded geography,
+  // passenger position, and unsaved photos intact instead of reloading the page.
+  async waitForGraphics() {
+    if (!this.renderer.getContext().isContextLost()) return
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        this.canvas.removeEventListener('webglcontextrestored', recovered)
+        reject(new Error('WebGL context could not be restored.'))
+      }, 8000)
+      function recovered() {
+        clearTimeout(timer)
+        resolve()
+      }
+      this.canvas.addEventListener('webglcontextrestored', recovered, { once: true })
+    })
   }
 
   resize() {
@@ -61,23 +79,36 @@ export class Ride {
     return true
   }
 
-  reset(cover = false) {
-    this.velocity.set(0, 0)
-    this.walkingPhase = 0
-    this.walking = false
-    if (cover) {
-      const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
-      this.camera.position.set(-1.07, 1.62, -1.4)
-      this.camera.rotation.set(-.18 - narrow * .25, 1.35 - narrow * .24, 0, 'YXZ')
-    } else {
-      this.camera.position.set(.14, 1.62, -1.83)
-      this.camera.rotation.set(-.18, .37, 0, 'YXZ')
-    }
+  cover() {
+    const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
+    this.trip = new Journey('quick')
+    this.trip.seconds = quickDuration / 2 + .63
+    this.trip.x = -1.07
+    this.trip.z = -1.4
+    this.trip.pitch = -.18 - narrow * .25
+    this.trip.yaw = 1.35 - narrow * .24
     this.zoom = 1
+    this.draw()
+  }
+
+  async begin(mode: Mode) {
+    if (mode === 'round' && !this.stations) {
+      if (!this.landscape) throw new Error('Landscape not loaded.')
+      const { createStations } = await import('./stations')
+      const [stations, meadow] = await Promise.all([createStations(this.landscape.spruce), this.landscape.loadCloseups()])
+      stations.group.add(meadow)
+      this.stations = stations
+      this.scene.add(this.stations.group)
+    }
+    await this.waitForGraphics()
+    this.trip = new Journey(mode)
+    this.zoom = 1
+    this.resize()
+    this.draw()
   }
 
   get altitude() {
-    return Math.round(this.car.position.y)
+    return Math.round(this.passenger.car.position.y)
   }
 
   get pan() {
@@ -96,41 +127,59 @@ export class Ride {
   }
 
   look(horizontal: number, vertical: number) {
-    const angles = this.camera.rotation
-    angles.y -= horizontal / this.zoom
-    angles.x = clamp(angles.x - vertical / this.zoom, -1.49, 1.49)
+    this.trip.look(horizontal / this.zoom, vertical / this.zoom)
   }
 
-  move(dt: number, keys: Set<string>) {
+  move(dt: number, keys: Set<string>, paused: boolean) {
     const axis = (positive: string, negative: string) => Number(keys.has(positive)) - Number(keys.has(negative))
-    this.look(axis('ArrowRight', 'ArrowLeft') * dt * 1.45, axis('ArrowDown', 'ArrowUp') * dt * 1.22)
-    const { position, rotation } = this.camera
-    const input = this.direction.set(axis('KeyD', 'KeyA'), axis('KeyS', 'KeyW')).normalize()
-    const x = input.x * Math.cos(rotation.y) + input.y * Math.sin(rotation.y)
-    const z = input.y * Math.cos(rotation.y) - input.x * Math.sin(rotation.y)
-    this.velocity.lerp(input.set(x, z).multiplyScalar(1.36), 1 - Math.exp(-dt * 16))
-    const nextX = clamp(position.x + this.velocity.x * dt, -1.52, 1.52)
-    const nextZ = clamp(position.z + this.velocity.y * dt, -2.48, 2.48)
-    const step = Math.hypot(nextX - position.x, nextZ - position.z)
-    this.walking = step > dt * .2
-    this.walkingPhase += step * 9
-    const bob = this.reduceMotion.matches ? 0 : Math.sin(this.walkingPhase) * .012 * Math.min(1, step / Math.max(.001, dt))
-    position.set(nextX, 1.62 + bob, nextZ)
+    const horizontal = axis('ArrowRight', 'ArrowLeft')
+    const vertical = axis('ArrowDown', 'ArrowUp')
+    const sideways = axis('KeyD', 'KeyA')
+    const forward = axis('KeyW', 'KeyS')
+    const manualDt = Math.min(.12, dt)
+    if (horizontal || vertical) this.look(horizontal * manualDt * 1.45, vertical * manualDt * 1.22)
+    // Stay at walking speed on low-frame-rate machines without skipping a turn.
+    if (this.trip.guided && !paused && !sideways && !forward) {
+      for (let left = dt; left > 0 && this.trip.guided; left -= .05) {
+        this.trip.move(Math.min(.05, left), 0, 0, false, this.reduceMotion.matches)
+      }
+    } else {
+      this.trip.move(manualDt, sideways, forward, paused, this.reduceMotion.matches)
+    }
   }
 
-  draw(seconds: number) {
-    placeCar(this.car, seconds, 1, !this.reduceMotion.matches)
-    placeCar(this.other.car, seconds, -1, !this.reduceMotion.matches, this.other.bogie)
-    this.sun.position.copy(this.car.position)
-    this.sun.position.x += 9
-    this.sun.position.y += 11
-    this.sun.position.z += 5
+  draw() {
+    const { trip } = this
+    const sway = !this.reduceMotion.matches
+    const bob = sway && trip.walking ? Math.sin(trip.distanceWalked * 9) * .012 : 0
+    this.camera.position.set(trip.x, 1.62 + bob, trip.z)
+    this.camera.rotation.set(trip.pitch, trip.yaw, 0, 'YXZ')
+    placeCar(this.passenger, trip, true, sway)
+    placeCar(this.other, trip, false, sway)
+    this.landscape?.update(sway ? trip.clock : 0, this.passenger.car.position, this.other.car.position, !trip.quick)
+    this.passenger.setDoorOpening(trip.doors)
+    if (this.stations) {
+      this.stations.group.visible = !trip.quick
+      if (!trip.quick) this.stations.update(trip.clock, trip.fraction, sway)
+    }
+
+    const nearStation = !trip.quick && Math.min(trip.fraction, 1 - trip.fraction) < .035
+    const radius = nearStation ? 24 : 5
+    if (radius !== this.shadowRadius) {
+      this.shadowRadius = radius
+      const camera = this.sun.shadow.camera
+      Object.assign(camera, { left: -radius, right: radius, top: radius, bottom: -radius, near: .5, far: radius * 5 })
+      camera.updateProjectionMatrix()
+      this.sun.shadow.normalBias = nearStation ? .022 : .008
+    }
+    this.camera.getWorldPosition(this.sun.target.position)
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunlight, radius * 2.5)
     this.renderer.render(this.scene, this.camera)
   }
 
-  async takePhoto(seconds: number) {
+  async takePhoto() {
     // Copy during the render turn so the WebGL buffer need not be preserved.
-    this.draw(seconds)
+    this.draw()
     const image = document.createElement('canvas')
     image.width = this.canvas.width
     image.height = this.canvas.height

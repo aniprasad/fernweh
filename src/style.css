@@ -131,9 +131,23 @@ header {
   position: absolute;
   bottom: clamp(46px, 9vh, 120px);
   left: clamp(24px, 6.5vw, 140px);
-  font-size: clamp(68px, min(9.5vw, 15vh), 166px);
+  font-size: clamp(68px, min(8.9vw, 14vh), 150px);
   text-shadow: 0 2px 24px #111b201c;
 }
+.edition {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: .17em;
+  margin-bottom: 13px;
+}
+.edition span { height: 1px; width: 36px; background: currentColor; }
+.pace { margin-top: 15px; font-size: 14px; letter-spacing: -.013em; color: #fffe; }
+#start svg { width: 25px; height: 25px; }
+#quick svg { width: 16px; height: 16px; }
 h1, #finish h2 {
   font-size: 1em;
   font-weight: 630;
@@ -160,6 +174,10 @@ body:not([data-state=riding]) .riding, body:not([data-state=riding]) #journey, [
 body:not(.photograph) #finder, .photograph #journey, .photograph header { display: none; }
 .instruments, .playback, .zoom { font-size: 14px; font-weight: 540; font-variant-numeric: tabular-nums; }
 .instruments { height: 42px; gap: 9px; padding: 0 17px; }
+#place:not(:empty) { padding-right: 10px; border-right: var(--line); }
+#action { height: 48px; padding: 0 16px 0 20px; }
+#action:not(.primary) { font-weight: 530; }
+#home { width: 100%; height: 44px; margin-bottom: 20px; }
 #journey {
   position: absolute;
   display: flex;
@@ -253,12 +271,16 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
 #photos { width: min(850px, 92vw); }
 #print { display: block; width: 100%; max-height: 52vh; object-fit: contain; margin: 22px auto; }
 .photo-actions { gap: 13px; font-size: 14px; }
+#photos small { margin-top: 12px; }
+#caption { font-variant-numeric: tabular-nums; }
 #previous svg { transform: rotate(180deg); }
 #download { margin-left: auto; height: 44px; font-size: 15px; }
+@media (max-width: 880px) {
+  #hint { bottom: 68px; }
+}
 @media (max-width: 760px) {
-  #hint { bottom: 64px; }
   .country { display: none; }
-  #welcome, #finish { font-size: clamp(58px, 15vw, 86px); }
+  #welcome, #finish { font-size: clamp(54px, 13vw, 82px); }
   .buttons { gap: 10px; }
   .pill { font-size: 14px; height: 47px; padding: 0 17px; gap: 8px; }
   .circle { width: 41px; height: 41px; }
@@ -271,19 +293,34 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
 @media (max-width: 490px) {
   .location { font-size: 13px; }
   .flag { margin-right: 8px; }
-  #welcome, #finish { bottom: 12vh; }
+  #welcome, #finish { bottom: max(36px, 6vh); }
   #finish h2 { font-size: .62em; }
   .buttons .pill { padding: 0 14px; }
   .timeline { width: 42px; }
-  .length, #hint { display: none; }
+  .length, #hint, #action kbd { display: none; }
+  .pace { font-size: 12px; }
+  #action { font-size: 14px; padding: 0 15px; }
+  .instruments { padding: 0 12px; font-size: 12px; gap: 7px; }
+  .instruments svg { display: none; }
+  #place:not(:empty) { padding-right: 7px; }
+  .actions { gap: 6px; }
+  .actions .circle { height: 36px; width: 36px; }
   #camera-on { padding: 0 14px; gap: 8px; }
-  #album { bottom: 28vh; }
+  #album { bottom: max(35vh, 255px); }
   [data-state=riding] #album { bottom: max(44px, 6vh); }
 }
 @media (max-height: 490px) {
   #welcome, #finish { bottom: 27px; font-size: 59px; }
   .route { margin-top: 8px; font-size: 19px; }
   .buttons { margin-top: 18px; }
+  .pace { margin-top: 9px; font-size: 12px; }
+}
+@media (max-width: 370px) {
+  :root { --edge: 14px; }
+  .buttons .pill { font-size: 13px; padding: 0 13px; gap: 6px; }
+  #quick svg, .instruments #altitude { display: none; }
+  #place:not(:empty) { padding-right: 0; border-right: none; }
+  #welcome, #finish { left: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

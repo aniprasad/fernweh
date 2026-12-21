@@ -1,6 +1,6 @@
 import { RideAudio } from './audio'
-import { duration } from './lift'
-import { coverTime, Ride } from './ride'
+import type { Mode } from './journey'
+import { Ride } from './ride'
 import fontLicense from '@fontsource-variable/inter/LICENSE?url&inline'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!
@@ -8,17 +8,23 @@ const canvas = get<HTMLCanvasElement>('scene')
 const body = document.body
 const audio = new RideAudio()
 const keys = new Set<string>()
-const prints: string[] = []
+const prints: { url: string, caption: string }[] = []
 const controls = get<HTMLDialogElement>('controls')
 const photos = get<HTMLDialogElement>('photos')
 const timeLabel = get('time')
+const place = get('place')
 const altitudeLabel = get('altitude')
 const elapsed = get('elapsed')
+const timeline = document.querySelector<HTMLElement>('.timeline')!
 const hint = get('hint')
+const action = get<HTMLButtonElement>('action')
+const actionName = action.querySelector('span')!
+const playback = get('playback')
+const home = get<HTMLButtonElement>('home')
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let ride: Ride
-let seconds = coverTime
 let lastTime = 0
+let animation = 0
 let paused = false
 let camera = false
 let muted = false
@@ -40,7 +46,7 @@ function failure(error: unknown) {
   console.error(error)
   body.dataset.state = 'loading'
   body.className = ''
-  audio.update(seconds, false, false, 0)
+  if (ride) audio.update(ride.trip, false, 0)
   get('load-message').textContent = 'The ride could not load. Check your connection and WebGL 2 support, then reload.'
   document.querySelector('progress')!.hidden = true
   get('retry').hidden = false
@@ -53,11 +59,11 @@ function icon(id: string, symbol: string, label: string, shortcut: string) {
   button.title = `${label} (${shortcut})`
 }
 
-function sound(on: boolean) {
+function sound(on: boolean, unlock = riding()) {
   muted = !on
   icon('audio', muted ? 'mute' : 'sound', muted ? 'Enable sound' : 'Mute sound', 'M')
   audio.setMuted(muted)
-  if (on && riding()) {
+  if (on && unlock) {
     audio.start().catch(error => {
       console.error(error)
       sound(false)
@@ -73,7 +79,7 @@ function togglePause(value = !paused) {
   for (const id of ['toggle', 'freeze']) {
     icon(id, paused ? 'play' : 'pause', paused ? 'Resume ride' : 'Pause ride', 'P')
   }
-  if (paused) audio.update(seconds, false, false, 0)
+  if (paused) audio.update(ride.trip, false, 0)
 }
 
 function zoom(value: number) {
@@ -86,6 +92,7 @@ function zoom(value: number) {
 
 function viewfinder(enabled: boolean) {
   camera = enabled
+  if (camera) ride.trip.cancelGuidedView()
   body.classList.remove('immersive')
   body.classList.toggle('photograph', camera)
   zoom(1)
@@ -93,10 +100,12 @@ function viewfinder(enabled: boolean) {
 
 function showPrint(index: number) {
   selected = (index + prints.length) % prints.length
-  get<HTMLImageElement>('print').src = prints[selected]
+  const { url, caption } = prints[selected]
+  get<HTMLImageElement>('print').src = url
+  get('caption').textContent = caption
   const download = get<HTMLAnchorElement>('download')
-  download.href = prints[selected]
-  download.download = `First Lift - Wengen ${selected + 1}.png`
+  download.href = url
+  download.download = `Fernweh - First Lift ${selected + 1}.png`
   get('count').textContent = `${selected + 1} / ${prints.length}`
   get<HTMLButtonElement>('previous').disabled = get<HTMLButtonElement>('next').disabled = prints.length < 2
 }
@@ -106,11 +115,15 @@ async function snap() {
   if (shutter.disabled) return
   shutter.disabled = true
   try {
-    const picture = ride.takePhoto(seconds)
+    const picture = ride.takePhoto()
+    const trip = ride.trip
+    const place = trip.phase === 'station' || trip.phase === 'closing' ? trip.origin
+      : trip.phase === 'opening' ? trip.destination : `${trip.origin} → ${trip.destination}`
+    const caption = `${place} · ${ride.altitude.toLocaleString('en-US')} m`
     audio.shutter()
     if (!reducedMotion.matches) canvas.animate([{ opacity: .12 }, { opacity: 1 }], { duration: 210 })
     const url = URL.createObjectURL(await picture)
-    prints.push(url)
+    prints.push({ url, caption })
     const album = get('album')
     album.querySelector('img')!.src = url
     album.querySelector('span')!.textContent = String(prints.length)
@@ -125,52 +138,99 @@ async function snap() {
   }
 }
 
-function finish() {
+function leave(destination: 'finished' | 'ready') {
+  cancelAnimationFrame(animation)
   keys.clear()
   viewfinder(false)
-  body.dataset.state = 'finished'
-  ride.draw(seconds)
-  audio.update(seconds, false, false, 0)
+  body.dataset.state = destination
+  home.hidden = true
+  get('notice').textContent = ''
+  audio.update(ride.trip, false, 0)
+  if (destination === 'ready') ride.cover()
+  else ride.draw()
+}
+
+function updateDisplay() {
+  const { trip } = ride
+  const station = trip.phase === 'station'
+  const here = station ? trip.origin : trip.phase === 'opening' ? trip.destination : `To ${trip.destination}`
+  const label = trip.quick ? 'Quick Ride' : here
+  if (place.textContent !== label) place.textContent = label
+  const altitude = `${ride.altitude.toLocaleString('en-US')} m`
+  if (altitudeLabel.textContent !== altitude) altitudeLabel.textContent = altitude
+  action.hidden = !station
+  playback.hidden = station
+  if (station) {
+    const text = paused ? 'Resume' : trip.action
+    if (actionName.textContent !== text) actionName.textContent = text
+    action.classList.toggle('primary', paused || (!trip.guided && !trip.atLookout))
+  } else {
+    const remaining = Math.ceil(trip.duration - trip.seconds)
+    const clock = trip.phase === 'opening' ? 'Doors opening' : trip.phase === 'closing' ? 'Doors closing'
+      : `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`
+    if (timeLabel.textContent !== clock) timeLabel.textContent = clock
+    elapsed.style.transform = `scaleX(${trip.seconds / trip.duration})`
+    timeline.hidden = trip.phase !== 'moving'
+  }
+  hint.style.opacity = trip.clock < 7 && !paused && !trip.guided ? '1' : '0'
 }
 
 function frame(now: number) {
   if (!riding()) return
   const dt = Math.max(0, (now - lastTime) / 1000)
   lastTime = now
-  const moving = !paused || viewChanged || keys.size > 0 || ride.walking
+  const { trip } = ride
+  const moving = !paused || viewChanged || keys.size > 0 || trip.walking
   if (moving && !controls.open && !photos.open && !document.hidden) {
-    if (!paused) seconds = Math.min(seconds + dt, duration)
-    if (seconds === duration) {
-      finish()
+    const phase = trip.phase
+    if (!paused) trip.advance(dt)
+    if (trip.phase === 'complete') {
+      leave('finished')
       return
     }
-    ride.move(Math.min(.08, dt), keys)
-    ride.draw(seconds)
+    const laps = trip.laps
+    ride.move(dt, keys, paused)
+    ride.draw()
     viewChanged = false
-    audio.update(seconds, !paused, ride.walking, ride.pan)
-    const remaining = Math.ceil(duration - seconds)
-    const clock = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`
-    const altitude = `${ride.altitude.toLocaleString('en-US')} m`
-    if (timeLabel.textContent !== clock) timeLabel.textContent = clock
-    if (altitudeLabel.textContent !== altitude) altitudeLabel.textContent = altitude
-    elapsed.style.transform = `scaleX(${seconds / duration})`
-    hint.style.opacity = seconds < 6 && !paused ? '1' : '0'
+    audio.update(trip, !paused, ride.pan)
+    updateDisplay()
+    if (!camera && !body.classList.contains('immersive')) {
+      if (trip.laps > laps) notice('Round trip complete. Welcome back to Wengen.')
+      else if (phase !== 'station' && trip.phase === 'station') notice(`${trip.origin} · Doors open`)
+    }
   }
-  requestAnimationFrame(frame)
+  animation = requestAnimationFrame(frame)
 }
 
-function start() {
-  body.dataset.state = 'riding'
-  seconds = 0
-  ride.reset()
-  sound(!muted)
-  togglePause(false)
-  frame(lastTime)
+async function start(mode: Mode) {
+  if (body.dataset.state !== 'ready' && body.dataset.state !== 'finished') return
+  body.dataset.state = 'loading'
+  get('load-message').textContent = mode === 'round' ? 'Preparing Wengen station' : 'Preparing Quick Ride'
+  document.querySelector('progress')!.removeAttribute('value')
+  sound(!muted, true)
+  try {
+    await ride.begin(mode)
+    body.dataset.state = 'riding'
+    home.hidden = false
+    togglePause(document.hidden)
+    frame(lastTime)
+  } catch (error) {
+    failure(error)
+  }
+}
+
+function interact() {
+  if (camera || !riding() || ride.trip.phase !== 'station') return
+  if (paused) togglePause(false)
+  else {
+    ride.trip.interact()
+    updateDisplay()
+  }
 }
 
 function openDialog(dialog: HTMLDialogElement) {
   keys.clear()
-  audio.update(seconds, false, false, 0)
+  audio.update(ride.trip, false, 0)
   dialog.showModal()
 }
 
@@ -185,12 +245,13 @@ async function fullscreen() {
 }
 
 function bindControls() {
-  get('start').onclick = get('replay').onclick = start
-  get('return').onclick = () => {
-    body.dataset.state = 'ready'
-    seconds = coverTime
-    ride.reset(true)
-    ride.draw(seconds)
+  get('start').onclick = () => start('round')
+  get('quick').onclick = get('replay').onclick = () => start('quick')
+  get('return').onclick = () => leave('ready')
+  action.onclick = interact
+  home.onclick = () => {
+    controls.close()
+    leave('ready')
   }
   get('toggle').onclick = get('freeze').onclick = () => togglePause()
   get('audio').onclick = () => sound(muted)
@@ -271,8 +332,11 @@ function bindControls() {
     else if (key === 'KeyF' && document.fullscreenEnabled) void fullscreen()
     else if (event.key === '?') openDialog(controls)
     else if (!riding()) {
-      if (key === 'Enter' && !(event.target instanceof HTMLButtonElement)) start()
+      if (key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+        void start(body.dataset.state === 'finished' ? 'quick' : 'round')
+      }
     } else if (key === 'KeyC') viewfinder(!camera)
+    else if (key === 'KeyE') interact()
     else if (key === 'KeyP') togglePause()
     else if (key === 'KeyH') body.classList.toggle('immersive')
     else if (key === 'Escape') {
@@ -288,8 +352,8 @@ function bindControls() {
   const resize = new ResizeObserver(() => {
     if (!canvas.clientWidth || !canvas.clientHeight || body.dataset.state === 'loading') return
     if (!ride.resize()) return
-    if (body.dataset.state === 'ready') ride.reset(true)
-    ride.draw(seconds)
+    if (body.dataset.state === 'ready') ride.cover()
+    else ride.draw()
   })
   resize.observe(canvas)
 }
@@ -297,13 +361,22 @@ function bindControls() {
 async function init() {
   get<HTMLLinkElement>('font-license').href = fontLicense
   get('retry').onclick = () => location.reload()
-  canvas.addEventListener('webglcontextlost', () => failure(new Error('WebGL context lost')))
   ride = new Ride(canvas)
+  canvas.addEventListener('webglcontextlost', () => {
+    if (body.dataset.state === 'loading') return
+    if (riding()) togglePause(true)
+    keys.clear()
+    notice('Graphics interrupted. Restoring your view…')
+    ride.waitForGraphics().then(() => {
+      ride.resize()
+      ride.draw()
+      notice(riding() ? 'View restored. Press P to resume.' : 'View restored.')
+    }).catch(failure)
+  })
   const bar = document.querySelector('progress')!
   await ride.load(fraction => { bar.value = fraction })
   ride.resize()
-  ride.reset(true)
-  ride.draw(coverTime)
+  ride.cover()
   body.dataset.state = 'ready'
   bindControls()
 }

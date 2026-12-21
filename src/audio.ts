@@ -1,6 +1,6 @@
-import { duration as JOURNEY_DURATION, crossing as PASS_TIME } from './lift';
+import type { Journey } from './journey';
 
-const PASS_HALF_WINDOW = 4.5;
+const PASS_HALF_WINDOW = 8;
 const TRANSIENT_DURATION = 0.25;
 
 // [baseFreqHz, Q, baseGain]
@@ -271,6 +271,9 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   const ambienceGate = ctx.createGain();
   ambienceGate.gain.value = 0;
   ambienceGate.connect(muteGain);
+  const motion = ctx.createGain();
+  motion.gain.value = 0;
+  motion.connect(ambienceGate);
 
   const walkBus = ctx.createGain();
   walkBus.connect(ambienceGate);
@@ -285,6 +288,10 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   );
   const swishSource = startLoopSource(ctx, createLoopedNoiseBuffer(ctx, 5.9, 1, "pink", 0x336699cc));
   const transientBuffer = createTransientBuffer(ctx, 0x9e3779b9);
+  const outdoor = addBand(ctx, airSource, ambienceGate, "lowpass", 1300, .35, 0);
+  const platform = addBand(ctx, rumbleSource, ambienceGate, "bandpass", 330, 1.4, 0);
+  const doorMotor = addBand(ctx, swishSource, ambienceGate, "bandpass", 740, 2, 0);
+  let nextCall = 0;
 
   // Layer 1: Enclosed cabin mountain air & subtle high-altitude seal draft
   const airLowpass = makeFilter(ctx, "lowpass", 320, 0.6);
@@ -302,9 +309,9 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
     .connect(rollerLowpass)
     .connect(makeFilter(ctx, "peaking", 78, 1.4, 2.5))
     .connect(rollerBodyGain)
-    .connect(ambienceGate);
+    .connect(motion);
 
-  const rollerGrain = addBand(ctx, airSource, ambienceGate, "bandpass", 250, 2.2, 0.135);
+  const rollerGrain = addBand(ctx, airSource, motion, "bandpass", 250, 2.2, 0.135);
   const rollerLfo = ctx.createOscillator();
   rollerLfo.frequency.value = 2.15;
   const rollerLfoDepth = ctx.createGain();
@@ -315,19 +322,19 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   const harmonics = HARMONIC_MODES.map(([baseFreq, q, baseGain]) => ({
     baseFreq,
     baseGain,
-    ...addBand(ctx, airSource, ambienceGate, "bandpass", baseFreq, q, baseGain),
+    ...addBand(ctx, airSource, motion, "bandpass", baseFreq, q, baseGain),
   }));
 
   const humOsc = ctx.createOscillator();
   humOsc.frequency.value = 82;
   const humGain = ctx.createGain();
   humGain.gain.value = 0.0045;
-  humOsc.connect(humGain).connect(ambienceGate);
+  humOsc.connect(humGain).connect(motion);
   humOsc.start();
 
-  // Layer 3: Opposite car single natural stereo swish around t = 30s
+  // The opposite cabin passes at the midpoint of either ride length.
   const passPanner = ctx.createStereoPanner();
-  passPanner.connect(ambienceGate);
+  passPanner.connect(motion);
   const swishBands = SWISH_BANDS.map(([type, baseFreq, minFreq, q, peakGain, exp]) => ({
     baseFreq,
     minFreq,
@@ -352,9 +359,28 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       ambienceGate.gain.setTargetAtTime(playing ? 1 : 0, now, playing ? 0.32 : 0.16);
     },
 
-    updateMix(t: number, pan: number, now: number): void {
+    updateMix(trip: Journey, pan: number, now: number): void {
       const ceiling = maxFreq(ctx);
-      const progress = t / JOURNEY_DURATION;
+      const t = trip.clock;
+      const progress = trip.fraction;
+      const outside = trip.phase === 'station' ? smoothstep(4, 13, -trip.x) : 0;
+      const wind = progress > .5 ? .185 : .08;
+      const slides = Math.sin(trip.doors * Math.PI);
+      motion.gain.setTargetAtTime(Math.sqrt(trip.speed), now, .1);
+      outdoor.gain.gain.setTargetAtTime(outside * wind * (1 + .21 * Math.sin(.67 * t)), now, .3);
+      platform.gain.gain.setTargetAtTime((1 - outside) * (1 - trip.speed) * .15, now, .15);
+      doorMotor.gain.gain.setTargetAtTime(.19 * slides, now, .025);
+      doorMotor.filter.frequency.setTargetAtTime(450 + slides * 360, now, .04);
+      if (outside > .55 && progress < .5 && now > nextCall) {
+        nextCall = now + 6 + fxRand() * 10;
+        const pitch = 1750 + fxRand() * 600;
+        for (const delay of [0, .19, .43]) {
+          playTap(ctx, ambienceGate, now + delay, {
+            type: 'sine', f0: pitch * (.88 + .3 * fxRand()), f1: pitch * (1.4 - delay),
+            glide: .084, attack: .025, peak: .008, decay: .16, stop: .18,
+          });
+        }
+      }
       const climb = 0.25 + 0.75 * smoothstep(0, 1, progress);
       const spanArch = Math.sin(Math.PI * progress);
       const breeze =
@@ -383,12 +409,14 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       humOsc.frequency.setTargetAtTime(82 * harmonicShift, now, 0.18);
       humGain.gain.setTargetAtTime(0.003 + 0.004 * tension, now, 0.18);
 
-      const delta = t - PASS_TIME;
+      const delta = trip.seconds - trip.duration / 2;
       const absDelta = Math.abs(delta);
       let swishEnv = 0;
       if (absDelta < PASS_HALF_WINDOW) {
-        const sigma = delta < 0 ? 1.05 : 1.35;
-        swishEnv = Math.exp(-0.5 * (delta / sigma) ** 2) * (1 - smoothstep(3.0, PASS_HALF_WINDOW, absDelta));
+        const sigma = delta < 0 ? 1.25 : 1.35;
+        // A faint approach gives time to turn toward the sound before the flyby.
+        const approach = delta < 0 ? .21 * Math.sin(Math.PI * absDelta / PASS_HALF_WINDOW) : 0;
+        swishEnv = (approach + Math.exp(-0.5 * (delta / sigma) ** 2)) * (1 - smoothstep(5, PASS_HALF_WINDOW, absDelta));
       }
 
       const doppler = 2 ** (-0.48 * Math.tanh(delta / 0.72));
@@ -399,11 +427,26 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       }
     },
 
-    triggerFootstep(now: number, index: number): void {
+    chime(): void {
+      for (const [delay, tone] of [[0, 830], [.24, 622]]) {
+        playTap(ctx, ambienceGate, ctx.currentTime + delay, {
+          type: 'sine', f0: tone, f1: tone, glide: .1,
+          attack: .012, peak: .047, decay: 1.14, stop: 1.17,
+        });
+      }
+    },
+
+    latch(): void {
+      playBurst(ctx, transientBuffer, ambienceGate, ctx.currentTime, 0, {
+        freq: 245, q: 1.5, attack: .004, peak: .37, decay: .109, duration: .12,
+      });
+    },
+
+    triggerFootstep(now: number, index: number, decking: boolean): void {
       const t0 = now + 0.004;
       const isRight = (index & 1) === 1;
       const jitter = fxRand();
-      const intensity = 0.88 + jitter * 0.24;
+      const intensity = (0.88 + jitter * 0.24) * (decking ? 1.4 : 1);
       const panner = ctx.createStereoPanner();
       panner.pan.value = (isRight ? 0.08 : -0.08) + (jitter - 0.5) * 0.03;
       panner.connect(walkBus);
@@ -412,7 +455,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
         freq: (isRight ? 830 : 750) + (jitter - 0.5) * 140, q: 1.55,
         attack: 0.009, peak: 0.058 * intensity, decay: 0.058, duration: 0.064,
       });
-      const pitch = (isRight ? 114 : 106) + (jitter - 0.5) * 10;
+      const pitch = (isRight ? 114 : 106) + (jitter - 0.5) * 10 + (decking ? 62 : 0);
       const thud = playTap(ctx, panner, t0, {
         type: "sine", f0: pitch, f1: pitch * 0.52, glide: 0.048,
         attack: 0.006, peak: 0.048 * intensity, decay: 0.066, stop: 0.072,
@@ -454,6 +497,7 @@ export class RideAudio {
   private resumePromise: Promise<void> | null = null;
   private muted = false;
   private lastPlaying: boolean | null = null;
+  private phase?: Journey['phase'];
   private lastUpdateTime = -1;
   private wasWalking = false;
   private nextStepTime = 0;
@@ -516,7 +560,7 @@ export class RideAudio {
     this.graph?.setMuted(nextMuted);
   }
 
-  public update(seconds: number, playing: boolean, walking: boolean, pan: number): void {
+  public update(trip: Journey, playing: boolean, pan: number): void {
     if (!this.ctx || !this.graph || this.ctx.state !== "running") {
       this.wasWalking = false;
       return;
@@ -535,22 +579,27 @@ export class RideAudio {
       return;
     }
 
-    if (!playingChanged && now <= this.lastUpdateTime) {
+    if (!playingChanged && this.phase === trip.phase && now - this.lastUpdateTime < 1 / 60) {
       return;
     }
     this.lastUpdateTime = now;
 
-    const t = Number.isFinite(seconds) ? clamp(seconds, 0, JOURNEY_DURATION) : 0;
+    if (this.phase !== trip.phase) {
+      if (trip.phase === 'closing') this.graph.chime();
+      if ((this.phase === 'closing' && trip.phase === 'moving' && !trip.quick)
+        || (this.phase === 'opening' && trip.phase === 'station')) this.graph.latch();
+      this.phase = trip.phase;
+    }
     const clampedPan = Number.isFinite(pan) ? clamp(pan, -1, 1) : 0;
-    this.graph.updateMix(t, clampedPan, now);
+    this.graph.updateMix(trip, clampedPan, now);
 
-    if (walking) {
+    if (trip.walking) {
       if (!this.wasWalking) {
         this.wasWalking = true;
         this.nextStepTime = Math.max(now + 0.07, this.lastStepTime + 0.36);
       }
       if (now >= this.nextStepTime) {
-        this.graph.triggerFootstep(now, this.stepIndex);
+        this.graph.triggerFootstep(now, this.stepIndex, trip.origin === 'Männlichen' && trip.x < -9);
         this.lastStepTime = now;
         this.stepIndex += 1;
         this.nextStepTime = now + 0.51 + (this.fxRand() - 0.5) * 0.06;

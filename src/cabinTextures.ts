@@ -5,27 +5,28 @@ export interface SharedTextureSet {
   ceilingBump: THREE.CanvasTexture;
   brushedMetalRoughness: THREE.CanvasTexture;
   brushedMetalBump: THREE.CanvasTexture;
+  roofDeckColor: THREE.CanvasTexture;
+  roofDeckBump: THREE.CanvasTexture;
 }
 
 export interface InteriorTextureSet {
   floorColor: THREE.CanvasTexture;
   floorBump: THREE.CanvasTexture;
   floorRoughness: THREE.CanvasTexture;
-  interiorGlassColor: THREE.CanvasTexture;
-  interiorGlassAlpha: THREE.CanvasTexture;
   routePlaqueColor: THREE.CanvasTexture;
   intercomPanelColor: THREE.CanvasTexture;
   doorSafetyDecal: THREE.CanvasTexture;
 }
 
-export interface ExteriorTextureSet {
+export interface LiveryTextureSet {
   exteriorSideLivery: THREE.CanvasTexture;
+  exteriorBoardingSideLivery: THREE.CanvasTexture;
   exteriorNoseLivery: THREE.CanvasTexture;
-  roofDeckColor: THREE.CanvasTexture;
-  roofDeckBump: THREE.CanvasTexture;
 }
 
 let cachedShared: SharedTextureSet | null = null;
+let cachedInterior: InteriorTextureSet | null = null;
+const cachedLivery = new Map<1 | 2, LiveryTextureSet>();
 
 function createRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -300,71 +301,6 @@ function buildBrushedMetalTextures(): {
   };
 }
 
-function buildInteriorGlassTextures(): {
-  interiorGlassColor: THREE.CanvasTexture;
-  interiorGlassAlpha: THREE.CanvasTexture;
-} {
-  const size = 256;
-  const [cCol, ctxCol] = makeCanvas(size, size);
-  const [cAlp, ctxAlp] = makeCanvas(size, size);
-
-  ctxCol.fillStyle = '#eef1f0';
-  ctxCol.fillRect(0, 0, size, size);
-  ctxAlp.fillStyle = 'rgb(10, 10, 10)';
-  ctxAlp.fillRect(0, 0, size, size);
-
-  // Fast ceramic dot-frit fade along outer edges using 4 gradients + 1 tiled micro-dot border
-  const solidBand = 5;
-  const fadeBand = 15;
-
-  const paintEdge = (
-    ctx: CanvasRenderingContext2D,
-    solidStyle: string,
-    fadeInner: string,
-    fadeOuter: string,
-  ) => {
-    // Top
-    let g = ctx.createLinearGradient(0, solidBand, 0, solidBand + fadeBand);
-    g.addColorStop(0, fadeOuter);
-    g.addColorStop(1, fadeInner);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, solidBand, size, fadeBand);
-    // Bottom
-    g = ctx.createLinearGradient(0, size - solidBand, 0, size - solidBand - fadeBand);
-    g.addColorStop(0, fadeOuter);
-    g.addColorStop(1, fadeInner);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, size - solidBand - fadeBand, size, fadeBand);
-    // Left
-    g = ctx.createLinearGradient(solidBand, 0, solidBand + fadeBand, 0);
-    g.addColorStop(0, fadeOuter);
-    g.addColorStop(1, fadeInner);
-    ctx.fillStyle = g;
-    ctx.fillRect(solidBand, 0, fadeBand, size);
-    // Right
-    g = ctx.createLinearGradient(size - solidBand, 0, size - solidBand - fadeBand, 0);
-    g.addColorStop(0, fadeOuter);
-    g.addColorStop(1, fadeInner);
-    ctx.fillStyle = g;
-    ctx.fillRect(size - solidBand - fadeBand, 0, fadeBand, size);
-
-    // Solid outer black ceramic perimeter band
-    ctx.fillStyle = solidStyle;
-    ctx.fillRect(0, 0, size, solidBand);
-    ctx.fillRect(0, size - solidBand, size, solidBand);
-    ctx.fillRect(0, 0, solidBand, size);
-    ctx.fillRect(size - solidBand, 0, solidBand, size);
-  };
-
-  paintEdge(ctxCol, '#141619', 'rgba(20,22,25,0)', 'rgba(20,22,25,0.88)');
-  paintEdge(ctxAlp, 'rgb(218,218,218)', 'rgba(180,180,180,0)', 'rgba(195,195,195,0.78)');
-
-  return {
-    interiorGlassColor: finalizeTexture(cCol, { srgb: true, clamp: true, anisotropy: 4 }),
-    interiorGlassAlpha: finalizeTexture(cAlp, { srgb: false, clamp: true, anisotropy: 4 }),
-  };
-}
-
 function buildRoutePlaqueTexture(): THREE.CanvasTexture {
   const w = 512;
   const h = 768;
@@ -630,7 +566,7 @@ function buildDoorSafetyDecal(): THREE.CanvasTexture {
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
 
-function buildExteriorSideLivery(): THREE.CanvasTexture {
+function buildExteriorSideLivery(carNumber: 1 | 2): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(1024, 100);
   ctx.fillStyle = '#fff';
   ctx.fillRect(18, 39, 66, 22);
@@ -639,23 +575,49 @@ function buildExteriorSideLivery(): THREE.CanvasTexture {
   ctx.font = 'bold 54px Helvetica, Arial, sans-serif';
   ctx.fillText('WENGEN   –   MÄNNLICHEN', 512, 72);
   ctx.font = 'bold 65px Helvetica, Arial, sans-serif';
-  ctx.fillText('2', 970, 74);
+  ctx.fillText(String(carNumber), 970, 74);
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
 
-function buildExteriorNoseLivery(): THREE.CanvasTexture {
+// 352x100 (200 px/m) split into two 176x100 halves for the fixed outer bays (z +/-1.68..2.56)
+// flanking the -X sliding doors so nothing is overlapped or clipped when doors open.
+function buildExteriorBoardingSideLivery(carNumber: 1 | 2): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(352, 100);
+  ctx.fillStyle = '#fff';
+  // Left fixed bay (u 0..0.5): bright Swiss cross + clean minimalist alpine peak & rule mark
+  ctx.fillRect(18, 39, 66, 22);
+  ctx.fillRect(40, 17, 22, 66);
+  ctx.fillRect(104, 62, 54, 4);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'miter';
+  ctx.beginPath();
+  ctx.moveTo(106, 56);
+  ctx.lineTo(123, 35);
+  ctx.lineTo(133, 47);
+  ctx.lineTo(144, 30);
+  ctx.lineTo(157, 56);
+  ctx.stroke();
+
+  // Right fixed bay (u 0.5..1): matching clean accent bar + bold car number
+  ctx.fillRect(196, 48, 56, 4);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 65px Helvetica, Arial, sans-serif';
+  ctx.fillText(String(carNumber), 298, 74);
+  return finalizeTexture(canvas, { srgb: true, clamp: true });
+}
+
+function buildExteriorNoseLivery(carNumber: 1 | 2): THREE.CanvasTexture {
   const w = 512;
   const h = 256;
   const [canvas, ctx] = makeCanvas(w / 2, h / 2);
   ctx.scale(0.5, 0.5);
   ctx.clearRect(0, 0, w, h);
 
-  // Crisp wing accent pinstripes flanking central badge
   ctx.fillStyle = 'rgba(242, 241, 236, 0.85)';
   ctx.fillRect(24, 124, 136, 5);
   ctx.fillRect(w - 160, 124, 136, 5);
 
-  // Swiss cross & LWM · 2 center badge
   drawSwissCross(ctx, w * 0.5 - 52, 126, 74, true);
 
   ctx.fillStyle = '#f4f3ee';
@@ -664,7 +626,7 @@ function buildExteriorNoseLivery(): THREE.CanvasTexture {
   ctx.fillText('LWM', w * 0.5 + 2, 124);
   ctx.font = '600 24px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.fillStyle = 'rgba(244, 243, 238, 0.9)';
-  ctx.fillText('KABINE 2', w * 0.5 + 3, 156);
+  ctx.fillText(`KABINE ${carNumber}`, w * 0.5 + 3, 156);
 
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
@@ -717,25 +679,33 @@ export function getSharedTextures(): SharedTextureSet {
     cachedShared = {
       ...buildCeilingTextures(),
       ...buildBrushedMetalTextures(),
+      ...buildRoofDeckTextures(),
     };
   }
   return cachedShared;
 }
 
 export function getInteriorTextures(): InteriorTextureSet {
-  return {
-    ...buildFloorTextures(),
-    ...buildInteriorGlassTextures(),
-    routePlaqueColor: buildRoutePlaqueTexture(),
-    intercomPanelColor: buildIntercomPanelTexture(),
-    doorSafetyDecal: buildDoorSafetyDecal(),
-  };
+  if (!cachedInterior) {
+    cachedInterior = {
+      ...buildFloorTextures(),
+      routePlaqueColor: buildRoutePlaqueTexture(),
+      intercomPanelColor: buildIntercomPanelTexture(),
+      doorSafetyDecal: buildDoorSafetyDecal(),
+    };
+  }
+  return cachedInterior;
 }
 
-export function getExteriorTextures(): ExteriorTextureSet {
-  return {
-    exteriorSideLivery: buildExteriorSideLivery(),
-    exteriorNoseLivery: buildExteriorNoseLivery(),
-    ...buildRoofDeckTextures(),
-  };
+export function getLiveryTextures(carNumber: 1 | 2): LiveryTextureSet {
+  let set = cachedLivery.get(carNumber);
+  if (!set) {
+    set = {
+      exteriorSideLivery: buildExteriorSideLivery(carNumber),
+      exteriorBoardingSideLivery: buildExteriorBoardingSideLivery(carNumber),
+      exteriorNoseLivery: buildExteriorNoseLivery(carNumber),
+    };
+    cachedLivery.set(carNumber, set);
+  }
+  return set;
 }
