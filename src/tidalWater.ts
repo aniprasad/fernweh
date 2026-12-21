@@ -62,6 +62,8 @@ const vertex = `
 
 const optics = `
   uniform sampler2D reflected, depthMap, ripples, shadowHeights;
+  uniform sampler2D banks;
+  uniform vec2 grid;
   uniform mat4 projected;
   uniform vec2 depthScale;
   struct Wake { vec4 course; float scale; };
@@ -83,7 +85,44 @@ const optics = `
     vec2 shift = offset.xy - screen*offset.w;
     shift *= .34 * travel / (1.+4.*length(shift));
     float blur = mix(.18,1.45,travel) * (.36 + .66*chop + .38*smoothstep(.3,2.,footprint));
+    if (blueHour) {
+      // Keep the hot cores of windows in the sharp sample. Ripples spread
+      // the rest vertically rather than smearing adjacent buildings together.
+      vec2 hitUV = clamp(uv+shift*vec2(.85,1.74),.002,.998);
+      vec3 core = textureLod(reflected,hitUV,.58*blur).rgb;
+      vec3 spread = textureLod(reflected,hitUV,blur+1.2).rgb;
+      return mix(core,spread,.21) + .74*core*core*core;
+    }
     return textureLod(reflected,clamp(uv+shift,.002,.998),blur).rgb;
+  }
+
+  // Sub-pixel bulbs lose energy in the mirror texture. Resolve their
+  // glints against the actual wave normals, including the boat wakes.
+  float glint(vec3 eye, vec3 n, vec3 lamp) {
+    vec3 ray = lamp-world;
+    float d = length(ray);
+    vec3 halfway = normalize(eye+ray/d);
+    float loss = max(0.,1.-dot(halfway,n));
+    return (.68*exp(-684.*loss)+.21*exp(-142.*loss))/(1.+.0025*d);
+  }
+
+  float post(vec3 eye, vec3 n, float x, bool west) {
+    if (abs(x)>640. || (west && x>10. && x<75.)) return 0.;
+    int column = int(round((x-grid.x)/grid.y));
+    vec2 bank = texelFetch(banks,ivec2(column,0),0).rg;
+    vec3 source = vec3(x,6.36,west ? bank.x-3.53 : bank.y+3.53);
+    return glint(eye,n,source)*(.89+.28*sin(17.*x));
+  }
+
+  vec3 quayside(vec3 eye, vec3 n) {
+    float across = eye.z-.153*eye.x;
+    bool west = across > 0.;
+    float distanceToBank = (west ? bankDistance.x : bankDistance.y)+3.53;
+    float u = (world.x-eye.x*distanceToBank/max(.06,abs(across)))/32.;
+    float x = floor(u)*32.;
+    float a = post(eye,n,x,west)*(1.-smoothstep(.39,1.,fract(u)));
+    float b = post(eye,n,x+32.,west)*smoothstep(0.,.61,fract(u));
+    return vec3(.92,.493,.194)*(a+b);
   }
 
   // Winds and current shear the prop wash away from the straight bow wave.
@@ -160,6 +199,29 @@ const optics = `
     vec3 n = normalize(vec3(-slope.x,1.,-slope.y));
     float cosine = clamp(dot(n,eye),.015,1.);
     vec3 reflectedLight = mirrorColor(eye,n,span,chop);
+    float quay = 1.-smoothstep(0.,2.2,edge);
+    float pier = max(abs(p.x+24.4)-6.86,abs(p.y-853.25)-7.79);
+    if (blueHour) {
+      vec3 body = vec3(.033,.102,.175) * (.88+.21*openWater+.38*eddy.y+.29*a.z);
+      float fresnel = .036+.79*pow(1.-cosine,4.);
+      vec3 water = sqrt(mix(body*body,reflectedLight*reflectedLight,fresnel));
+      vec3 glitter = quayside(eye,n);
+      for (int i=0; i<BOATS; i++) {
+        vec4 boat = wakes[i].course;
+        float size = wakes[i].scale;
+        if (distance(boat.xy,p)>364.) continue;
+        for (int j=-1; j<=1; j++) {
+          vec2 at = boat.xy + boat.zw*(float(j)*5.8*size);
+          glitter += vec3(.78,.427,.146)*size*glint(eye,n,vec3(at.x,3.8*size,at.y));
+        }
+      }
+      water += glitter*(.72+.28*chop);
+      water *= (1.-.35*quay)*(1.-.47*(1.-smoothstep(-.8,1.6,pier)));
+      vec3 bubbles = vec3(.39,.515,.71)+vec3(.21,.105,.03)*glitter;
+      water = mix(water,bubbles,foam);
+      gl_FragColor = vec4(mix(aerial(water),atmosphere(),smoothstep(1860.,3210.,range)),1.);
+      return;
+    }
     float silt = clamp(.43-.42*openWater + .55*eddy.z + .18*a.z,0.,1.);
     vec3 body = mix(vec3(.112,.252,.269),vec3(.284,.351,.302),silt);
     body += (1.-cosine)*vec3(.04,.065,.09) + .047*eddy.y;
@@ -175,17 +237,16 @@ const optics = `
     float shine = r2 / max(.00001,1. - alignment*alignment + r2);
     vec3 gold = vec3(1.,.854,.636);
     water += light*gold*(.185*pow(alignment,65.) + shine*shine*.0027/r2);
-    float quay = 1.-smoothstep(0.,2.2,edge);
-    float pier = max(abs(p.x+24.4)-6.86,abs(p.y-853.25)-7.79);
     water *= (1.-.34*quay)*(1.-.42*(1.-smoothstep(-.8,1.6,pier)));
     foam = max(foam,quay*smoothstep(.10,.84,froth+2.*world.y)*.35);
     vec3 bubbles = mix(vec3(.59,.65,.69),vec3(.94,.946,.88),light);
     water = mix(water,bubbles,foam);
-    gl_FragColor = vec4(mix(aerial(water),air,smoothstep(1860.,3210.,range)),1.);
+    gl_FragColor = vec4(mix(aerial(water),atmosphere(),smoothstep(1860.,3210.,range)),1.);
   }`
 
 export function tidalWater(scene: THREE.Scene, sky: string, time: THREE.IUniform<number>, wakes: {course: THREE.Vector4, scale: number}[],
-  ripples: THREE.Texture, banks: ArrayBuffer, shadowHeights: THREE.Texture, car: THREE.Vector3, other: THREE.Vector3) {
+  ripples: THREE.Texture, banks: ArrayBuffer, shadowHeights: THREE.Texture, car: THREE.Vector3, other: THREE.Vector3,
+  blueHour: THREE.IUniform<boolean>) {
   const mirror = new THREE.PerspectiveCamera()
   mirror.layers.set(1)
   mirror.matrixAutoUpdate = false
@@ -200,7 +261,7 @@ export function tidalWater(scene: THREE.Scene, sky: string, time: THREE.IUniform
   ripples.wrapS = ripples.wrapT = THREE.RepeatWrapping
   const surface = new THREE.Mesh(new THREE.RingGeometry(0,1,136,132).rotateX(-Math.PI/2), new THREE.ShaderMaterial({
     uniforms: {
-      time, projected: { value: projected }, depthScale: { value: depthScale }, waves: { value: swell },
+      time, blueHour, projected: { value: projected }, depthScale: { value: depthScale }, waves: { value: swell },
       reflected: { value: target.texture }, depthMap: { value: target.depthTexture }, ripples: { value: ripples },
       banks: { value: map }, grid: { value: grid }, shadowHeights: { value: shadowHeights },
       wakes: { value: wakes }, car: { value: car }, other: { value: other },

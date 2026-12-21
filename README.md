@@ -3,11 +3,13 @@
 A first-person travel experience for desktop browsers. Choose a place on the title screen:
 
 - **01 — First Lift · Swiss Alps.** Climb from Wengen to the Männlichen panorama deck in the Bernese Oberland on a summer morning. Five minutes each way.
-- **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace in the late afternoon. Three minutes each way.
+- **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace. Three minutes each way.
 
 **Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. Both stations wait for you. **Quick Ride** is a one-minute stretch in midair on the selected line. The other cabin passes at the halfway point in both modes.
 
-Use **? → Return to menu** to change places without losing your album. The optional `?route=nyc` URL opens New York directly.
+In **New York**, choose **Daylight** (17:40, the default) or **Blue hour** (20:42) before starting either ride. At blue hour the last light fades over Manhattan, windows light up and the ferries cut through the reflections of the city. The station clocks and postcards follow the selected departure, not the computer's clock.
+
+Use **? → Return to menu** to change places or departure time without losing your album. `?route=nyc` opens New York in daylight; `?route=nyc&time=blue-hour` opens the evening version. The Swiss ride stays in the morning.
 
 On the island terrace, press **R** or choose **Walk to river** for a one-minute stroll past the park to the pier. Watch the ferry wakes break up the reflections of the bridge and Midtown. The sound of tires gives way to water against the pier, and distant engines follow the boats. Press **E** to head back to the tram. The promenade is an imagined connection to the real riverbank.
 

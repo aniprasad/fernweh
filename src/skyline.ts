@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { halos, type Lamp } from './lamps'
 
 const Arch = { Brownstone: 0, Prewar: 1, Postwar: 2, MidCentury: 3, Glass: 4, LowRise: 5 } as const
 type ArchId = (typeof Arch)[keyof typeof Arch]
@@ -7,6 +8,8 @@ type TopId = (typeof Top)[keyof typeof Top]
 
 const SHARED_GLSL = /* glsl */ `
   uniform sampler2D shadowHeights;
+  uniform bool blueHour;
+  uniform float time;
   const vec3 SUN = normalize(vec3(-0.86, 0.68, -0.42));
   const vec3 EAST_FILL = normalize(vec3(0.18, 0.34, 0.92));
   const vec3 NORTH_FILL = normalize(vec3(0.94, 0.18, -0.18));
@@ -31,6 +34,11 @@ const SHARED_GLSL = /* glsl */ `
     return mix((pulseInt(xs + 0.5 * f, w) - pulseInt(xs - 0.5 * f, w)) / f, w, smoothstep(0.50, 1.02, fw));
   }
   vec3 sampleEnv(vec3 R, float sunAmt, float glintDamp) {
+    if (blueHour) {
+      float dusk = pow(max(0.,dot(R.xz,vec2(-.22,-.975))),3.);
+      vec3 sky = mix(vec3(.20,.34,.61),vec3(.98,.58,.40),dusk*exp(-5.*max(R.y,0.)));
+      return mix(vec3(.071,.10,.185),sky,smoothstep(-.035,.19,R.y));
+    }
     float ry = R.y, sd = max(1e-4, dot(R, SUN)), anti = max(0.0, dot(R, -SUN));
     vec3 hor = mix(vec3(0.94, 0.85, 0.74), vec3(0.95, 0.82, 0.73), anti * 0.45);
     vec3 sky = mix(hor, vec3(0.28, 0.49, 0.78), smoothstep(0.02, 0.62, ry)) + vec3(1.06, 0.79, 0.46) * pow(sd, 5.0) * 0.46 * sunAmt;
@@ -48,6 +56,11 @@ const SHARED_GLSL = /* glsl */ `
     return 1. - covered * smoothstep(1.,8.,height - p.y);
   }
   vec3 shadeNYC(vec3 albedo, vec3 N, vec3 V, float ao, float specS, float specP, float met, float direct) {
+    if (blueHour) {
+      float sky = clamp(.4+.45*N.y-.23*N.z+.08*N.x,0.,1.);
+      vec3 fill = mix(vec3(.117,.17,.306),vec3(.251,.376,.621),sky);
+      return (albedo*fill + vec3(.015,.026,.048))*ao;
+    }
     float ndl = max(0.0, dot(N, SUN)) * direct;
     vec3 amb = mix(vec3(0.43, 0.38, 0.33), vec3(0.44, 0.56, 0.74), 0.5 + 0.5 * N.y) * ao;
     amb += (vec3(0.17, 0.20, 0.26) * max(0.0, dot(N, EAST_FILL)) + vec3(0.08, 0.10, 0.15) * max(0.0, dot(N, NORTH_FILL)) + vec3(0.08, 0.06, 0.04) * max(0.0, dot(N, -SUN)) * (1.0 - abs(N.y))) * ao;
@@ -57,6 +70,11 @@ const SHARED_GLSL = /* glsl */ `
   }
   vec3 applyFog(vec3 rgb, vec3 wPos) {
     float fd = 0.00031 * distance(cameraPosition, wPos);
+    if (blueHour) {
+      float west = max(0.,dot(normalize(wPos-cameraPosition).xz,vec2(-.22,-.975)));
+      vec3 air = mix(vec3(.229,.301,.491),vec3(.632,.424,.532),west*west*west);
+      return mix(rgb,air,1.-exp(-fd*(.46+1.15*fd)));
+    }
     return mix(rgb, FOG_COL, 1.0 - exp(-fd * fd));
   }
 `
@@ -84,6 +102,31 @@ const WALL_FRAG = /* glsl */ `
   }
   vec3 glassTint(float v) {
     return v < 1.5 ? vec3(0.35, 0.48, 0.59) : v < 3.5 ? vec3(0.24, 0.37, 0.50) : v < 5.5 ? vec3(0.35, 0.47, 0.46) : v < 6.5 ? vec3(0.46, 0.42, 0.37) : vec3(0.29, 0.35, 0.42);
+  }
+  vec3 eveningRoom(vec2 uv, vec2 interior, float suite, float windowSeed, float floorSeed,
+                   float building, float detail, float fade, bool office, bool lobby) {
+    // Adjacent office bays switch together; apartments have separate lamps.
+    // A fixed threshold per room makes even a late return or a pause repeatable.
+    float chance = lobby ? .79 : office ? .41 : .405;
+    chance += .22*(building-.5) + (office ? .38 : .12)*(floorSeed-.5);
+    float on = smoothstep(.0,.0015,chance-suite+.16*smoothstep(0.,540.,time));
+    float occupancy = mix(chance*.48,on,fade);
+    float temp = fract(suite*34.3 + floorSeed*2.1);
+    vec3 light = mix(vec3(1.,.554,.25),vec3(1.,.865,.644),temp);
+    if (office && floorSeed > .44) light = mix(vec3(.48,.735,.97),vec3(1.,.94,.81),temp);
+    float intensity = (.54+.87*fract(suite*107.3))*(.60+.4*sqrt(windowSeed));
+    if (office) intensity *= mix(.38,.84,smoothstep(.09,.44,windowSeed));
+    else intensity *= 1.21;
+    float top = smoothstep(.44,.96,interior.y);
+    float shade = 1.-smoothstep(.43,.78,abs(interior.x-.5));
+    float curtain = .58+.42*smoothstep(.045,.20,abs(uv.x-fract(windowSeed*7.)));
+    float lamp = exp(-12.*length(interior-vec2(fract(windowSeed*9.3),.42)));
+    float ceiling = 1.-smoothstep(.017,.065,abs(interior.y-.827));
+    float depth = (.61+.25*top+.22*shade)*curtain + (office ? .53*ceiling : .69*lamp);
+    if (!lobby && windowSeed < .19) {
+      depth *= .29+.21*step(.2,uv.y);
+    }
+    return vec3(.025,.043,.09) + light*occupancy*mix(office ? .67 : .91,intensity*depth,detail);
   }
   void main() {
     vec3 N = normalize(vNorm), V = normalize(cameraPosition - vWorld), T = vec3(N.z, 0.0, -N.x);
@@ -186,21 +229,27 @@ const WALL_FRAG = /* glsl */ `
         float rSuite = hash13(vec3(bSeed, floor(bIdx / suiteLen) + edgeId * 13.0, fIdx + 11.0)), rWin = hash13(vec3(bSeed, bIdx + edgeId * 29.0, fIdx + 37.0));
         float gx = clamp((fx - 0.5) / max(winW, 0.1) + 0.5, 0.0, 1.0), gy = clamp((fy - (0.5 + winShift)) / max(winH, 0.1) + 0.5, 0.0, 1.0);
         vec3 inR = vec3(dot(-V, T), -V.y, max(0.30, dot(V, N))); vec2 iuv = vec2(gx, gy) + (inR.xy / inR.z) * (isGlass ? 0.55 : 0.42);
-        float litT = inGround ? 0.34 : isGlass ? 0.17 : 0.12, macroLit = smoothstep(0.64, 0.90, tenantBand) * (isGlass ? 0.20 : 0.10);
-        float isLit = mix(macroLit, max(step(1.0 - litT, rSuite) * suiteFade * mix(0.65, step(0.18, rWin), winFade), step(1.0 - litT * 0.65, rWin) * winFade * 0.72), max(suiteFade, winFade));
-        vec3 darkRoom = mix(vec3(0.06, 0.075, 0.10), vec3(0.14, 0.17, 0.20), smoothstep(0.45, 0.95, iuv.y) * (0.4 + 0.6 * mix(tenantBand, rWin, winFade)));
-        vec3 warmCol = isGlass ? mix(vec3(0.98, 0.85, 0.64), vec3(1.04, 0.75, 0.42), mix(tenantBand, fract(rSuite * 7.3), suiteFade)) : mix(vec3(1.04, 0.73, 0.38), vec3(0.96, 0.62, 0.31), mix(tenantBand, fract(rWin * 5.7), winFade));
-        vec3 room = mix(darkRoom, warmCol * mix(0.84, 0.68 + 0.32 * smoothstep(0.15, 0.85, iuv.y) * (1.0 - 0.35 * abs(iuv.x - 0.5)), winFade) * (0.68 + 0.42 * (1.0 - ndlRaw)), isLit);
-        float bf = fract(rWin * 11.7);
-        if (!inGround && bf < 0.44 && winFade > 0.03) { float bh = 1.0 - (0.22 + bf * 1.15); room = mix(room, mix(vec3(0.56, 0.55, 0.52), vec3(0.79, 0.74, 0.65), ndlRaw) * (0.50 + 0.42 * ndlRaw + 0.35 * isLit), smoothstep(bh - max(0.04, fwFloor), bh + max(0.04, fwFloor), gy) * winFade * 0.76); }
-        else if (isGlass) room *= 0.82 + 0.36 * tenantBand;
-
         float reveal = isGlass ? 1.0 : mix(1.0, 0.48 + 0.52 * smoothstep(0.0, 0.16, 1.0 - gy) * smoothstep(0.0, 0.14, dot(T, SUN) > 0.0 ? (1.0 - gx) : gx), winFade);
         vec2 tilt = (vec2(rWin, fract(rWin * 17.3)) - 0.5) * 2.0 * (isGlass ? 0.020 : 0.010) * winFade;
         vec3 Ng = normalize(N + T * tilt.x + vec3(0.0, tilt.y, 0.0)), R = reflect(-V, Ng);
         float fres = mix(arch > 3.5 ? 0.24 : (isGlass ? 0.19 : 0.11), 0.90, pow(max(1e-4, 1.0 - clamp(dot(Ng, V), 0.0, 1.0)), 3.5));
         vec3 env = sampleEnv(R, 0.58 + 0.42 * ndlRaw, winFade) * mix(vec3(1.0), (isGlass ? glassTint(variant) : vec3(0.76, 0.82, 0.86)) * 1.45, isGlass ? 0.52 : 0.20) * mix(0.92 + 0.16 * tenantBand, 1.0, winFade);
-        vec3 pane = mix(room * reveal, env * reveal, fres);
+        vec3 pane;
+        if (blueHour) {
+          float floorSeed = hash13(vec3(bSeed,edgeId,fIdx));
+          vec3 inside = eveningRoom(vec2(gx,gy),iuv,rSuite,rWin,floorSeed,h1,winFade,suiteFade,isGlass,inGround);
+          pane = mix(inside,env,fres*(isGlass ? .85 : .66))*mix(.89,1.,reveal);
+        } else {
+          float litT = inGround ? 0.34 : isGlass ? 0.17 : 0.12, macroLit = smoothstep(0.64, 0.90, tenantBand) * (isGlass ? 0.20 : 0.10);
+          float isLit = mix(macroLit, max(step(1.0 - litT, rSuite) * suiteFade * mix(0.65, step(0.18, rWin), winFade), step(1.0 - litT * 0.65, rWin) * winFade * 0.72), max(suiteFade, winFade));
+          vec3 darkRoom = mix(vec3(0.06, 0.075, 0.10), vec3(0.14, 0.17, 0.20), smoothstep(0.45, 0.95, iuv.y) * (0.4 + 0.6 * mix(tenantBand, rWin, winFade)));
+          vec3 warmCol = isGlass ? mix(vec3(0.98, 0.85, 0.64), vec3(1.04, 0.75, 0.42), mix(tenantBand, fract(rSuite * 7.3), suiteFade)) : mix(vec3(1.04, 0.73, 0.38), vec3(0.96, 0.62, 0.31), mix(tenantBand, fract(rWin * 5.7), winFade));
+          vec3 room = mix(darkRoom, warmCol * mix(0.84, 0.68 + 0.32 * smoothstep(0.15, 0.85, iuv.y) * (1.0 - 0.35 * abs(iuv.x - 0.5)), winFade) * (0.68 + 0.42 * (1.0 - ndlRaw)), isLit);
+          float bf = fract(rWin * 11.7);
+          if (!inGround && bf < 0.44 && winFade > 0.03) { float bh = 1.0 - (0.22 + bf * 1.15); room = mix(room, mix(vec3(0.56, 0.55, 0.52), vec3(0.79, 0.74, 0.65), ndlRaw) * (0.50 + 0.42 * ndlRaw + 0.35 * isLit), smoothstep(bh - max(0.04, fwFloor), bh + max(0.04, fwFloor), gy) * winFade * 0.76); }
+          else if (isGlass) room *= 0.82 + 0.36 * tenantBand;
+          pane = mix(room * reveal, env * reveal, fres);
+        }
 
         float mulM = 0.0;
         if (winFade > 0.02) {
@@ -214,6 +263,14 @@ const WALL_FRAG = /* glsl */ `
       }
     }
     vec3 cladding = shadeNYC(wallCol, N, V, ao, isGlass ? .28 : .06, isGlass ? 46. : 22., isGlass ? .58 : 0., direct);
+    if (blueHour) {
+      float street = (1.-smoothstep(0.,11.,abs(yRel-2.))) * (.52+.48*macroN);
+      cladding += vec3(.144,.061,.017)*street;
+      if (visH>72. && h1>.62 && !isGlass) {
+        float crown = 1.-smoothstep(.08,5.,abs(yFromRoof-parapetH));
+        cladding += vec3(.69,.371,.152)*crown*wallCol*(.52+.48*tenantBand);
+      }
+    }
     gl_FragColor = vec4(applyFog(mix(cladding, glassCol, glassMask), vWorld), 1.0);
   }
 `
@@ -400,7 +457,8 @@ function classify(year: number, visH: number, area: number, lenShort: number, cz
   return { arch, variant, flags }
 }
 
-export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture): THREE.Object3D {
+export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture, time: THREE.IUniform<number>,
+  blueHour: THREE.IUniform<boolean>): THREE.Object3D {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0 || (buffer.byteLength & 1) !== 0) {
     throw new Error('Invalid NYC skyline buffer: empty or odd byte length.')
   }
@@ -417,6 +475,7 @@ export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture): THRE
   const wPos: number[] = [], wNrm: number[] = [], wFace: number[] = [], wGrid: number[] = [], wMeta: number[] = [], wIdx: number[] = []
   const tPos: number[] = [], tNrm: number[] = [], tUV: number[] = [], tMeta: number[] = [], tIdx: number[] = []
   const towerMats: THREE.Matrix4[] = [], towerSeeds: number[] = []
+  const beacons: Lamp[] = []
   let midDetailBudget = 24000, crownBudget = 16000, off = 0, bCount = 0
 
   const pushTopQuad = (
@@ -482,6 +541,9 @@ export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture): THRE
 
     const distRoute = Math.hypot(cx + 5.4, cz < 0 ? -cz : cz > 957 ? cz - 957 : 0)
     const seed = Math.floor(hashNum(Math.round(cx * 2), Math.round(cz * 2), Math.round(roof * 2)) * 4095)
+    if (roof > 122 && seed % 4 === 0 && distRoute < 1600) {
+      beacons.push([pts[0], roof+1.4, pts[1], 0xff3924, .22, 1.28])
+    }
     const { arch, variant, flags } = classify(year, visH, area, lenShort, cz, seed)
     const isGlass = arch === Arch.Glass || (arch === Arch.MidCentury && variant < 5)
     const skirt = Math.min(5.8, Math.max(3.8, 3.8 + Math.min(lenLong, 48) * 0.04)), ySkirt = bottom - skirt
@@ -589,7 +651,7 @@ export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture): THRE
   if (bCount === 0 || !wIdx.length) throw new Error('NYC skyline buffer contained no valid buildings.')
 
   const group = new THREE.Group(); group.name = 'skyline'
-  const uniforms = { shadowHeights: { value: shadowHeights } }
+  const uniforms = { shadowHeights: { value: shadowHeights }, time, blueHour }
   const wGeo = new THREE.BufferGeometry()
   wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3)); wGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wNrm, 3))
   wGeo.setAttribute('aFace', new THREE.Float32BufferAttribute(wFace, 4)); wGeo.setAttribute('aGrid', new THREE.Float32BufferAttribute(wGrid, 4))
@@ -611,5 +673,6 @@ export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture): THRE
     for (let i = 0; i < towerMats.length; i++) inst.setMatrixAt(i, towerMats[i])
     inst.instanceMatrix.needsUpdate = true; inst.computeBoundingSphere(); inst.name = 'skyline-water-towers'; group.add(inst)
   }
+  group.add(halos(beacons, blueHour))
   return group
 }

@@ -43,6 +43,7 @@ let muted = false
 let selected = 0
 let messageTimer = 0
 let viewChanged = false
+let cityEvening = false
 
 function riding() {
   return body.dataset.state === 'riding'
@@ -378,6 +379,17 @@ function bindControls() {
       }
     }
   }
+  for (const id of ['daylight', 'blue-hour']) {
+    const button = get(id)
+    const evening = id === 'blue-hour'
+    const start = evening ? routes.nyc.eveningStart : routes.nyc.start
+    button.title = `Depart at ${new Date(start * 1000).toISOString().slice(11, 16)}`
+    button.onclick = () => {
+      if (body.dataset.state !== 'ready' || ride.route !== 'nyc' || cityEvening === evening) return
+      cityEvening = evening
+      showDeparture()
+    }
+  }
   get('start').onclick = () => start('round')
   get('quick').onclick = get('replay').onclick = () => start('quick')
   get('return').onclick = () => leave('ready')
@@ -512,6 +524,22 @@ function bindControls() {
   resize.observe(canvas)
 }
 
+function showDeparture() {
+  const city = ride.route === 'nyc'
+  const evening = city && cityEvening
+  ride.cover(evening)
+  get('daylight').setAttribute('aria-pressed', String(!evening))
+  get('blue-hour').setAttribute('aria-pressed', String(evening))
+  const line = ride.trip.line
+  document.title = `Fernweh — ${line.title}${evening ? ' at blue hour' : ''}, ${line.from} to ${line.to}`
+  const url = new URL(location.href)
+  if (city) url.searchParams.set('route', 'nyc')
+  else url.searchParams.delete('route')
+  if (evening) url.searchParams.set('time', 'blue-hour')
+  else url.searchParams.delete('time')
+  history.replaceState(null, '', url)
+}
+
 async function loadRoute(route: Route) {
   const line = routes[route]
   const previous = ride?.route
@@ -543,14 +571,9 @@ async function loadRoute(route: Route) {
   get('end-title').textContent = line.finish
   get('pace').textContent = `Round trip · ${line.minutes} min each way, plus time to explore`
   get('credit').textContent = line.credit
-  document.title = `Fernweh — ${line.title}, ${line.from} to ${line.to}`
   canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk, E to use the suggested action.`)
   ride.resize()
-  ride.cover()
-  const url = new URL(location.href)
-  if (route === 'nyc') url.searchParams.set('route', route)
-  else url.searchParams.delete('route')
-  history.replaceState(null, '', url)
+  showDeparture()
   body.dataset.state = 'ready'
 }
 
@@ -569,7 +592,10 @@ async function init() {
     }).catch(failure)
   })
   bindControls()
-  await loadRoute(new URL(location.href).searchParams.get('route') === 'nyc' ? 'nyc' : 'wengen')
+  const query = new URLSearchParams(location.search)
+  const city = query.get('route') === 'nyc'
+  cityEvening = city && query.get('time') === 'blue-hour'
+  await loadRoute(city ? 'nyc' : 'wengen')
 }
 
 init().catch(failure)

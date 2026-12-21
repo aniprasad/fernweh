@@ -9,6 +9,7 @@ export const routes = {
   nyc: {
     title: 'East River', number: '02', region: 'New York City', country: 'United States',
     from: 'Manhattan', to: 'Roosevelt Island', minutes: 3, start: 17 * 3600 + 40 * 60,
+    eveningStart: 20 * 3600 + 42 * 60,
     approach: -18, overlook: -19, finish: 'Above the East River',
     credit: 'NYC Open Data',
   },
@@ -42,6 +43,7 @@ function width(station: Station, x: number) {
 
 export class Journey {
   readonly quick: boolean
+  readonly blueHour: boolean
   readonly duration: number
   readonly route: Route
   readonly line: (typeof routes)[Route]
@@ -62,8 +64,9 @@ export class Journey {
   private guideView?: 'board' | 'exit' | 'scope' | 'river'
   private telescopeRequested = false
 
-  constructor(mode: Mode, route: Route = 'wengen') {
+  constructor(mode: Mode, route: Route = 'wengen', blueHour = false) {
     this.route = route
+    this.blueHour = route === 'nyc' && blueHour
     this.line = routes[route]
     this.origin = this.line.from
     this.quick = mode === 'quick'
@@ -171,7 +174,8 @@ export class Journey {
   }
 
   get stationSeconds() {
-    return (this.line.start + this.clock) % 86400
+    const start = this.blueHour ? routes.nyc.eveningStart : this.line.start
+    return (start + this.clock) % 86400
   }
 
   get photoPlace() {

@@ -10,18 +10,22 @@ import { avenueTraffic } from './traffic'
 import { streetTrees } from './cityTrees'
 import { bystanders } from './walkers'
 import { ferryService, quays } from './riverLife'
+import { halos, lightMap, lightPaving, streetSpill, type StreetLighting } from './lamps'
 
 const { binary, photo } = sceneryFiles('new-york')
 
 const light = `
   varying vec3 world;
   uniform float time;
+  uniform bool blueHour;
   const vec3 sun = normalize(vec3(-.86,.68,-.42));
-  const vec3 air = vec3(.906,.851,.776);
+  vec3 atmosphere() {
+    return blueHour ? vec3(.32,.395,.562) : vec3(.906,.851,.776);
+  }
   vec3 aerial(vec3 color) {
     vec3 delta = world - cameraPosition;
     float visibility = exp(-dot(delta,delta) * .00031 * .00031);
-    return mix(air, color, visibility);
+    return mix(atmosphere(), color, visibility);
   }
 `
 
@@ -45,10 +49,10 @@ const noise = `
                mix(noise(a+vec2(0.,1.)),noise(a+1.),f.x),f.y)-.5;
   }`
 
-function afternoon(sky: THREE.Texture, time: THREE.IUniform<number>) {
+function skyOverRiver(sky: THREE.Texture, time: THREE.IUniform<number>, blueHour: THREE.IUniform<boolean>) {
   sky.wrapS = THREE.RepeatWrapping
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 18), new THREE.ShaderMaterial({
-    uniforms: { clouds: { value: sky }, time },
+    uniforms: { clouds: { value: sky }, time, blueHour },
     side: THREE.BackSide, depthWrite: false,
     vertexShader: `
       varying vec3 world;
@@ -59,15 +63,41 @@ function afternoon(sky: THREE.Texture, time: THREE.IUniform<number>) {
     fragmentShader: `
       ${light}
       uniform sampler2D clouds;
+      vec3 twilight(vec3 ray, vec3 clouds) {
+        float h = max(0.,ray.y);
+        float west = max(0.,dot(ray.xz,vec2(-.22,-.975)));
+        float glow = pow(west,3.);
+        float late = smoothstep(0.,660.,time);
+        vec3 horizon = mix(vec3(.48,.56,.72),vec3(1.,.735,.49),glow);
+        vec3 violet = mix(vec3(.217,.36,.65),vec3(.89,.498,.62),glow);
+        vec3 sky = mix(vec3(.022,.054,.143),vec3(.117,.337,.698),exp(-h*2.46));
+        sky = mix(sky,violet,exp(-h*4.08));
+        sky = mix(sky,horizon,exp(-h*6.36));
+        sky += vec3(.37,.208,.024)*glow*exp(-5.*h);
+        // Relight the photographed cloud cover from below. The last warm
+        // light is over Manhattan, with a cool shadow on high cloud tops.
+        float cloud = smoothstep(.14,.48,clouds.r-.45*clouds.b);
+        float silver = smoothstep(.55,.99,clouds.r);
+        float rim = exp(-3.4*h)*(.14+.86*glow);
+        vec3 vapor = sky*vec3(.61,.63,.74) + silver*vec3(.11,.084,.091);
+        vapor += vec3(.81,.282,.113)*rim*(.32+.68*silver);
+        sky = mix(sky,vapor,cloud*smoothstep(.02,.11,h));
+        return sky*mix(vec3(1.),vec3(.67,.81,.90),late);
+      }
       void main() {
         vec3 eye = normalize(world);
         float facing = max(0.,dot(eye,sun));
         vec3 ray = normalize(eye + vec3(.06,0.,.04)*sin(time*.003)*eye.y);
         vec2 uv = vec2(atan(ray.z,ray.x)/6.283185+.018,1.-asin(clamp(ray.y,0.,1.))*.63662);
+        if (blueHour) uv.x += .41;
         vec2 dx = dFdx(uv), dy = dFdy(uv);
         dx.x -= round(dx.x);
         dy.x -= round(dy.x);
         vec3 cloud = textureGrad(clouds,uv,dx,dy).rgb;
+        if (blueHour) {
+          gl_FragColor = vec4(twilight(ray,cloud),1.);
+          return;
+        }
         float mist = 1.-exp(-max(0.,eye.y)*5.2);
         float edge = smoothstep(-.18,.04,cloud.r-cloud.b);
         vec3 blue = cloud * vec3(1.04,1.25,1.27)+vec3(.04,.025,.035);
@@ -76,7 +106,7 @@ function afternoon(sky: THREE.Texture, time: THREE.IUniform<number>) {
         vec3 gold = vec3(1.,.85,.65);
         sky = mix(sky,gold,.40*pow(facing,7.));
         sky += vec3(.54,.38,.25)*pow(facing,125.);
-        gl_FragColor = vec4(mix(air,sky,mist),1.);
+        gl_FragColor = vec4(mix(atmosphere(),sky,mist),1.);
       }`,
   }))
   dome.renderOrder = 10
@@ -85,7 +115,7 @@ function afternoon(sky: THREE.Texture, time: THREE.IUniform<number>) {
 }
 
 function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.Texture, stops: THREE.Texture,
-  grain: THREE.Texture) {
+  grain: THREE.Texture, lighting: StreetLighting) {
   const count = new DataView(data).getUint32(0, true)
   const start = 4 + count * 6
   if (!count || start >= data.byteLength || (data.byteLength - start) % 6) throw new Error('Invalid New York ground.')
@@ -102,12 +132,13 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
   const land = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: {
       districts: { value: districts }, streets: { value: streets }, car: { value: car }, other: { value: other },
-      stops: { value: stops }, grain: { value: grain },
+      stops: { value: stops }, grain: { value: grain }, ...lighting,
     },
     vertexShader: vertex,
     fragmentShader: `
       ${light}
       ${noise}
+      ${streetSpill}
       uniform sampler2D streets, districts, stops, grain;
       uniform vec3 car, other;
       float shade(vec3 p) {
@@ -147,7 +178,11 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
         float groove = max(line.x*min(1.,.013/fw.x), line.y*min(1.,.013/fw.y));
         float stone = .14*small.r+.17*coarse.b-.40*groove+.077*(noise(floor(slab))-.5);
         rgb *= 1. + close * mix(mix(asphalt,stone,pavement),turf,grass);
-        rgb *= 1.-.42*max(shade(car),shade(other));
+        if (blueHour) {
+          rgb = atDusk(rgb, world.xz);
+        } else {
+          rgb *= 1.-.42*max(shade(car),shade(other));
+        }
         rgb = mix(vec3(.235,.242,.22),rgb,smoothstep(.8,2.3,world.y));
         gl_FragColor = vec4(aerial(rgb),1.);
       }`,
@@ -155,7 +190,8 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
   return { land, car, other }
 }
 
-export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progress: (fraction: number) => void) {
+export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progress: (fraction: number) => void,
+  blueHour: THREE.IUniform<boolean>) {
   let loaded = 0, total = 0
   async function track<T>(request: Promise<T>) {
     total++
@@ -168,7 +204,7 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
     grass, stops, grain] = await Promise.all([
     track(binary('ground.bin')), track(binary('blocks.bin')), track(binary('trees.bin')),
     track(photo('streets.webp', 4)), track(photo('districts.webp', 2)),
-    track(shared.photo('sky.webp')), track(createTramStops()), track(binary('lanes.bin')),
+    track(shared.photo('sky.webp')), track(createTramStops(blueHour)), track(binary('lanes.bin')),
     track(photo('skyline.webp')), track(photo('shade.png')), track(binary('quays.bin')), track(photo('ripples.png', 2)),
     track(binary('lawns.bin')), track(photo('stops.webp', 6)), track(shared.photo('alpine.webp', 4)),
   ])
@@ -176,38 +212,49 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
   environment.mapping = THREE.EquirectangularReflectionMapping
   environment.colorSpace = THREE.SRGBColorSpace
   scene.environment = environment
-  scene.environmentIntensity = 1.15
   const time = { value: 0 }
   const visible = new THREE.Frustum()
   const view = new THREE.Matrix4()
   const eye = new THREE.Vector3()
-  const { land, car, other } = cityGround(ground, districts, roads, stops, grain)
-  const verges = parkGrass(grass, time, stops)
-  const bridge = queensboro(shade)
+  const bridge = queensboro(shade, blueHour)
+  const waterfront = quays(banks, blueHour)
+  const fixtures = [...stations.lamps,...waterfront.lamps,...bridge.curbLamps]
+  const lighting = { blueHour, lampMap: { value: lightMap(fixtures,lanes) } }
+  lightPaving(stations.surfaces.planks, lighting)
+  lightPaving(stations.surfaces.paving, lighting)
+  const { land, car, other } = cityGround(ground, districts, roads, stops, grain, lighting)
+  const verges = parkGrass(grass, time, stops, lighting)
   const gulls = soaringBirds(time, light, true)
-  const ferries = ferryService()
-  const waterfront = quays(banks)
-  const traffic = avenueTraffic(lanes, shade)
+  gulls.birds.material.uniforms.blueHour = blueHour
+  const ferries = ferryService(blueHour)
+  const traffic = avenueTraffic(lanes, shade, blueHour)
   const riders = bystanders([
     [-1.18,.01,-1.76,-1.98,5], [-1.26,.01,-1.09,-1.08,12],
     [-1.05,.01,1.49,-1.38,27], [-.07,.01,2.28,.34,9],
     [.98,.01,1.74,1.34,18], [1.20,.01,-1.29,1.94,31],
   ])
-  passing.add(riders.group)
-  const river = tidalWater(scene, light, time, ferries.wakes, ripples, banks, shade, car, other)
+  passing.add(riders.group, halos([
+    [-1.18,.44,-2.93,0xffe6b8,.099], [1.18,.44,-2.93,0xffe6b8,.099],
+    [-1.18,.44,2.93,0xff351e,.089], [1.18,.44,2.93,0xff351e,.089],
+  ], blueHour))
+  const river = tidalWater(scene, light, time, ferries.wakes, ripples, banks, shade, car, other, blueHour)
   scene.fog = new THREE.FogExp2(0xe7d9c6, .00031)
-  const city = skyline(buildings, shade)
-  const skyDome = afternoon(sky, time)
+  const city = skyline(buildings, shade, time, blueHour)
+  const skyDome = skyOverRiver(sky, time, blueHour)
   scene.traverse(item => {
-    if (item instanceof THREE.Light) item.layers.enable(1)
+    if (item instanceof THREE.DirectionalLight || item instanceof THREE.HemisphereLight) item.layers.enable(1)
   })
   for (const item of [city, skyDome, bridge.structure, ferries.group, waterfront.group, gulls.birds]) {
     item.traverse((object: THREE.Object3D) => object.layers.enable(1))
   }
   scene.add(city, skyDome, bridge.group, ferries.group, waterfront.group, gulls.birds)
-  scene.add(land, stations.group, traffic.group, streetTrees(trees, roads, time, shade), verges)
+  scene.add(land, stations.group, traffic.group, streetTrees(trees, roads, time, shade, lighting), verges)
   return {
-    ...river,
+    reflect: river.reflect,
+    dispose() {
+      river.dispose()
+      bridge.dispose()
+    },
     ferrySound: ferries.sound,
     update(seconds: number, cabin: THREE.Vector3, camera: THREE.PerspectiveCamera, stationSeconds: number) {
       time.value = seconds

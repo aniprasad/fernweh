@@ -21,6 +21,8 @@
       <symbol id="keyboard" viewBox="0 0 24 24"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M5.5 9h.1m4.2 0h.1m4.2 0h.1m4.2 0h.1m-13 3h.1m4.2 0h.1m4.2 0h.1m4.2 0h.1M8 15h8"/></symbol>
       <symbol id="camera" viewBox="0 0 24 24"><path d="M4 6.8h3l1.7-2.5h6.6L17 6.8h3a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13.3" r="4.1"/></symbol>
       <symbol id="lens" viewBox="0 0 24 24"><path d="m3 12 15-10 3 7-17 6zM6 10l2 4m6-9 2 6m-5 2v8m0-7-6 7m6-7 6 7"/></symbol>
+      <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></symbol>
+      <symbol id="twilight" viewBox="0 0 24 24"><path d="M2 15h20M6 19h12M9 22h6M6 15a6 6 0 1 1 12 0M17.5 2v4m-2-2h4M4 6v2M3 7h2"/></symbol>
       <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
       <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
       <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
@@ -57,6 +59,10 @@
           <p class="edition"><span id="number">01</span><i></i><span id="title">First Lift</span></p>
           <h1>Fernweh</h1>
           <p class="route"><span id="from">Wengen</span><svg viewBox="0 0 40 20" aria-label="to"><path d="M1 10h36m-8-8 8 8-8 8"/></svg><span id="to">Männlichen</span></p>
+          <div id="departures" role="group" aria-label="New York departure time">
+            <button id="daylight" aria-pressed="true"><svg aria-hidden="true"><use href="#sun"/></svg>Daylight</button>
+            <button id="blue-hour" aria-pressed="false"><svg aria-hidden="true"><use href="#twilight"/></svg>Blue hour</button>
+          </div>
           <div class="buttons">
             <button class="pill primary" id="start"><svg><use href="#gondola"/></svg>Start journey</button>
             <button class="pill" id="quick"><svg><use href="#play"/></svg>Quick Ride<span class="length">1 min</span></button>

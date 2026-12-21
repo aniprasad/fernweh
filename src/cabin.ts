@@ -754,12 +754,12 @@ function getLiveryMaterials(carNumber: 1 | 2, city: boolean): LiveryMaterials {
 }
 
 // Subtle view-dependent reflection of the cabin interior and opposite sky without extra passes.
-function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
+function glazing(city: boolean, blueHour: THREE.IUniform<boolean>, leafOffset = new THREE.Vector3()) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
-      uLeafOffset: { value: leafOffset },
+      uLeafOffset: { value: leafOffset }, blueHour,
     },
     vertexShader: `
       uniform vec3 uLeafOffset;
@@ -777,6 +777,7 @@ function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
       }`,
     fragmentShader: `
       const vec3 sunDir = normalize(vec3(${city ? '-.86, .68, -.42' : '9., 11., 5.'}));
+      uniform bool blueHour;
       varying vec3 vLocal, vPane, vInward, vSight, vWorldSight, vWorldNormal;
       void main() {
         vec3 n = normalize(vInward);
@@ -814,6 +815,7 @@ function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
         vec3 outsideRefl = mix(vec3(.30, .35, .33), vec3(.86, .89, .91), smoothstep(-.16, .04, wRay.y));
         outsideRefl = mix(outsideRefl, vec3(.56, .73, .91), smoothstep(.04, .48, wRay.y));
         outsideRefl += vec3(1., .95, .85) * (.38 * pow(max(dot(wRay, sunDir), 0.), 10.));
+        if (blueHour) outsideRefl = mix(vec3(.09,.11,.18),vec3(.22,.29,.5),smoothstep(-.13,.27,wRay.y));
 
         // Acoustic ceiling cassettes & warm overhead linear LED strips (x = +/-1.06, |z| < 2.31).
         float ledBand = (1. - smoothstep(.022, .075, abs(abs(hit.x) - 1.06)))
@@ -833,6 +835,7 @@ function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
         float fresnel = .010 + .185 * pow(grazing, 3.5);
         float luma = clamp(dot(refl, vec3(.299, .587, .114)), 0., 1.);
         float sunGlint = pow(max(dot(wRay, sunDir), 0.), 42.) * (.18 + .82 * grazing) * oppWindow;
+        if (blueHour) sunGlint = 0.;
         refl += vec3(1., .96, .88) * (sunGlint * .35);
 
         // Uniform metric edge darkening behind the 3D EPDM gaskets (works identically on doors & fixed panes).
@@ -843,6 +846,7 @@ function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
         float edge = 1. - smoothstep(.006, .028, min(dx, dy));
 
         float reflAlpha = fresnel * (.35 + .65 * smoothstep(.10, .82, luma)) + sunGlint * .04;
+        if (blueHour) reflAlpha += hitCeil*ledBand*.105+handrail*.022;
         vec3 finalCol = mix(refl, vec3(.045, .052, .058), edge);
         float finalAlpha = max(reflAlpha * (1. - .65 * edge), .30 * edge);
         gl_FragColor = vec4(finalCol, clamp(finalAlpha, 0., .34));
@@ -850,7 +854,7 @@ function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
   });
 }
 
-function getPassengerMaterials(city: boolean): PassengerMaterials {
+function getPassengerMaterials(city: boolean, blueHour: THREE.IUniform<boolean>): PassengerMaterials {
   const shared = getSharedMaterials();
   const sTex = getSharedTextures();
   const iTex = getInteriorTextures(city);
@@ -882,7 +886,7 @@ function getPassengerMaterials(city: boolean): PassengerMaterials {
       metalness: 0.06,
       envMapIntensity: 0.45,
     }),
-    interiorGlass: glazing(city),
+    interiorGlass: glazing(city, blueHour),
     // Outward-facing reflective glass (backface-culled from inside so valley vistas stay clear).
     passengerExteriorGlass: new THREE.MeshPhysicalMaterial({
       color: 0x23313d,
@@ -1259,7 +1263,7 @@ function buildMovingDoorLeaf(
 }
 
 // ── PLAYER CABIN #1 (Unified Close-Up Interior + Hero Parked Exterior + Animated -X Doors) ──
-function buildPassengerCabin(mats: PassengerMaterials, city: boolean) {
+function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: THREE.IUniform<boolean>) {
   const root = new THREE.Group();
   root.name = city ? 'EastRiverPassenger' : 'WengenCabinPassenger';
 
@@ -1741,8 +1745,8 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean) {
   // 12. Moving -X Bi-Parting Plug-Sliding Doors
   const doorNegOffset = new THREE.Vector3();
   const doorPosOffset = new THREE.Vector3();
-  const doorNegZ = buildMovingDoorLeaf(mats, -1, glazing(city, doorNegOffset));
-  const doorPosZ = buildMovingDoorLeaf(mats, 1, glazing(city, doorPosOffset));
+  const doorNegZ = buildMovingDoorLeaf(mats, -1, glazing(city, blueHour, doorNegOffset));
+  const doorPosZ = buildMovingDoorLeaf(mats, 1, glazing(city, blueHour, doorPosOffset));
   root.add(doorNegZ, doorPosZ);
 
   // 13. Finalize Batched Static Meshes
@@ -2216,10 +2220,54 @@ function getBogieInstance(mats: SharedMaterials): THREE.Group {
   return cachedBogieTemplate.clone(true);
 }
 
-export function createPassengerCar(city: boolean) {
-  return buildPassengerCabin(getPassengerMaterials(city), city);
+// The lit roof strips bounce softly onto the paint and lettering. The
+// templates are shared with subsequent rides; keep lighting on local copies.
+function tramFinish(mats: PassengerMaterials | PassingMaterials) {
+  mats.scarletHull = mats.scarletHull.clone();
+  mats.ledDiffuser = mats.ledDiffuser.clone();
+  mats.acousticCeiling = mats.acousticCeiling.clone();
+  mats.acousticCeiling.emissiveMap = mats.acousticCeiling.map;
+  mats.acousticCeiling.emissive.setHex(0xffebcc);
+  mats.acousticCeiling.emissiveIntensity = 0;
+  mats.sideLivery = mats.sideLivery.clone();
+  mats.boardingSideLivery = mats.boardingSideLivery.clone();
+  mats.noseLivery = mats.noseLivery.clone();
+  const decals = [mats.sideLivery, mats.boardingSideLivery, mats.noseLivery];
+  for (const decal of decals) {
+    decal.emissiveMap = decal.map;
+    decal.emissiveIntensity = 0;
+    decal.emissive.setHex(0xffefd8);
+  }
+  const lamp = new THREE.PointLight(0xffdfad, 0, 5.2);
+  lamp.position.set(0, CEILING_Y + .04, 0);
+  return {
+    lamp,
+    setEvening(evening: boolean) {
+      lamp.intensity = evening ? 10.2 : 0;
+      if ('exteriorDarkGlass' in mats) {
+        mats.exteriorDarkGlass.opacity = evening ? .39 : .58;
+        mats.exteriorDarkGlass.emissive.setHex(evening ? 0x493021 : 0);
+      }
+      mats.acousticCeiling.emissiveIntensity = evening ? .42 : 0;
+      mats.scarletHull.emissive.setHex(evening ? 0x7a0e04 : 0);
+      mats.ledDiffuser.emissiveIntensity = evening ? 1.28 : .42;
+      for (const decal of decals) decal.emissiveIntensity = evening ? .52 : 0;
+    },
+  };
+}
+
+export function createPassengerCar(city: boolean, blueHour: THREE.IUniform<boolean>) {
+  const materials = getPassengerMaterials(city, blueHour);
+  const lighting = city ? tramFinish(materials) : undefined;
+  const cabin = buildPassengerCabin(materials, city, blueHour);
+  if (lighting) cabin.car.add(lighting.lamp);
+  return { ...cabin, lighting };
 }
 
 export function createPassingCar(city: boolean) {
-  return buildPassingCabin(getPassingMaterials(city), city);
+  const materials = getPassingMaterials(city);
+  const lighting = city ? tramFinish(materials) : undefined;
+  const cabin = buildPassingCabin(materials, city);
+  if (lighting) cabin.car.add(lighting.lamp);
+  return { ...cabin, lighting };
 }

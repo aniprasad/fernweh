@@ -52,7 +52,21 @@ interface FleetAgent {
   latOffset: number
   latFreq: number
   latPhase: number
+  lampWarmth: number
   dims: VehicleDimensions
+}
+
+interface VehicleLightSpec {
+  hlX: number
+  hlY: number
+  hlZ: number
+  tlX: number
+  tlY: number
+  tlZ: number
+  coreScale: number
+  extraY: number
+  extraZ: number
+  extraType: number
 }
 
 interface LaneFlow {
@@ -77,6 +91,7 @@ const SURF_PAINT: SurfaceSpec = [0.24, 0.40, 1.0, 0.0]
 const SURF_PAINT_SATIN: SurfaceSpec = [0.34, 0.22, 1.0, 0.0]
 const SURF_BODY_FIXED: SurfaceSpec = [0.30, 0.20, 0.0, 0.0]
 const SURF_GLASS: SurfaceSpec = [0.06, 0.22, 0.0, 1.0]
+const SURF_BUS_GLASS: SurfaceSpec = [0.06, 0.22, 0.0, 0.94]
 const SURF_TRIM: SurfaceSpec = [0.58, 0.14, 0.0, 0.0]
 const SURF_WELL: SurfaceSpec = [0.92, 0.02, 0.0, 0.0]
 const SURF_TIRE: SurfaceSpec = [0.86, 0.03, 0.0, 0.0]
@@ -121,6 +136,14 @@ const VEHICLE_DIMS: Record<VehicleKind, VehicleDimensions> = {
   suv: { halfW: 0.98, halfL: 2.42, height: 1.72, wheelbase: 2.88, wheelR: 0.39 },
   van: { halfW: 1.02, halfL: 2.72, height: 2.26, wheelbase: 3.32, wheelR: 0.39 },
   bus: { halfW: 1.26, halfL: 5.70, height: 3.08, wheelbase: 6.50, wheelR: 0.49 },
+}
+
+const VEHICLE_LIGHTS: Record<VehicleKind, VehicleLightSpec> = {
+  sedan: { hlX: 0.54, hlY: 0.53, hlZ: 2.40, tlX: 0.55, tlY: 0.75, tlZ: -2.39, coreScale: 1.00, extraY: 0, extraZ: 0, extraType: 0 },
+  cab: { hlX: 0.55, hlY: 0.58, hlZ: 2.43, tlX: 0.56, tlY: 0.79, tlZ: -2.42, coreScale: 1.00, extraY: 1.70, extraZ: -0.14, extraType: 1 },
+  suv: { hlX: 0.58, hlY: 0.72, hlZ: 2.48, tlX: 0.59, tlY: 0.91, tlZ: -2.47, coreScale: 1.06, extraY: 0, extraZ: 0, extraType: 0 },
+  van: { hlX: 0.66, hlY: 0.84, hlZ: 2.79, tlX: 0.83, tlY: 1.05, tlZ: -2.78, coreScale: 1.14, extraY: 0, extraZ: 0, extraType: 0 },
+  bus: { hlX: 0.88, hlY: 0.90, hlZ: 5.79, tlX: 1.04, tlY: 1.21, tlZ: -5.76, coreScale: 1.28, extraY: 2.82, extraZ: 5.62, extraType: 2 },
 }
 
 function seeded(seed: number): () => number {
@@ -1538,7 +1561,7 @@ function buildBusGeometry(): THREE.BufferGeometry {
     [halfW + 0.008, beltY + 0.06, 4.95],
     HEX_GLASS_DARK,
     0.96,
-    SURF_GLASS,
+    SURF_BUS_GLASS,
   )
   for (const zm of [-3.6, -2.2, -0.8, 0.6, 2.0, 3.55]) {
     b.addMirroredQuad(
@@ -1629,7 +1652,7 @@ const streetLight = `
     return 1.-max(shade,deck);
   }`
 
-function createVehicleMaterial(shade?: THREE.Texture): THREE.MeshStandardMaterial {
+function createVehicleMaterial(shade: THREE.Texture | undefined, blueHour: THREE.IUniform<boolean>): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.35,
@@ -1639,6 +1662,7 @@ function createVehicleMaterial(shade?: THREE.Texture): THREE.MeshStandardMateria
   mat.customProgramCacheKey = () => shade ? 'nyc-avenue-pbr' : 'nyc-bridge-pbr'
   mat.onBeforeCompile = shader => {
     if (shade) shader.uniforms.streetShade = { value: shade }
+    shader.uniforms.blueHour = blueHour
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1704,6 +1728,7 @@ function createVehicleMaterial(shade?: THREE.Texture): THREE.MeshStandardMateria
       .replace(
         '#include <common>',
         `#include <common>
+        uniform bool blueHour;
         varying vec4 vSurface;
         varying vec2 vState;
         varying float vDaylight;
@@ -1739,19 +1764,24 @@ function createVehicleMaterial(shade?: THREE.Texture): THREE.MeshStandardMateria
         `#include <emissivemap_fragment>
         float surfTag = vState.x < 0.0 ? 0.0 : vSurface.w;
         if ( surfTag > 0.12 && surfTag < 0.38 ) {
-          totalEmissiveRadiance += vec3( 1.35, 1.22, 0.96 );
+          totalEmissiveRadiance += blueHour ? vec3( 2.85, 2.55, 2.00 ) : vec3( 1.35, 1.22, 0.96 );
         } else if ( surfTag >= 0.38 && surfTag < 0.62 ) {
-          totalEmissiveRadiance += vColor * 1.05;
+          totalEmissiveRadiance += vColor * ( blueHour ? 2.65 : 1.05 );
         } else if ( surfTag >= 0.62 && surfTag < 0.88 ) {
           float brk = clamp( vState.x, 0.0, 1.0 );
-          totalEmissiveRadiance += vec3( 0.52 + 1.45 * brk, 0.05 + 0.14 * brk, 0.04 + 0.05 * brk );
+          totalEmissiveRadiance += blueHour
+            ? vec3( 0.98 + 2.55 * brk, 0.07 + 0.28 * brk, 0.03 + 0.08 * brk )
+            : vec3( 0.52 + 1.45 * brk, 0.05 + 0.14 * brk, 0.04 + 0.05 * brk );
+        } else if ( blueHour && surfTag >= 0.91 && surfTag < 0.97 ) {
+          totalEmissiveRadiance += vec3( 0.22, 0.14, 0.055 );
         }`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        reflectedLight.directDiffuse *= mix(.15,1.,vDaylight);
-        reflectedLight.directSpecular *= mix(.06,1.,vDaylight);
+        float dayLight = blueHour ? 1.0 : vDaylight;
+        reflectedLight.directDiffuse *= mix(.15,1.,dayLight);
+        reflectedLight.directSpecular *= mix(.06,1.,dayLight);
         float ndotv = clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );
         float fresnel = pow( 1.0 - ndotv, 3.0 );
         float skyFacing = smoothstep( -0.15, 0.80, vWorldNormal.y );
@@ -1764,20 +1794,26 @@ function createVehicleMaterial(shade?: THREE.Texture): THREE.MeshStandardMateria
           vec3 hit = vWorldAt + ray*21.;
           float h = textureLod(streetShade,(hit.xz-vec2(0.,480.))/4096.+.5,.5).r*510.;
           sky *= 1.-.78*smoothstep(-3.,6.,h-hit.y);` : ''}
-          reflectedLight.indirectSpecular *= 1.28 + .55*fresnel;
-          reflectedLight.indirectSpecular += mix(vec3(.009,.012,.017),vec3(.048,.078,.104),sky)*(.68+fresnel);
-          reflectedLight.indirectSpecular += vec3(.13,.18,.25)*fresnel*skyFacing;
+          if ( blueHour ) {
+            reflectedLight.indirectSpecular *= 0.85 + .45*fresnel;
+            reflectedLight.indirectSpecular += mix(vec3(.006,.009,.018),vec3(.022,.038,.072),sky)*(.55+fresnel);
+            reflectedLight.indirectSpecular += vec3(.042,.068,.122)*fresnel*skyFacing;
+          } else {
+            reflectedLight.indirectSpecular *= 1.28 + .55*fresnel;
+            reflectedLight.indirectSpecular += mix(vec3(.009,.012,.017),vec3(.048,.078,.104),sky)*(.68+fresnel);
+            reflectedLight.indirectSpecular += vec3(.13,.18,.25)*fresnel*skyFacing;
+          }
         } else if ( vSurface.z > 0.5 && vSurface.x < 0.32 ) {
-          reflectedLight.indirectSpecular += vec3( 0.055, 0.070, 0.090 ) * fresnel * skyFacing;
+          reflectedLight.indirectSpecular += ( blueHour ? vec3( 0.022, 0.034, 0.060 ) : vec3( 0.055, 0.070, 0.090 ) ) * fresnel * skyFacing;
         }`,
       )
   }
   return mat
 }
 
-function createShadowMaterial(shade?: THREE.Texture): THREE.ShaderMaterial {
+function createShadowMaterial(shade: THREE.Texture | undefined, blueHour: THREE.IUniform<boolean>): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: shade ? { streetShade: { value: shade } } : {},
+    uniforms: shade ? { streetShade: { value: shade }, blueHour } : { blueHour },
     transparent: true,
     depthWrite: false,
     polygonOffset: true,
@@ -1815,6 +1851,7 @@ function createShadowMaterial(shade?: THREE.Texture): THREE.ShaderMaterial {
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }`,
     fragmentShader: `
+      uniform bool blueHour;
       varying vec2 vLocal;
       varying vec2 vHalf;
       varying vec2 vCast;
@@ -1830,17 +1867,236 @@ function createShadowMaterial(shade?: THREE.Texture): THREE.ShaderMaterial {
         float dContact = sdRoundedBox( vLocal, vHalf * vec2( 0.96, 0.97 ), corner );
         float contact = ( 1.0 - smoothstep( -0.14, 0.34, dContact ) ) * 0.62;
         float core = ( 1.0 - smoothstep( -0.26, 0.04, dContact ) ) * 0.24;
-        // Directional sun shadow projected from lower body and tapered greenhouse
-        float dBodySun = sdRoundedBox( vLocal - vCast * 0.38, vHalf * vec2( 0.94, 0.95 ), corner );
-        float dCabSun = sdRoundedBox( vLocal - vCast * 0.86, vHalf * vec2( 0.78, 0.68 ), corner * 0.85 );
-        float bodySun = 1.0 - smoothstep( -0.06, 0.26, dBodySun );
-        float cabSun = 1.0 - smoothstep( -0.04, 0.38, dCabSun );
-        float sunAlpha = max( bodySun * 0.52, cabSun * 0.45 ) * vDaylight;
-        float alpha = clamp( contact + core + sunAlpha * ( 1.0 - ( contact + core ) * 0.80 ), 0.0, 0.80 );
-        alpha *= vVis * vFade;
+        float alpha;
+        vec3 tint;
+        if ( blueHour ) {
+          alpha = clamp( ( contact + core ) * 0.78, 0.0, 0.68 ) * vVis * vFade;
+          tint = vec3( 0.022, 0.028, 0.046 );
+        } else {
+          // Directional sun shadow projected from lower body and tapered greenhouse
+          float dBodySun = sdRoundedBox( vLocal - vCast * 0.38, vHalf * vec2( 0.94, 0.95 ), corner );
+          float dCabSun = sdRoundedBox( vLocal - vCast * 0.86, vHalf * vec2( 0.78, 0.68 ), corner * 0.85 );
+          float bodySun = 1.0 - smoothstep( -0.06, 0.26, dBodySun );
+          float cabSun = 1.0 - smoothstep( -0.04, 0.38, dCabSun );
+          float sunAlpha = max( bodySun * 0.52, cabSun * 0.45 ) * vDaylight;
+          alpha = clamp( contact + core + sunAlpha * ( 1.0 - ( contact + core ) * 0.80 ), 0.0, 0.80 );
+          alpha *= vVis * vFade;
+          tint = mix( vec3( 0.075, 0.090, 0.125 ), vec3( 0.035, 0.040, 0.052 ), clamp( ( contact + core ) * 1.3, 0.0, 1.0 ) );
+        }
         if ( alpha < 0.004 ) discard;
-        vec3 tint = mix( vec3( 0.075, 0.090, 0.125 ), vec3( 0.035, 0.040, 0.052 ), clamp( ( contact + core ) * 1.3, 0.0, 1.0 ) );
         gl_FragColor = vec4( tint, alpha );
+      }`,
+  })
+}
+
+// Five billboarded emitter quads per moving vehicle: FL/FR headlamps, RL/RR taillights, and taxi/bus roof sign.
+function buildVehicleLampGeometry(): THREE.BufferGeometry {
+  const slots: [side: number, end: number, type: number][] = [
+    [-1, 1, 0],
+    [1, 1, 0],
+    [-1, -1, 1],
+    [1, -1, 1],
+    [0, 0, 2],
+  ]
+  const positions: number[] = []
+  const slotAttrs: number[] = []
+  const indices: number[] = []
+  const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+  for (let q = 0; q < slots.length; q++) {
+    const [side, end, type] = slots[q]
+    const base = q * 4
+    for (const [cx, cy] of corners) {
+      positions.push(cx, cy, 0)
+      slotAttrs.push(side, end, type, 0)
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('aSlot', new THREE.Float32BufferAttribute(slotAttrs, 4))
+  geo.setIndex(indices)
+  return geo
+}
+
+// View-space optical billboards keep exact physical/angular scale across 2x2 print tiles and zoom.
+function createVehicleLampMaterial(blueHour: THREE.IUniform<boolean>): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { blueHour },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      uniform bool blueHour;
+      attribute vec4 aSlot;
+      attribute vec4 aFront;
+      attribute vec4 aRear;
+      attribute vec4 aMeta;
+      attribute float aBrake;
+      varying vec3 vLight;
+      varying vec2 vOffset;
+      void main() {
+        if ( !blueHour ) {
+          gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+          return;
+        }
+        float slot = aSlot.z;
+        if ( slot > 1.5 && aMeta.z < 0.5 ) {
+          gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+          return;
+        }
+        vec3 localPos;
+        if ( slot < 0.5 ) {
+          localPos = vec3( aSlot.x * aFront.x, aFront.y, aFront.z );
+        } else if ( slot < 1.5 ) {
+          localPos = vec3( aSlot.x * aRear.x, aRear.y, aRear.z );
+        } else {
+          localPos = vec3( 0.0, aMeta.x, aMeta.y );
+        }
+        mat4 worldMat = modelMatrix * instanceMatrix;
+        vec4 worldPos = worldMat * vec4( localPos, 1.0 );
+        vec3 fwdW = normalize( mat3( worldMat ) * vec3( 0.0, 0.0, 1.0 ) );
+        vec3 toCam = normalize( cameraPosition - worldPos.xyz );
+        float viewDot = dot( fwdW, toCam );
+
+        vec4 at = viewMatrix * worldPos;
+        float d = length( at.xyz );
+        float scaleM = length( modelMatrix[0].xyz );
+        float fade = aMeta.w;
+        float core;
+        float gain;
+        vec3 tint;
+        vec2 stretch = vec2( 1.0 );
+
+        if ( slot < 0.5 ) {
+          float dir = smoothstep( -0.22, 0.28, viewDot );
+          if ( dir < 0.004 ) {
+            gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+            return;
+          }
+          float dazzle = 0.54 + 0.46 * smoothstep( -0.05, 0.55, viewDot ) + 0.34 * smoothstep( 0.62, 0.98, viewDot );
+          core = 0.137 * aRear.w * scaleM;
+          tint = mix( vec3( 0.83, 0.93, 1.0 ), vec3( 1.0, 0.83, 0.58 ), aFront.w );
+          gain = 1.12 * dir * dazzle * fade;
+        } else if ( slot < 1.5 ) {
+          float dir = smoothstep( -0.26, 0.22, -viewDot );
+          if ( dir < 0.004 ) {
+            gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+            return;
+          }
+          float brk = clamp( aBrake, 0.0, 1.0 );
+          float backBoost = 0.58 + 0.42 * smoothstep( -0.05, 0.55, -viewDot );
+          core = ( 0.112 + 0.036 * brk ) * aRear.w * scaleM;
+          tint = mix( vec3( 1.0, 0.13, 0.05 ), vec3( 1.0, 0.23, 0.08 ), brk );
+          gain = ( 0.66 + 0.84 * brk ) * dir * backBoost * fade;
+        } else if ( aMeta.z < 1.5 ) {
+          core = 0.095 * scaleM;
+          tint = vec3( 1.0, 0.77, 0.32 );
+          float elev = 0.76 + 0.24 * ( 1.0 - abs( toCam.y ) );
+          gain = 0.64 * elev * fade;
+          stretch = mix( vec2( 1.28, 0.88 ), vec2( 1.0 ), smoothstep( 60.0, 180.0, d ) );
+        } else {
+          float dir = smoothstep( -0.15, 0.32, viewDot );
+          if ( dir < 0.004 ) {
+            gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+            return;
+          }
+          core = 0.125 * scaleM;
+          tint = vec3( 1.0, 0.66, 0.18 );
+          gain = 0.56 * dir * fade;
+          stretch = mix( vec2( 1.55, 0.72 ), vec2( 1.0 ), smoothstep( 60.0, 180.0, d ) );
+        }
+
+        float radius = max( core, d * 0.00132 );
+        at.xyz *= 1.0 - min( 0.25, core * 1.45 / max( d, 0.01 ) );
+        vOffset = position.xy * 8.5;
+        at.xy += vOffset * radius * stretch;
+        vLight = tint * gain * min( 1.0, 3.4 * core / radius ) * exp( -0.00048 * d );
+        gl_Position = projectionMatrix * at;
+      }`,
+    fragmentShader: `
+      varying vec3 vLight;
+      varying vec2 vOffset;
+      void main() {
+        float r2 = dot( vOffset, vOffset );
+        float glow = 1.45 * exp( -1.55 * r2 ) + 0.22 * exp( -0.28 * r2 ) + 0.055 * exp( -0.048 * r2 );
+        if ( glow < 0.002 ) discard;
+        gl_FragColor = vec4( vLight * glow, 1.0 );
+      }`,
+  })
+}
+
+function createVehicleSpillMaterial(blueHour: THREE.IUniform<boolean>): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { blueHour },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    vertexShader: `
+      uniform bool blueHour;
+      attribute vec4 aSpill;
+      attribute float aWarmth;
+      varying vec2 vLocal;
+      varying vec2 vHalf;
+      varying float vBrake;
+      varying float vFade;
+      varying float vWarmth;
+      varying float vVis;
+      void main() {
+        if ( !blueHour ) {
+          gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+          return;
+        }
+        vec2 halfSize = aSpill.xy;
+        vec2 minXZ = vec2( -halfSize.x - 2.5, -halfSize.y - 3.6 );
+        vec2 maxXZ = vec2(  halfSize.x + 2.5,  halfSize.y + 9.8 );
+        vec2 localXZ = mix( minXZ, maxXZ, vec2( uv.x, 1.0 - uv.y ) );
+        vec4 worldPos = modelMatrix * instanceMatrix * vec4( localXZ.x, 0.015, localXZ.y, 1.0 );
+        float d = length( worldPos.xyz - cameraPosition );
+        vLocal = localXZ;
+        vHalf = halfSize;
+        vBrake = clamp( aSpill.z, 0.0, 1.0 );
+        vFade = aSpill.w;
+        vWarmth = aWarmth;
+        vVis = exp( -0.0014 * d );
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }`,
+    fragmentShader: `
+      varying vec2 vLocal;
+      varying vec2 vHalf;
+      varying float vBrake;
+      varying float vFade;
+      varying float vWarmth;
+      varying float vVis;
+      void main() {
+        vec3 col = vec3( 0.0 );
+        float zf = vLocal.y - vHalf.y;
+        if ( zf > -0.25 ) {
+          float tF = max( 0.0, zf );
+          float spread = 0.62 + 0.23 * tF;
+          float xL = ( vLocal.x + vHalf.x * 0.62 ) / spread;
+          float xR = ( vLocal.x - vHalf.x * 0.62 ) / spread;
+          float lobe = min( 1.35, exp( -1.65 * xL * xL ) + exp( -1.65 * xR * xR ) );
+          float reach = smoothstep( -0.20, 0.85, zf ) * exp( -0.27 * tF ) * ( 1.0 - smoothstep( 5.8, 9.6, tF ) );
+          vec3 headTint = mix( vec3( 1.0, 0.94, 0.84 ), vec3( 1.0, 0.82, 0.56 ), vWarmth );
+          col += headTint * lobe * reach * 0.29;
+        }
+        float zr = -vHalf.y - vLocal.y;
+        if ( zr > -0.25 ) {
+          float tR = max( 0.0, zr );
+          float spread = 0.66 + 0.30 * tR;
+          float xL = ( vLocal.x + vHalf.x * 0.62 ) / spread;
+          float xR = ( vLocal.x - vHalf.x * 0.62 ) / spread;
+          float lobe = min( 1.30, exp( -1.55 * xL * xL ) + exp( -1.55 * xR * xR ) );
+          float reach = smoothstep( -0.18, 0.50, zr ) * exp( -0.62 * tR ) * ( 1.0 - smoothstep( 2.1, 3.5, tR ) );
+          vec3 tailTint = vec3( 1.0, 0.15 + 0.06 * vBrake, 0.04 );
+          col += tailTint * lobe * reach * ( 0.075 + 0.135 * vBrake );
+        }
+        col *= vFade * vVis;
+        if ( col.r + col.g + col.b < 0.003 ) discard;
+        gl_FragColor = vec4( col, 1.0 );
       }`,
   })
 }
@@ -1930,8 +2186,10 @@ export function createTrafficFleet(
   bounds: THREE.Sphere,
   initialEye = new THREE.Vector3(0, 35, 220),
   shade?: THREE.Texture,
+  blueHour: THREE.IUniform<boolean> = { value: false },
 ): TrafficSystem {
   const rand = seeded(seed)
+  const lightRand = seeded((seed ^ 0x517cc1b7) >>> 0)
   const flows: LaneFlow[] = []
   const agents: FleetAgent[] = []
 
@@ -2021,6 +2279,10 @@ export function createTrafficFleet(
         cursor = 333.4 - half - queue
         queue += 2*half + 2.38 + weights[i]
       }
+      const warmthRoll = lightRand()
+      const lampWarmth = kind === 'bus' || kind === 'cab'
+        ? 0.45 + 0.55 * warmthRoll
+        : warmthRoll < 0.45 ? warmthRoll * 0.4 : 0.45 + (warmthRoll - 0.45)
       agents.push({
         laneIndex,
         kind,
@@ -2032,6 +2294,7 @@ export function createTrafficFleet(
         latOffset: (rand() - 0.5) * 0.24,
         latFreq: 0.14 + rand() * 0.10,
         latPhase: rand() * Math.PI * 2,
+        lampWarmth,
         dims: VEHICLE_DIMS[kind],
       })
       if (lane.signal) reaction += .93+.28*weights[i]
@@ -2039,17 +2302,18 @@ export function createTrafficFleet(
     }
   }
 
-  let sedanCap = 0, cabCap = 0, suvCap = 0, vanCap = 0, busCap = 0
+  let sedanCap = 0, cabCap = 0, suvCap = 0, vanCap = 0, busCap = 0, movingCap = 0
   for (const a of agents) {
     if (a.kind === 'sedan') sedanCap++
     else if (a.kind === 'cab') cabCap++
     else if (a.kind === 'suv') suvCap++
     else if (a.kind === 'van') vanCap++
     else busCap++
+    if (flows[a.laneIndex].speed > 0) movingCap++
   }
 
-  const mat = createVehicleMaterial(shade)
-  const shadowMat = createShadowMaterial(shade)
+  const mat = createVehicleMaterial(shade, blueHour)
+  const shadowMat = createShadowMaterial(shade, blueHour)
 
   const sedanNear = makeInstancedFleetMesh(buildPassengerCarGeometry('sedan', true), mat, sedanCap, bounds, true)
   const cabNear = makeInstancedFleetMesh(buildPassengerCarGeometry('cab', true), mat, cabCap, bounds, true)
@@ -2070,10 +2334,55 @@ export function createTrafficFleet(
   shadows.boundingSphere = bounds
   shadows.renderOrder = 1
 
+  // Blue-hour moving-vehicle pavement light spill (1 transparent additive draw call)
+  const litCap = Math.max(1, movingCap)
+  const spillGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+  const spillData = new Float32Array(litCap * 4)
+  const spillWarmth = new Float32Array(litCap)
+  const spillAttr = new THREE.InstancedBufferAttribute(spillData, 4)
+  const spillWarmthAttr = new THREE.InstancedBufferAttribute(spillWarmth, 1)
+  spillAttr.setUsage(THREE.DynamicDrawUsage)
+  spillWarmthAttr.setUsage(THREE.DynamicDrawUsage)
+  spillGeo.setAttribute('aSpill', spillAttr)
+  spillGeo.setAttribute('aWarmth', spillWarmthAttr)
+  const spills = new THREE.InstancedMesh(spillGeo, createVehicleSpillMaterial(blueHour), litCap)
+  spills.name = 'Road light spill'
+  spills.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  spills.boundingSphere = bounds
+  spills.renderOrder = 2
+  spills.count = 0
+  spills.visible = false
+
+  // Blue-hour moving-vehicle headlamp, taillight, brake & taxi-sign billboards (1 transparent draw call)
+  const lampGeo = buildVehicleLampGeometry()
+  const lampFront = new Float32Array(litCap * 4)
+  const lampRear = new Float32Array(litCap * 4)
+  const lampMeta = new Float32Array(litCap * 4)
+  const lampBrake = new Float32Array(litCap)
+  const lampFrontAttr = new THREE.InstancedBufferAttribute(lampFront, 4)
+  const lampRearAttr = new THREE.InstancedBufferAttribute(lampRear, 4)
+  const lampMetaAttr = new THREE.InstancedBufferAttribute(lampMeta, 4)
+  const lampBrakeAttr = new THREE.InstancedBufferAttribute(lampBrake, 1)
+  lampFrontAttr.setUsage(THREE.DynamicDrawUsage)
+  lampRearAttr.setUsage(THREE.DynamicDrawUsage)
+  lampMetaAttr.setUsage(THREE.DynamicDrawUsage)
+  lampBrakeAttr.setUsage(THREE.DynamicDrawUsage)
+  lampGeo.setAttribute('aFront', lampFrontAttr)
+  lampGeo.setAttribute('aRear', lampRearAttr)
+  lampGeo.setAttribute('aMeta', lampMetaAttr)
+  lampGeo.setAttribute('aBrake', lampBrakeAttr)
+  const lamps = new THREE.InstancedMesh(lampGeo, createVehicleLampMaterial(blueHour), litCap)
+  lamps.name = 'Vehicle lamps'
+  lamps.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  lamps.boundingSphere = bounds
+  lamps.renderOrder = 3
+  lamps.count = 0
+  lamps.visible = false
+
   const group = new THREE.Group()
   const allVehicleBuckets = [sedanNear, cabNear, suvNear, carFar, suvFar, vanBucket, busBucket]
   for (const b of allVehicleBuckets) group.add(b.mesh)
-  group.add(shadows)
+  group.add(shadows, spills, lamps)
 
   // Reuse pose matrices across every lane.
   const frontPos = new THREE.Vector3()
@@ -2105,7 +2414,8 @@ export function createTrafficFleet(
   }
 
   function update(t: number, eye: THREE.Vector3, frustum?: THREE.Frustum) {
-    let nSedan = 0, nCab = 0, nSuv = 0, nCarFar = 0, nSuvFar = 0, nVan = 0, nBus = 0, nShadow = 0
+    let nSedan = 0, nCab = 0, nSuv = 0, nCarFar = 0, nSuvFar = 0, nVan = 0, nBus = 0, nShadow = 0, nLit = 0
+    const evening = blueHour.value
 
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i]
@@ -2128,8 +2438,8 @@ export function createTrafficFleet(
 
       const lateral = lane.speed === 0 ? a.latOffset : a.latOffset + 0.08 * Math.sin(a.latFreq * unwrapped / lane.speed + a.latPhase)
       lane.sample(s, lateral, midPos)
-      // Keep the projected shadow in the culling volume at the screen edge.
-      envelope.radius = a.dims.halfL + a.dims.height*1.6 + 1
+      // Allow the headlight beam to enter the view before the bumper.
+      envelope.radius = a.dims.halfL + (evening && brake >= 0 ? 10.8 : a.dims.height*1.6 + 1)
       if (frustum && !frustum.intersectsSphere(envelope)) continue
       const halfWb = a.dims.wheelbase * a.scaleYZ * 0.5
       lane.sample(Math.min(L, s + halfWb), lateral, frontPos)
@@ -2165,6 +2475,26 @@ export function createTrafficFleet(
         else pushInstance(carFar, nCarFar++, pose.matrix, a.colorHex, brake, fade, wheelAngle, a.kind === 'cab' ? 1 : 0)
       }
 
+      const lit = evening && brake >= 0
+      if (lit) {
+        lamps.setMatrixAt(nLit, pose.matrix)
+        const spec = VEHICLE_LIGHTS[a.kind]
+        const lo = nLit * 4
+        lampFront[lo] = spec.hlX
+        lampFront[lo + 1] = spec.hlY
+        lampFront[lo + 2] = spec.hlZ
+        lampFront[lo + 3] = a.lampWarmth
+        lampRear[lo] = spec.tlX
+        lampRear[lo + 1] = spec.tlY
+        lampRear[lo + 2] = spec.tlZ
+        lampRear[lo + 3] = spec.coreScale
+        lampMeta[lo] = spec.extraY
+        lampMeta[lo + 1] = spec.extraZ
+        lampMeta[lo + 2] = spec.extraType
+        lampMeta[lo + 3] = fade
+        lampBrake[nLit] = brake
+      }
+
       // Grounded road-grade shadow quad
       pose.position.y += lane.shadowLift
       pose.scale.setScalar(1)
@@ -2176,6 +2506,17 @@ export function createTrafficFleet(
       shadowData[so + 2] = a.dims.height * a.scaleYZ
       shadowData[so + 3] = fade
       nShadow++
+
+      if (lit) {
+        spills.setMatrixAt(nLit, pose.matrix)
+        const po = nLit * 4
+        spillData[po] = a.dims.halfW * a.scaleX
+        spillData[po + 1] = a.dims.halfL * a.scaleYZ
+        spillData[po + 2] = brake
+        spillData[po + 3] = fade
+        spillWarmth[nLit] = a.lampWarmth
+        nLit++
+      }
     }
 
     const counts = [nSedan, nCab, nSuv, nCarFar, nSuvFar, nVan, nBus]
@@ -2196,6 +2537,21 @@ export function createTrafficFleet(
     if (nShadow > 0) {
       shadows.instanceMatrix.needsUpdate = true
       shadowAttr.needsUpdate = true
+    }
+
+    lamps.count = nLit
+    lamps.visible = nLit > 0
+    spills.count = nLit
+    spills.visible = nLit > 0
+    if (nLit > 0) {
+      lamps.instanceMatrix.needsUpdate = true
+      lampFrontAttr.needsUpdate = true
+      lampRearAttr.needsUpdate = true
+      lampMetaAttr.needsUpdate = true
+      lampBrakeAttr.needsUpdate = true
+      spills.instanceMatrix.needsUpdate = true
+      spillAttr.needsUpdate = true
+      spillWarmthAttr.needsUpdate = true
     }
   }
 
@@ -2299,7 +2655,11 @@ function sampleProfile(profile: AvenueProfile, s: number, lateral: number, out: 
   out.set(x + rx * lateral, y, z + rz * lateral)
 }
 
-export function avenueTraffic(buffer: ArrayBuffer, shade?: THREE.Texture): TrafficSystem {
+export function avenueTraffic(
+  buffer: ArrayBuffer,
+  shade?: THREE.Texture,
+  blueHour: THREE.IUniform<boolean> = { value: false },
+): TrafficSystem {
   const { profiles, bounds } = parseAvenueProfiles(buffer)
   // The last three profiles are divided by intersections along East 60th.
   const parking = { speed: 0, spacing: 10.8, allowBus: false, allowVan: true, pulse: 0 }
@@ -2342,5 +2702,5 @@ export function avenueTraffic(buffer: ArrayBuffer, shade?: THREE.Texture): Traff
     }
   })
 
-  return createTrafficFleet(lanes, 196059, bounds, new THREE.Vector3(0, 28, 24), shade)
+  return createTrafficFleet(lanes, 196059, bounds, new THREE.Vector3(0, 28, 24), shade, blueHour)
 }

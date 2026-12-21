@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { streetSpill, type StreetLighting } from './lamps'
 
 // Bake two crisp alpine grass-and-wildflower clump sprays with outward RGB
 // bleed so mipmaps never darken into black specks under distance or motion.
@@ -172,17 +173,19 @@ export function meadow(buffer: ArrayBuffer, time: THREE.IUniform<number>, ridge:
   return new THREE.Mesh(blades, material)
 }
 
-export function parkGrass(buffer: ArrayBuffer, time: THREE.IUniform<number>, stops: THREE.Texture) {
+export function parkGrass(buffer: ArrayBuffer, time: THREE.IUniform<number>, stops: THREE.Texture, lighting: StreetLighting) {
   const samples = new Int16Array(buffer)
   let split = 0
   while (split < samples.length && samples[split+2] < 0) split += 4
   if (samples.length%4 || !split || split >= samples.length) throw new Error('Invalid tramway lawns.')
   const material = new THREE.ShaderMaterial({
-    uniforms: { time, stops: { value: stops }, grass: { value: grassTexture() } },
+    uniforms: { time, stops: { value: stops }, grass: { value: grassTexture() }, ...lighting },
     alphaToCoverage: true, side: THREE.DoubleSide,
     vertexShader: `
       attribute vec4 tuft;
       uniform sampler2D stops;
+      uniform bool blueHour;
+      ${streetSpill}
       uniform float time;
       varying vec2 st;
       varying vec3 vColor;
@@ -205,6 +208,7 @@ export function parkGrass(buffer: ArrayBuffer, time: THREE.IUniform<number>, sto
         vec2 ground = (base.xz-vec2(0.,48.+864.*island))/192.+.5;
         ground = (ground+vec2(0.,island))*vec2(.75,.5);
         vec3 tint = textureLod(stops,ground,0.).rgb;
+        if (blueHour) tint = atDusk(tint, base.xz);
         float lit = max(0., dot(normalize(p-cameraPosition),normalize(vec3(-.86,.68,-.42))));
         float sheen = .79 + (.43+.07*wind+.27*lit*lit)*t;
         vColor = tint*vec3(1.63,1.51,1.7)*sheen*(.90+.2*fract(seed*23.93));

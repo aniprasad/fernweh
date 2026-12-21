@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { halos, type Lamp } from './lamps'
 import { createTrafficFleet, type TrafficLane, type TrafficSystem } from './traffic'
 
 const Z_MAN_ANCH = 367
@@ -216,6 +217,229 @@ interface BridgeMaterials {
   road: THREE.MeshStandardMaterial
   concrete: THREE.MeshStandardMaterial
   lamp: THREE.MeshBasicMaterial
+}
+
+type BridgeSurfaceKind = Exclude<keyof BridgeMaterials, 'lamp'>
+
+// Sample the same curves as the traffic and steelwork, instead of evaluating
+// a second set of bridge equations per fragment in both the view and mirror.
+function deckProfile() {
+  const width = 1280
+  const samples = new Uint16Array(width * 4)
+  for (let i = 0; i < width; i++) {
+    const z = 2*i - 128
+    samples.set([centerX(z),lowerDeckY(z),upperDeckY(z),topChordY(z)].map(THREE.DataUtils.toHalfFloat),i*4)
+  }
+  const map = new THREE.DataTexture(samples,width,1,THREE.RGBAFormat,THREE.HalfFloatType)
+  map.magFilter = map.minFilter = THREE.LinearFilter
+  map.needsUpdate = true
+  return map
+}
+
+const BRIDGE_NIGHT_COMMON = `
+  uniform bool blueHour;
+  uniform sampler2D deck;
+  varying vec3 vBridgeWorld;
+  varying vec3 vBridgeNormal;
+
+  const vec3 QB_AMBER = vec3( 1.0, 0.56, 0.19 );
+  const vec3 QB_ARCH = vec3( 1.0, 0.56, 0.20 );
+  const vec3 QB_NECKLACE = vec3( 1.0, 0.58, 0.205 );
+
+  float qbSq( float x ) { return x * x; }
+
+  vec2 qbNearestTower( float z ) {
+    float tz = 510.0;
+    float pk = 93.5;
+    float best = abs( z - 510.0 );
+    float d2 = abs( z - 870.0 );
+    if ( d2 < best ) { best = d2; tz = 870.0; pk = 94.5; }
+    float d3 = abs( z - 1062.0 );
+    if ( d3 < best ) { best = d3; tz = 1062.0; pk = 93.5; }
+    float d4 = abs( z - 1362.0 );
+    if ( d4 < best ) { tz = 1362.0; pk = 91.5; }
+    return vec2( tz, pk );
+  }
+
+  float qbSpanLampDz( float z, bool odd ) {
+    float z0 = 367.0;
+    float stepP = 17.875;
+    if ( z > 1362.0 ) { z0 = 1362.0; stepP = 17.875; }
+    else if ( z > 1062.0 ) { z0 = 1062.0; stepP = 18.75; }
+    else if ( z > 870.0 ) { z0 = 870.0; stepP = 19.2; }
+    else if ( z > 510.0 ) { z0 = 510.0; stepP = 20.0; }
+    float period = 2.0 * stepP;
+    float phase = odd ? stepP : 0.0;
+    return mod( z - z0 - phase + stepP, period ) - stepP;
+  }
+
+  float qbLampPool( float z, float lat, bool isUpper ) {
+    if ( z < 367.0 ) {
+      float dz = mod( z + 64.0 + 18.0, 36.0 ) - 18.0;
+      float along = exp( -( dz * dz ) / 130.0 );
+      float across = 0.66 + 0.34 * exp( -qbSq( ( abs( lat ) - 5.2 ) / 4.2 ) );
+      return ( 0.08 + 0.92 * along ) * across;
+    }
+    if ( z <= 1505.0 ) {
+      if ( isUpper ) {
+        float dz = qbSpanLampDz( z, false );
+        float along = exp( -( dz * dz ) / 145.0 );
+        float across = 0.62 + 0.38 * exp( -qbSq( ( abs( lat ) - 6.4 ) / 4.6 ) );
+        return ( 0.08 + 0.92 * along ) * across;
+      }
+      if ( abs( lat ) > 9.1 ) {
+        float dz = qbSpanLampDz( z, true );
+        float along = exp( -( dz * dz ) / 125.0 );
+        float across = 0.68 + 0.32 * exp( -qbSq( ( abs( lat ) - 13.5 ) / 3.4 ) );
+        return ( 0.07 + 0.93 * along ) * across;
+      }
+      float dz = qbSpanLampDz( z, true );
+      float along = exp( -( dz * dz ) / 155.0 );
+      float across = 0.72 + 0.28 * exp( -qbSq( ( abs( lat ) - 4.4 ) / 4.2 ) );
+      return ( 0.18 + 0.82 * along ) * across;
+    }
+    float dz = mod( z - 1545.0 + 24.0, 48.0 ) - 24.0;
+    float along = exp( -( dz * dz ) / 210.0 );
+    float across = 0.65 + 0.35 * exp( -qbSq( ( abs( lat ) - 5.6 ) / 4.8 ) );
+    return ( 0.07 + 0.93 * along ) * across;
+  }
+`
+
+function bridgeNightFragment(kind: BridgeSurfaceKind): string {
+  if (kind === 'steel') {
+    return `
+        float mainMask = smoothstep( 364.0, 374.0, z ) * ( 1.0 - smoothstep( 1496.0, 1508.0, z ) );
+
+        vec2 tw = qbNearestTower( z );
+        float dzT = z - tw.x;
+        float towerZ = exp( -( dzT * dzT ) / 28.0 ) * ( 1.0 - smoothstep( 11.5, 16.5, abs( lat ) ) );
+        float hT = p.y - yL;
+        float baseWash = smoothstep( -3.0, 1.5, hT ) * exp( -max( 0.0, hT ) * 0.056 );
+        float portalWash = exp( -qbSq( ( hT - 17.5 ) / 5.5 ) ) * 0.68;
+        float crownWash = exp( -qbSq( ( p.y - ( tw.y - 2.6 ) ) / 7.2 ) ) * 0.95;
+        float upN = 0.38 + 0.62 * clamp( 0.55 - 0.52 * N.y + 0.18 * abs( N.x ), 0.0, 1.0 );
+        vec3 glow = QB_ARCH * ( 0.64 * towerZ * ( baseWash * 0.95 + portalWash + crownWash ) * upN );
+
+        if ( mainMask > 0.005 ) {
+          float dyTop = p.y - levels.w;
+          float dLatT = abs( lat ) - 9.15;
+          float neckGraze = exp( -( dyTop * dyTop ) / 11.0 ) * exp( -( dLatT * dLatT ) / 15.0 );
+          float bulbPulse = 0.72 + 0.28 * cos( z * 0.66 );
+          glow += QB_NECKLACE * ( 0.46 * neckGraze * bulbPulse * mainMask );
+
+          float dzLow = qbSpanLampDz( z, true );
+          float dzUp = qbSpanLampDz( z, false );
+          float lowWave = 0.42 + 0.58 * exp( -( dzLow * dzLow ) / 140.0 );
+          float upWave = 0.38 + 0.62 * exp( -( dzUp * dzUp ) / 140.0 );
+          float lowBand = exp( -qbSq( ( p.y - ( yL + 1.8 ) ) / 4.2 ) ) * ( 1.0 - smoothstep( 13.5, 17.5, abs( lat ) ) );
+          float upBand = exp( -qbSq( ( p.y - ( yU + 2.2 ) ) / 3.8 ) ) * ( 1.0 - smoothstep( 8.8, 11.5, abs( lat ) ) );
+          float soffitN = 0.46 + 0.54 * clamp( 0.45 - 0.50 * N.y, 0.0, 1.0 );
+          glow += QB_AMBER * ( 0.34 * lowBand * lowWave + 0.26 * upBand * upWave ) * soffitN * mainMask;
+        }
+
+        if ( mainMask < 0.995 ) {
+          float apprMask = 1.0 - mainMask;
+          float dzA = z < 367.0
+            ? mod( z + 64.0 + 18.0, 36.0 ) - 18.0
+            : mod( z - 1545.0 + 24.0, 48.0 ) - 24.0;
+          float waveA = 0.26 + 0.74 * exp( -( dzA * dzA ) / ( z < 367.0 ? 150.0 : 220.0 ) );
+          float bandA = ( exp( -qbSq( ( p.y - ( yU + 0.8 ) ) / 4.6 ) )
+            + 0.65 * exp( -qbSq( ( p.y - ( yL + 1.4 ) ) / 4.6 ) ) ) * ( 1.0 - smoothstep( 9.0, 14.5, abs( lat ) ) );
+          float gainA = z < 367.0 ? 0.30 : 0.24;
+          glow += QB_AMBER * ( gainA * bandA * waveA * apprMask );
+        }
+
+        totalEmissiveRadiance += diffuseColor.rgb * glow;
+    `
+  }
+  if (kind === 'bronze') {
+    return `
+        vec2 tw = qbNearestTower( p.z );
+        float upN = 0.36 + 0.64 * clamp( 0.62 - 0.54 * N.y, 0.0, 1.0 );
+        float isTower = exp( -qbSq( ( p.z - tw.x ) / 9.0 ) );
+        float yBase = mix( levels.w + 5.0, tw.y - 1.5, isTower );
+        float domeFade = smoothstep( -4.0, 1.5, p.y - yBase ) * exp( -max( 0.0, p.y - ( yBase + 3.0 ) ) * 0.14 );
+        float tipRed = isTower * smoothstep( tw.y + 6.4, tw.y + 9.4, p.y );
+        totalEmissiveRadiance += diffuseColor.rgb * QB_ARCH * ( 0.78 * domeFade * upN )
+          + vec3( 0.075, 0.010, 0.005 ) * tipRed;
+    `
+  }
+  if (kind === 'granite') {
+    return `
+        vec2 tw = qbNearestTower( z );
+        float dzP = z - tw.x;
+        float pierZ = exp( -( dzP * dzP ) / 38.0 );
+        float archBand = smoothstep( 4.5, 16.0, p.y ) * ( 1.0 - smoothstep( yL - 3.5, yL + 1.5, p.y ) );
+        float archPeak = 0.52 + 0.48 * exp( -qbSq( ( p.y - ( yL - 7.5 ) ) / 6.5 ) );
+        float archSoffit = clamp( -N.y, 0.0, 1.0 ) * ( 1.0 - smoothstep( 2.5, 8.5, abs( lat ) ) );
+        float pierLight = pierZ * archBand * archPeak * ( 0.42 + 0.42 * clamp( 0.5 - 0.55 * N.y, 0.0, 1.0 ) + 0.36 * archSoffit );
+
+        float dzA = min( abs( z - 367.0 ), abs( z - 1505.0 ) );
+        float anchZ = exp( -( dzA * dzA ) / 80.0 );
+        float turretWash = smoothstep( yL - 2.0, yL + 4.0, p.y ) * exp( -max( 0.0, p.y - ( yU + 10.0 ) ) * 0.045 );
+        float portalSoffit = clamp( -N.y, 0.0, 1.0 ) * ( 1.0 - smoothstep( 3.0, 10.0, abs( lat ) ) ) * smoothstep( yU, yU + 8.0, p.y );
+        float baseBlock = smoothstep( 10.0, 22.0, p.y ) * ( 1.0 - smoothstep( yL - 4.0, yL + 2.0, p.y ) ) * 0.30;
+        float anchLight = anchZ * ( turretWash * 0.72 + portalSoffit * 0.40 + baseBlock );
+
+        float manMask = smoothstep( 38.0, 75.0, z ) * ( 1.0 - smoothstep( 345.0, 365.0, z ) );
+        float dzM = mod( z + 64.0 + 18.0, 36.0 ) - 18.0;
+        float manWave = 0.28 + 0.72 * exp( -( dzM * dzM ) / 150.0 );
+        float manArch = manMask * manWave * smoothstep( 7.0, 18.0, p.y ) * ( 0.18 + 0.22 * clamp( -N.y, 0.0, 1.0 ) );
+
+        totalEmissiveRadiance += diffuseColor.rgb * QB_ARCH * ( 0.54 * ( pierLight + anchLight ) + 0.42 * manArch );
+    `
+  }
+  const roadway = `
+    bool isUpper = abs(p.y-yU) < abs(p.y-yL);
+    float pool = qbLampPool(z,lat,isUpper);
+    float topMask = smoothstep(.30,.85,N.y);
+  `
+  return roadway + (kind === 'road' ? `
+    vec3 V = normalize(cameraPosition-p);
+    float graze = pow(max(0.,1.-dot(N,V)),3.);
+    vec3 roadBase = diffuseColor.rgb*1.9 + vec3(.028,.024,.018)*(1.+1.15*graze);
+    totalEmissiveRadiance += roadBase*QB_AMBER*pool*mix(.14,.53,topMask);
+  ` : `
+    totalEmissiveRadiance += diffuseColor.rgb*QB_AMBER*pool*.28*(.45+.55*topMask);
+  `)
+}
+
+function applyBridgeNight(
+  mat: THREE.MeshStandardMaterial,
+  kind: BridgeSurfaceKind,
+  blueHour: THREE.IUniform<boolean>,
+  deck: THREE.DataTexture,
+) {
+  mat.customProgramCacheKey = () => `queensboro-night-${kind}`
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.blueHour = blueHour
+    shader.uniforms.deck = { value: deck }
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vBridgeWorld;
+        varying vec3 vBridgeNormal;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vBridgeWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vBridgeNormal = normalize( mat3( modelMatrix ) * objectNormal );`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${BRIDGE_NIGHT_COMMON}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (blueHour) {
+          vec3 p = vBridgeWorld;
+          vec3 N = normalize(vBridgeNormal);
+          float z = p.z;
+          vec4 levels = textureLod(deck,vec2((z+129.)/2560.,.5),0.);
+          float lat = p.x-levels.x;
+          float yL = levels.y, yU = levels.z;
+          ${bridgeNightFragment(kind)}
+        }`)
+  }
 }
 
 function createMaterials(): BridgeMaterials {
@@ -817,7 +1041,7 @@ function isTowerZ(z: number): boolean {
   return TOWER_ZS.some(tz => Math.abs(z - tz) < 0.5)
 }
 
-function buildCantileverTrusses(b: Batcher, m: BridgeMaterials) {
+function buildCantileverTrusses(b: Batcher, m: BridgeMaterials, lamps: Lamp[]) {
   const nodes = buildPanelNodes()
   const steelMain = 0x98a1a9
   const steelMid = 0x838c94
@@ -897,6 +1121,12 @@ function buildCantileverTrusses(b: Batcher, m: BridgeMaterials) {
         const p = toWorld(zr, side * (OUTER_HALF - 0.12), yr + 0.65)
         b.box(m.steel, p.x, p.y, p.z, 0.12, 1.3, 0.12, bridgePose(zr).yaw, steelDark)
       }
+
+      // Mid-panel warm-white necklace bulb perched along the outward top-chord ridge
+      if (zm > Z_MAN_ANCH + 6.5 && zm < Z_QNS_ANCH - 6.5) {
+        const bulb = toWorld(zm, side * (TRUSS_HALF + 0.78), ytm + 0.84)
+        lamps.push([bulb.x, bulb.y, bulb.z, 0xffca78, .086, 1.04])
+      }
     }
 
     // Overhead top-chord lateral X-bracing between North & South trusses
@@ -933,6 +1163,10 @@ function buildCantileverTrusses(b: Batcher, m: BridgeMaterials) {
         b.box(m.steel, gTop.x, gTop.y, gTop.z, postW + 0.3, 1.9, 2.2, pose.yaw, steelGusset)
         const gBot = toWorld(z, lat, yl + 0.35)
         b.box(m.steel, gBot.x, gBot.y, gBot.z, postW + 0.3, 1.8, 2.1, pose.yaw, steelGusset)
+
+        // Panel-node warm-white necklace bulb defining the iconic cantilever profile
+        const bulb = toWorld(z, side * (TRUSS_HALF + 0.78), yt + 0.84)
+        lamps.push([bulb.x, bulb.y, bulb.z, 0xffcc78, .098, 1.22])
       }
 
       // Overhead transverse portal bracing connecting north & south trusses
@@ -958,6 +1192,14 @@ function buildCantileverTrusses(b: Batcher, m: BridgeMaterials) {
         b.beam(m.steel, sN, pTopS, 0.36, 0.36, steelDark, 6)
         b.beam(m.steel, sS, pTopN, 0.36, 0.36, steelDark, 6)
       }
+
+      // Staggered upper-deck truss-mounted roadway luminaires on even panel posts
+      if (i % 2 === 0) {
+        for (const side of [-1, 1]) {
+          const upLamp = toWorld(z, side * (TRUSS_HALF - 1.15), upperDeckY(z) + 6.4)
+          lamps.push([upLamp.x, upLamp.y, upLamp.z, 0xffb560, 0.135, 0.86])
+        }
+      }
     }
 
     buildFloorCrossFrame(b, m, z, false)
@@ -972,7 +1214,23 @@ function buildCantileverTrusses(b: Batcher, m: BridgeMaterials) {
         b.box(m.steel, armP.x, armP.y, armP.z, 1.35, 0.14, 0.14, pose.yaw, 0x4b5359)
         const globeP = toWorld(z, side * (OUTER_HALF - 1.4), yDeck + 5.85)
         b.box(m.lamp, globeP.x, globeP.y, globeP.z, 0.34, 0.42, 0.34, pose.yaw)
+        lamps.push([globeP.x, globeP.y - .05, globeP.z, 0xffbd70, .22, 1.17])
+
+        // Warm under-deck ceiling sodium lights inside the lower roadway bay
+        if (!tower && !anch) {
+          const ceilP = toWorld(z, side * 4.4, upperDeckY(z) - 1.78)
+          lamps.push([ceilP.x, ceilP.y, ceilP.z, 0xffa84e, 0.105, 0.58])
+        }
       }
+    }
+  }
+
+  // Marine center-of-channel green navigation lights under West & East Channel spans
+  for (const zChannel of [690, 1190]) {
+    const yNav = lowerDeckY(zChannel) - 1.15
+    for (const side of [-1, 1]) {
+      const pNav = toWorld(zChannel, side * (OUTER_HALF + 0.38), yNav)
+      lamps.push([pNav.x, pNav.y, pNav.z, 0x3ad67a, 0.10, 0.72])
     }
   }
 }
@@ -998,7 +1256,7 @@ function buildFloorCrossFrame(b: Batcher, m: BridgeMaterials, z: number, subPane
   }
 }
 
-function buildMainTowers(b: Batcher, m: BridgeMaterials) {
+function buildMainTowers(b: Batcher, m: BridgeMaterials, lamps: Lamp[]) {
   const steelTower = 0x949da5
   const steelTrim = 0xa4adb5
   const steelShadow = 0x6c757d
@@ -1056,6 +1314,16 @@ function buildMainTowers(b: Batcher, m: BridgeMaterials) {
       const topC = toWorld(z, lat, yPeak)
       b.box(m.steel, topC.x, topC.y - 0.4, topC.z, 3.8, 1.3, 4.1, pose.yaw, steelTrim, 4)
       b.finial(m.bronze, topC.x, yPeak + 0.2, topC.z, 1.0, pose.yaw)
+
+      // Aviation obstruction red beacon crowning each main tower spire
+      lamps.push([topC.x, yPeak + 9.80, topC.z, 0xff281e, 0.145, 1.25])
+      // Subtle architectural uplight sources at pier shoe, upper portal ledge, and crown cornice
+      const footLamp = toWorld(z, side * (TRUSS_HALF + 2.55), yLower - 1.55)
+      lamps.push([footLamp.x, footLamp.y, footLamp.z, 0xffb866, 0.11, 0.64])
+      const portalLamp = toWorld(z, side * (TRUSS_HALF + 1.75), yUpper + 11.6)
+      lamps.push([portalLamp.x, portalLamp.y, portalLamp.z, 0xffbf70, 0.095, 0.54])
+      const crownLamp = toWorld(z, side * (TRUSS_HALF + 2.0), yPeak + 0.35)
+      lamps.push([crownLamp.x, crownLamp.y, crownLamp.z, 0xffca80, 0.105, 0.62])
     }
 
     // Transverse ornate portals linking the north & south tower legs
@@ -1089,10 +1357,14 @@ function buildMainTowers(b: Batcher, m: BridgeMaterials) {
     // Ornamental bronze crest medallion at center of tower crown
     const med = toWorld(z, 0, yCrown + 1.45)
     b.box(m.bronze, med.x, med.y, med.z, 2.8, 1.7, 1.4, pose.yaw, 0x62736f)
+    for (const side of [-1, 1]) {
+      const filigree = toWorld(z, side * 3.8, yCrown - 2.1)
+      lamps.push([filigree.x, filigree.y, filigree.z, 0xffc474, 0.095, 0.52])
+    }
   }
 }
 
-function buildGranitePiers(b: Batcher, m: BridgeMaterials) {
+function buildGranitePiers(b: Batcher, m: BridgeMaterials, lamps: Lamp[]) {
   const stoneMain = 0xa8a196
   const stoneLight = 0xbdb7ac
   const stoneDark = 0x888177
@@ -1140,6 +1412,12 @@ function buildGranitePiers(b: Batcher, m: BridgeMaterials) {
       4.0,
     )
 
+    // Red marine pier-fender navigation beacons at both cutwater prows
+    for (const side of [-1, 1]) {
+      const prow = toWorld(z, side * (TRUSS_HALF + 6.35), yPlinthTop + 1.95)
+      lamps.push([prow.x, prow.y, prow.z, 0xff2c1e, 0.105, 0.92])
+    }
+
     // Twin battered granite shafts rising under the North & South steel tower legs
     const shaftY0 = yPlinthTop + 1.5
     const shaftH = yTop - 2.6 - shaftY0
@@ -1163,7 +1441,7 @@ function buildGranitePiers(b: Batcher, m: BridgeMaterials) {
   }
 }
 
-function buildAnchorages(b: Batcher, m: BridgeMaterials) {
+function buildAnchorages(b: Batcher, m: BridgeMaterials, lamps: Lamp[]) {
   const stoneMain = 0xa8a196
   const stoneLight = 0xbeb8ad
   const stoneDark = 0x868076
@@ -1196,6 +1474,10 @@ function buildAnchorages(b: Batcher, m: BridgeMaterials) {
       b.box(m.granite, pTur.x, turretTop + 0.55, pTur.z, 6.2, 1.3, 12.2, pose.yaw, stoneLight, 4.0)
       // Matching Beaux-Arts ornamental cap & finial on each anchorage pavilion (~73-74m)
       b.finial(m.bronze, pTur.x, turretTop + 1.2, pTur.z, 0.92, pose.yaw)
+
+      // Subtle architectural warm accent at pavilion cornice
+      const pavLamp = toWorld(z, side * (TRUSS_HALF + 6.1), turretTop + 1.35)
+      lamps.push([pavLamp.x, pavLamp.y, pavLamp.z, 0xffc272, 0.11, 0.58])
     }
 
     // Arched stone portal bridge spanning over the upper deck between the twin anchorage towers
@@ -1206,7 +1488,7 @@ function buildAnchorages(b: Batcher, m: BridgeMaterials) {
   }
 }
 
-function streetlamp(b: Batcher, m: BridgeMaterials, x: number, y: number, z: number, side: number) {
+function streetlamp(b: Batcher, m: BridgeMaterials, lamps: Lamp[], x: number, y: number, z: number, side: number) {
   const post = 0x525d61
   const point = (reach: number, height: number) => new THREE.Vector3(x + side*reach, y + height, z)
   b.beam(m.steel, point(0,-.14), point(0,7.32), .128, .128, post)
@@ -1214,9 +1496,10 @@ function streetlamp(b: Batcher, m: BridgeMaterials, x: number, y: number, z: num
   b.beam(m.steel, point(.41,7.86), point(2.47,8.08), .12, .12, post)
   b.box(m.steel, x+side*2.57, y+8.04, z, .99, .175, .39, 0, post)
   b.box(m.lamp, x+side*2.64, y+7.937, z, .67, .045, .32)
+  lamps.push([x + side * 2.64, y + 7.89, z, 0xffbd70, 0.155, 1.02])
 }
 
-function buildApproaches(b: Batcher, m: BridgeMaterials) {
+function buildApproaches(b: Batcher, m: BridgeMaterials, lamps: Lamp[], curbLamps: Lamp[]) {
   const stoneMain = 0xa69f94
   const stoneLight = 0xbab4a9
   const stoneDark = 0x857f76
@@ -1291,7 +1574,18 @@ function buildApproaches(b: Batcher, m: BridgeMaterials) {
       const at = toWorld(z,lat,upperDeckY(z)+1.34)
       b.beam(m.steel, at, toWorld(end,lat,upperDeckY(end)+1.34), .12, .14, steelDark)
       b.box(m.steel, at.x, at.y-.19, at.z, .135, .5, .16, 0, steelDark)
-      if ((z+64)%36 === 0) streetlamp(b,m,at.x,at.y-.39,at.z,-side)
+      if ((z+64)%36 === 0) streetlamp(b,m,lamps,at.x,at.y-.39,at.z,-side)
+    }
+  }
+
+  // Under-deck roadway fixtures beneath the Manhattan upper-deck viaduct
+  for (let z = 80; z < Z_MAN_ANCH - 16; z += 36) {
+    if (upperDeckY(z) - lowerDeckY(z) > 6.5) {
+      const yUnder = Math.min(upperDeckY(z) - 2.0, lowerDeckY(z) + 7.2)
+      for (const side of [-1, 1]) {
+        const p = toWorld(z, side * 4.5, yUnder)
+        lamps.push([p.x, p.y, p.z, 0xffad52, 0.11, 0.56])
+      }
     }
   }
 
@@ -1302,7 +1596,7 @@ function buildApproaches(b: Batcher, m: BridgeMaterials) {
     [5.7,7.02,425], [4.9,6.66,453], [4.83,20,40], [3.23,19.11,76], [.6,18.79,99],
     [-17.25,19.96,42], [-17.8,19.11,72], [-21.9,18.81,84], [-28,17.61,139],
   ]) {
-    streetlamp(b,m,x,y,z,x < 0 ? 1 : -1)
+    streetlamp(b,m,curbLamps,x,y,z,x < 0 ? 1 : -1)
     b.box(m.steel,x,y+.37,z,.35,.95,.35,0,steelDark)
   }
 
@@ -1365,6 +1659,18 @@ function buildApproaches(b: Batcher, m: BridgeMaterials) {
     }
   }
   b.embankment(m.granite, sampleZs(2198, Z_QNS_UPPER_END + 10, 16), 9.0, z => upperDeckY(z) - 0.7, -2.5, stoneMain, 4.2)
+
+  // Queens elevated approach roadway luminaires continuing the bridge ribbon into Queens
+  for (let z = 1545; z <= 2225; z += 48) {
+    for (const side of [-1, 1]) {
+      const upP = toWorld(z, side * 7.6, upperDeckY(z) + 7.2)
+      lamps.push([upP.x, upP.y, upP.z, 0xffb864, 0.145, 0.88])
+      if (z <= 2050) {
+        const lowP = toWorld(z, side * 8.4, lowerDeckY(z) + 5.8)
+        lamps.push([lowP.x, lowP.y, lowP.z, 0xffae56, 0.12, 0.65])
+      }
+    }
+  }
 }
 
 function sampleZs(zStart: number, zEnd: number, step: number): number[] {
@@ -1441,7 +1747,7 @@ function buildDecks(b: Batcher, m: BridgeMaterials) {
   }
 }
 
-function buildTraffic(shade: THREE.Texture): TrafficSystem {
+function buildTraffic(shade: THREE.Texture, blueHour: THREE.IUniform<boolean>): TrafficSystem {
   interface BridgeLaneSpec {
     lat: number
     dir: 1 | -1
@@ -1498,27 +1804,34 @@ function buildTraffic(shade: THREE.Texture): TrafficSystem {
   })
 
   const bounds = new THREE.Sphere(new THREE.Vector3(-60, 40, 1100), 1450)
-  return createTrafficFleet(lanes, 202659, bounds, new THREE.Vector3(0, 45, 420), shade)
+  return createTrafficFleet(lanes, 202659, bounds, new THREE.Vector3(0, 45, 420), shade, blueHour)
 }
 
-export function queensboro(shade: THREE.Texture) {
+export function queensboro(shade: THREE.Texture, blueHour: THREE.IUniform<boolean>) {
   const materials = createMaterials()
+  const profile = deckProfile()
+  for (const kind of ['steel','bronze','granite','road','concrete'] as const) {
+    applyBridgeNight(materials[kind], kind, blueHour, profile)
+  }
   const batcher = new Batcher()
+  const lamps: Lamp[] = []
+  const curbLamps: Lamp[] = []
 
-  buildCantileverTrusses(batcher, materials)
-  buildMainTowers(batcher, materials)
-  buildGranitePiers(batcher, materials)
-  buildAnchorages(batcher, materials)
-  buildApproaches(batcher, materials)
+  buildCantileverTrusses(batcher, materials, lamps)
+  buildMainTowers(batcher, materials, lamps)
+  buildGranitePiers(batcher, materials, lamps)
+  buildAnchorages(batcher, materials, lamps)
+  buildApproaches(batcher, materials, lamps, curbLamps)
   buildDecks(batcher, materials)
 
   const group = new THREE.Group()
   group.name = 'QueensboroBridge'
   const structure = batcher.finish()
+  structure.add(halos([...lamps,...curbLamps], blueHour))
   group.add(structure)
 
-  const traffic = buildTraffic(shade)
+  const traffic = buildTraffic(shade, blueHour)
   group.add(traffic.group)
 
-  return { group, structure, update: traffic.update }
+  return { group, structure, curbLamps, update: traffic.update, dispose() { profile.dispose() } }
 }

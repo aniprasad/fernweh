@@ -1,9 +1,10 @@
 import * as THREE from 'three'
 import { Architecture } from './architecture'
+import { halos, type Lamp } from './lamps'
 import { bystanders, trail } from './walkers'
 import { waterHeight } from './tidalWater'
 
-export function quays(buffer: ArrayBuffer) {
+export function quays(buffer: ArrayBuffer, blueHour: THREE.IUniform<boolean>) {
   const banks = new Int16Array(buffer)
   if (banks.length < 6 || banks.length % 3) throw new Error('Invalid riverbank survey.')
   const kit = new Architecture()
@@ -12,6 +13,7 @@ export function quays(buffer: ArrayBuffer) {
     [17.8,2.24,860.66,2.92,20],[61.5,2.24,864.07,-2.11,7],
   ])
   const iron = 0x334442
+  const lamps: Lamp[] = []
   const paths: [number, number, number][][] = [[], []]
   for (const side of [1, 2]) {
     const inland = side === 1 ? -1 : 1
@@ -34,6 +36,7 @@ export function quays(buffer: ArrayBuffer) {
         kit.box(iron,x,4.39,curb,.118,4.4,.118)
         kit.box(iron,x,6.54,curb-inland*.46,.27,.16,1.16)
         kit.box(0xffe8ae,x,6.42,curb-inland*.7,.21,.08,.52)
+        lamps.push([x,6.36,curb-inland*.87,0xffc187,.213,1.15+.42*Math.sin(17*x)])
       }
       if ((side === 1 && x > -230 && x < 8) || (side === 2 && x > -22 && x < 182)) {
         paths[side-1].push([x,2.24,z+inland*2.67])
@@ -45,9 +48,9 @@ export function quays(buffer: ArrayBuffer) {
   group.children.forEach(child => { child.castShadow = false })
   const west = trail(paths[0],1.37,70,[0x335673,0xb37528],[-.86,-.42])
   const east = trail(paths[1],1.19,43,[0xa55234,0x355251],[-.86,-.42])
-  group.add(west.group,east.group,observers.group)
+  group.add(west.group,east.group,observers.group,halos(lamps,blueHour))
   return {
-    group,
+    group, lamps,
     update(time: number) {
       west.update(time)
       east.update(time)
@@ -85,12 +88,30 @@ function boatyard() {
     const cap = levels[levels.length-1][3]
     for (let j = 2; j < rim.length; j++) face(previous[0], previous[j], previous[j-1], cap)
   }
-  function finish() {
+  function finish(blueHour: THREE.IUniform<boolean>) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
     geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
     geo.computeVertexNormals()
-    return new THREE.Mesh(geo,new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .18, roughness: .43 }))
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .18, roughness: .43 })
+    material.onBeforeCompile = shader => {
+      shader.uniforms.blueHour = blueHour
+      shader.vertexShader = 'varying vec3 deck;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\n deck = position;')
+      shader.fragmentShader = 'uniform bool blueHour; varying vec3 deck;\n' + shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>', `
+          #include <emissivemap_fragment>
+          if (blueHour) {
+            float bay = (abs(deck.x)>3.1 ? deck.z + .256*(deck.y-2.78) : deck.x)/1.58 + .4;
+            float pane = smoothstep(.0,.064,abs(fract(bay)-.5));
+            float blinds = .48+.47*fract(sin(floor(bay)*32.4+13.)*91.1);
+            float saloon = smoothstep(2.77,2.84,deck.y)*(1.-smoothstep(3.92,4.04,deck.y));
+            totalEmissiveRadiance += vec3(1.25,.657,.251)*pane*saloon*blinds*smoothstep(2.32,3.75,deck.y);
+            float pilot = smoothstep(5.21,5.28,deck.y)*(1.-smoothstep(5.98,6.19,deck.y));
+            totalEmissiveRadiance += vec3(.086,.144,.198)*pilot*pane;
+          }`)
+    }
+    return new THREE.Mesh(geo,material)
   }
   return { shell, finish }
 }
@@ -98,7 +119,7 @@ function boatyard() {
 const bow: [number,number][] = [[-1,.84],[-.92,.98],[-.71,1],[.45,1],[.65,.92],[.81,.73],[.93,.42],[1,.08]]
 const saloon: [number,number][] = [[-1,.93],[-.96,1],[.73,1],[.94,.83],[1,.53]]
 
-function ferry(paint: number, launch = false) {
+function ferry(paint: number, blueHour: THREE.IUniform<boolean>, launch = false) {
   const kit = new Architecture()
   const { shell, finish } = boatyard()
   const white = 0xdadbd1, roof = 0xb9c4c2, navy = 0x193044, rubber = 0x182126
@@ -121,6 +142,10 @@ function ferry(paint: number, launch = false) {
     [4.21,.96,-.39,white],[4.26,1.025,-.42,white],[4.4,1.025,-.42,white],[4.49,1.006,-.43,roof],
   ])
   const bridge = launch ? 1.54 : 3.64
+  const lamps: Lamp[] = [
+    [0,9.26,bridge-.3,0xfff4d8,.14,1.45],
+    [0,2.87,-11.9,0xffe7bc,.11],
+  ]
   shell(0,bridge,5.34,4.89,saloon,[
     [4.45,.90,0,navy],[5,.91,0,white],[5.21,.93,0,paint],
     [6.16,1,.14,0x142a39],[6.24,1.015,.14,navy],[6.38,1.09,.14,white],[6.45,1.04,.14,roof],
@@ -163,6 +188,8 @@ function ferry(paint: number, launch = false) {
       for (const z of [-9.8,-8.4,-7]) kit.box(trim,side*2.4,2.46,z,1.24,1.08,1.24)
     }
     kit.box(side>0 ? 0x66b994 : 0xe85b47,side*2.75,6.48,bridge+.36,.15,.17,.34)
+    lamps.push([side*2.8,6.5,bridge+.36,side>0 ? 0x1effa9 : 0xff3621,.165,1.6])
+    for (const k of [-.39, -.12, .14, .36]) lamps.push([side*3.69,3.95,centre+k*length,0xffca85,.119,.87])
   }
   kit.rod(white,[0,1.9,11.89],[0,2.84,11.89],.048)
   kit.rod(navy,[0,6.45,bridge],[0,9.25,bridge-.3],.082)
@@ -181,15 +208,15 @@ function ferry(paint: number, launch = false) {
     kit.beam(white,[0,4.46,-9.21],[0,5.56,-9.21],.052)
   }
   const ship = kit.finish()
-  ship.add(finish())
+  ship.add(finish(blueHour),halos(lamps,blueHour))
   return ship
 }
 
-export function ferryService() {
+export function ferryService(blueHour: THREE.IUniform<boolean>) {
   const ships = [
-    { body: ferry(0x2c82a5), lane: 690, speed: 6.65, start: -960, scale: 1 },
-    { body: ferry(0xa5552b), lane: 746, speed: -7.9, start: -1240, scale: 1 },
-    { body: ferry(0xd66a2c,true), lane: 720, speed: -5.65, start: 62, scale: .46 },
+    { body: ferry(0x2c82a5,blueHour), lane: 690, speed: 6.65, start: -960, scale: 1 },
+    { body: ferry(0xa5552b,blueHour), lane: 746, speed: -7.9, start: -1240, scale: 1 },
+    { body: ferry(0xd66a2c,blueHour,true), lane: 720, speed: -5.65, start: 62, scale: .46 },
   ]
   const group = new THREE.Group()
   const travellers = [

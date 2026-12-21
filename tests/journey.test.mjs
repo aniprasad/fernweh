@@ -213,6 +213,31 @@ test('the New York quick crossing puts the passing tram over the river after 30 
   assert.ok(Math.abs(trip.oppositeFraction - .5) < 1e-8)
 })
 
+test('blue hour changes the New York station and photo clock without retiming the ride', () => {
+  const day = new Journey('round', 'nyc')
+  const dusk = new Journey('round', 'nyc', true)
+  assert.equal(day.stationSeconds, 17 * 3600 + 40 * 60)
+  assert.equal(dusk.stationSeconds, 20 * 3600 + 42 * 60)
+  for (const trip of [day, dusk]) {
+    walk(trip)
+    trip.interact()
+    trip.advance(92.4)
+    assert.equal(trip.fraction, .5)
+    trip.advance(92.4)
+    assert.equal(trip.origin, 'Roosevelt Island')
+    assert.equal(trip.photoPlace, 'Roosevelt Island')
+  }
+  assert.equal(dusk.clock, day.clock)
+  assert.equal(dusk.stationSeconds - day.stationSeconds, 182 * 60)
+  const quick = new Journey('quick', 'nyc', true)
+  quick.advance(30)
+  assert.equal(quick.stationSeconds, 20 * 3600 + 42 * 60 + 30)
+  assert.equal(quick.fraction, quick.oppositeFraction)
+  const swiss = new Journey('round', 'wengen', true)
+  assert.equal(swiss.blueHour, false)
+  assert.equal(swiss.stationSeconds, new Journey('round').stationSeconds)
+})
+
 test('manual island exploration respects the pier entrance, rails and guided return', () => {
   const trip = new Journey('round', 'nyc')
   trip.walkToRiver()
@@ -240,9 +265,13 @@ test('manual island exploration respects the pier entrance, rails and guided ret
   assert.equal(trip.action, 'Ride to Manhattan')
 })
 
-function streetScene() {
+function cityFleet(blueHour) {
   const data = readFileSync(new URL('../public/new-york/lanes.bin', import.meta.url))
-  const fleet = avenueTraffic(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
+  return avenueTraffic(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), undefined, blueHour)
+}
+
+function streetScene() {
+  const fleet = cityFleet()
   return (t, eye, frustum) => {
     fleet.update(t, eye, frustum)
     const result = []
@@ -300,6 +329,39 @@ test('the cars along East 60th stay parked as traffic turns past the first tram 
   assert.ok(now.some(curb) && now.some(turn))
   assert.deepEqual(now.filter(curb), later.filter(curb))
   assert.notDeepEqual(now.filter(turn), later.filter(turn))
+})
+
+test('blue hour lights follow moving vehicles, including the stopped queue but not parked cars', () => {
+  const evening = { value: false }
+  const fleet = cityFleet(evening)
+  const eye = new Vector3(0, 36, 22)
+  const lamps = fleet.group.getObjectByName('Vehicle lamps')
+  const spill = fleet.group.getObjectByName('Road light spill')
+  const pose = new Matrix4()
+  function positions(mesh) {
+    return Array.from({ length: mesh.count }, (_, i) => {
+      mesh.getMatrixAt(i, pose)
+      return new Vector3().setFromMatrixPosition(pose).toArray()
+    })
+  }
+  fleet.update(20, eye)
+  assert.ok(!lamps.visible && !spill.visible)
+  evening.value = true
+  for (const t of [20, 31]) {
+    fleet.update(t, eye)
+    const cars = fleet.group.children.filter(m => !m.material.transparent).flatMap(positions)
+    const parked = ([x, , z]) => x>8 && x<15 && z>160 && z<232
+    const lights = positions(lamps)
+    assert.ok(cars.some(parked))
+    assert.ok(!lights.some(parked))
+    assert.ok(lights.every(at => cars.some(car => car.every((v,i) => v === at[i]))))
+    assert.equal(spill.count, lights.length)
+    if (t === 20) assert.ok(lights.some(([x, , z]) => x>26 && x<34 && Math.abs(z-24)<6))
+    else assert.ok(lights.some(([x, , z]) => x<6 && x>-15 && Math.abs(z-24)<6))
+  }
+  evening.value = false
+  fleet.update(31, eye)
+  assert.ok(!lamps.visible && !spill.visible)
 })
 
 test('a ferry riding the tide is stable at rest and moves continuously through the channel', () => {

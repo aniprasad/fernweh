@@ -32,6 +32,9 @@ export class Ride {
   private readonly toOther = new THREE.Vector3()
   private readonly cameraRight = new THREE.Vector3()
   private readonly sun = new THREE.DirectionalLight(0xfff1d3, 2.73)
+  private readonly bounce = new THREE.DirectionalLight(0xe0edff, .45)
+  private readonly hemisphere = new THREE.HemisphereLight(0xe3edff, 0xcac5b4, 1.28)
+  private readonly blueHour = { value: false }
   private readonly sunlight = new THREE.Vector3(9, 11, 5).normalize()
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shadowRadius = 0
@@ -44,30 +47,45 @@ export class Ride {
     this.canvas = renderer.domElement
     const city = route === 'nyc'
     this.trip = new Journey('quick', route)
-    this.passenger = createPassengerCar(city)
+    this.passenger = createPassengerCar(city, this.blueHour)
     this.other = createPassingCar(city)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.setScalar(city ? 1024 : 1536)
     this.sun.shadow.normalBias = .008
     this.sun.shadow.bias = -.00025
     this.passenger.car.add(this.camera)
-    const bounce = new THREE.DirectionalLight(0xe0edff, .45)
-    bounce.position.set(-5, 3, -8)
+    this.bounce.position.set(-5, 3, -8)
     if (city) {
       this.sunlight.set(-.86,.68,-.42).normalize()
-      this.sun.color.setHex(0xffdfad)
-      this.sun.intensity = 2.59
-      bounce.position.set(7, 4, 8)
-      bounce.intensity = .33
+      this.bounce.position.set(7, 4, 8)
     }
     this.scene.add(this.passenger.car, this.other.car, createLift(city), this.sun, this.sun.target,
-      new THREE.HemisphereLight(city ? 0xd7e8ff : 0xe3edff, 0xcac5b4, 1.28), bounce)
+      this.hemisphere, this.bounce)
+  }
+
+  private cityLight(evening: boolean) {
+    this.blueHour.value = evening
+    this.passenger.lighting?.setEvening(evening)
+    this.other.lighting?.setEvening(evening)
+    // Keep a single shader variant when the menu swaps light. The night
+    // sky casts no sharp shadow, so it doesn't need a new map every frame.
+    this.sun.shadow.autoUpdate = !evening
+    this.sun.shadow.intensity = evening ? 0 : 1
+    this.sun.shadow.needsUpdate = this.sun.shadow.map === null
+    this.sun.color.setHex(evening ? 0xffbca5 : 0xffdfad)
+    this.sun.intensity = evening ? .19 : 2.59
+    this.bounce.intensity = evening ? .076 : .33
+    this.hemisphere.color.setHex(evening ? 0x9bbcff : 0xd7e8ff)
+    this.hemisphere.groundColor.setHex(evening ? 0x634e61 : 0xcac5b4)
+    this.hemisphere.intensity = evening ? .47 : 1.28
+    this.scene.environmentIntensity = evening ? .105 : 1.15
+    this.scene.fog?.color.setHex(evening ? 0x405885 : 0xe7d9c6)
   }
 
   async load(progress: (fraction: number) => void) {
     if (this.route === 'nyc') {
       const { eastRiver } = await import('./eastRiver')
-      this.city = await eastRiver(this.scene, this.other.car, progress)
+      this.city = await eastRiver(this.scene, this.other.car, progress, this.blueHour)
     } else {
       this.landscape = await addScenery(this.scene, progress)
     }
@@ -109,6 +127,7 @@ export class Ride {
       if (!texture.renderTarget) texture.dispose()
     })
     this.sun.shadow.dispose()
+    this.sun.shadow.needsUpdate = true
     this.renderer.renderLists.dispose()
   }
 
@@ -154,26 +173,33 @@ export class Ride {
   }
 
   private samplePace(dt: number) {
-    if (!this.motion || dt <= 0 || dt > .2 || this.motionPixels <= 1_000_000) return
+    if (!this.motion || dt <= 0 || dt > .5) return
     this.sampleFrames++
-    this.sampleSeconds += dt
+    this.sampleSeconds += Math.min(.2, dt)
     if (this.sampleSeconds < 2) return
-    if (this.sampleFrames / this.sampleSeconds < 33) {
-      this.motionPixels = Math.max(1_000_000, this.canvas.width * this.canvas.height * .71)
+    const fps = this.sampleFrames / this.sampleSeconds
+    const floor = this.blueHour.value && fps < 24 ? 650_000 : 1_000_000
+    const area = this.canvas.width * this.canvas.height
+    if (fps < 33 && area > floor * 1.01) {
+      this.motionPixels = Math.max(floor, area * .71)
+      this.resize()
+    } else if (this.motionPixels < 1_000_000 && fps > 48) {
+      this.motionPixels = 1_000_000
       this.resize()
     }
     this.sampleSeconds = this.sampleFrames = 0
   }
 
-  cover() {
+  cover(blueHour = this.trip.blueHour) {
     const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
-    this.trip = new Journey('quick', this.route)
+    this.trip = new Journey('quick', this.route, blueHour)
     this.trip.seconds = quickDuration / 2 + .63
     this.trip.x = -1.07
     this.trip.z = -1.4
     this.trip.pitch = -.18 - narrow * .25
     this.trip.yaw = 1.35 - narrow * .24
     if (this.route === 'nyc') {
+      this.cityLight(blueHour)
       this.trip.seconds = 30.88 - .25 * narrow
       this.trip.clock = this.trip.seconds
       this.trip.x = -1.42
@@ -195,7 +221,7 @@ export class Ride {
       this.scene.add(this.stations.group)
     }
     await this.waitForGraphics()
-    this.trip = new Journey(mode, this.route)
+    this.trip = new Journey(mode, this.route, this.trip.blueHour)
     this.motionPixels = pixelBudget
     this.zoom = 1
     this.resize()

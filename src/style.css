@@ -145,7 +145,7 @@ header {
   margin-bottom: 13px;
 }
 .edition i { height: 1px; width: 36px; background: currentColor; }
-#destinations {
+#destinations, #departures {
   display: flex;
   align-items: center;
   border-radius: 28px;
@@ -154,7 +154,7 @@ header {
   border: var(--line);
   backdrop-filter: blur(14px);
 }
-#destinations button {
+#destinations button, #departures button {
   height: 38px;
   padding: 0 16px 0 11px;
   gap: 9px;
@@ -172,9 +172,16 @@ header {
   text-align: center;
   border-radius: 50%;
 }
-#destinations button:hover { background: #ffffff26; }
-#destinations button[aria-pressed=true] { background: #fffdf5; color: #152427; }
+#destinations button:hover, #departures button:hover { background: #ffffff26; }
+#destinations button[aria-pressed=true], #departures button[aria-pressed=true] { background: #fffdf5; color: #152427; }
+#departures { width: fit-content; margin-top: clamp(17px, 3vh, 32px); padding: 3px; }
+#departures button { gap: 8px; padding: 0 15px; height: 36px; }
+#departures svg { width: 17px; height: 17px; }
+#blue-hour[aria-pressed=true] svg { color: #445b99; }
+#daylight[aria-pressed=true] svg { color: #b95616; }
+[data-route=nyc] #welcome .buttons { margin-top: clamp(19px, 3vh, 34px); }
 body:not([data-state=ready]) #destinations, body:not([data-state=finished]) .location,
+body:not([data-route=nyc]) #departures,
 body[data-route=nyc] .alps-only, body:not([data-route=nyc]) .city-only,
 #photos[data-route=nyc] .flag, #photos:not([data-route=nyc]) .ny-mark { display: none; }
 [data-route=nyc] #overlay { --red: #e03c2c; }
@@ -474,6 +481,7 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   .actions .circle { height: 36px; width: 36px; }
   #camera-on { padding: 0 14px; gap: 8px; }
   #album { bottom: max(35vh, 255px); }
+  [data-state=ready][data-route=nyc] #album { top: calc(max(20px, 4.6vh) + 56px); bottom: auto; }
   [data-state=riding] #album { bottom: max(44px, 6vh); }
 }
 @media (max-height: 490px) {
@@ -491,6 +499,17 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   .route { margin-top: 8px; font-size: 19px; }
   .buttons { margin-top: 18px; }
   .pace { margin-top: 9px; font-size: 12px; }
+  #departures, [data-route=nyc] #welcome .buttons { margin-top: 12px; }
+  #departures button { height: 30px; font-size: 13px; }
+  [data-route=nyc] #welcome { font-size: 48px; }
+  [data-route=nyc] .edition { margin-bottom: 5px; }
+  [data-route=nyc] .buttons .pill { height: 44px; }
+}
+@media (max-height: 360px) {
+  [data-route=nyc] #welcome h1 { font-size: 39px; }
+  [data-route=nyc] #welcome .edition { display: none; }
+  [data-route=nyc] #welcome { bottom: 23px; }
+  [data-state=ready][data-route=nyc] #album img { width: 49px; height: 36px; }
 }
 @media (max-width: 370px) {
   #destinations button { padding: 0 8px; font-size: 12px; }

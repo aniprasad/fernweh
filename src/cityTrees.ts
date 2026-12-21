@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { streetSpill, type StreetLighting } from './lamps'
 
 const TAU = Math.PI * 2
 const GOLDEN = 2.399963229728653
@@ -784,6 +785,8 @@ function createFarCrownGeometry(): THREE.InstancedBufferGeometry {
 }
 
 const SHARED_GLSL = /* glsl */ `
+  ${streetSpill}
+  uniform bool blueHour;
   uniform sampler2D shade, streets;
   uniform float time;
   const vec3 SUN = normalize(vec3(-0.86, 0.68, -0.42));
@@ -830,6 +833,10 @@ const SHARED_GLSL = /* glsl */ `
   vec3 finishTreeColor(vec3 lit, vec3 wPos) {
     vec3 toned = lit / (1.0 + 0.18 * max(lit - vec3(0.58), vec3(0.0)));
     float fd = 0.00031 * distance(cameraPosition, wPos);
+    if (blueHour) {
+      vec3 low = atDusk(toned,wPos.xz);
+      return mix(low,vec3(.25,.34,.52),1.-exp(-fd*(fd+.33)));
+    }
     return mix(toned, FOG_COL, 1.0 - exp(-fd * fd));
   }
   vec3 shadeBroadleaf(
@@ -846,6 +853,7 @@ const SHARED_GLSL = /* glsl */ `
     vec3 amb = mix(mix(vec3(0.45, 0.41, 0.35), vec3(0.38, 0.43, 0.30), parkGrass), vec3(0.46, 0.60, 0.80), skyUp) * (0.54 + 0.46 * ao);
     amb += (vec3(0.16, 0.20, 0.26) * max(0.0, dot(N, EAST_FILL)) + vec3(0.08, 0.10, 0.15) * max(0.0, dot(N, NORTH_FILL))) * ao;
     amb *= mix(vec3(0.84, 0.89, 0.96), vec3(1.0), envSun);
+    if (blueHour) direct *= .32;
     vec3 lit = albedo * (amb + vec3(1.58, 1.34, 0.90) * (wrapNdl * (0.78 + 0.32 * ao) + crest) * direct);
     lit += albedo * vec3(1.52, 1.33, 0.59) * sssAmt;
     lit += vec3(0.95, 0.92, 0.74) * pow(max(0.0, dot(N, normalize(SUN + V))), 16.0) * specAmt * direct;
@@ -899,7 +907,11 @@ const BARK_FRAG = /* glsl */ `
   }
 `
 
-function createWoodMaterial(isMid: boolean, streets: THREE.Texture, time: THREE.IUniform<number>, shade: THREE.Texture): THREE.ShaderMaterial {
+type TreeLighting = StreetLighting & {
+  streets: THREE.IUniform<THREE.Texture>, time: THREE.IUniform<number>, shade: THREE.IUniform<THREE.Texture>
+}
+
+function createWoodMaterial(isMid: boolean, lighting: TreeLighting): THREE.ShaderMaterial {
   const vertexShader = isMid ? /* glsl */ `
     ${SHARED_GLSL}
     attribute vec4 aBark, aRoot, aStyle;
@@ -933,16 +945,16 @@ function createWoodMaterial(isMid: boolean, streets: THREE.Texture, time: THREE.
       gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
     }
   `
-  return new THREE.ShaderMaterial({ uniforms: { streets: { value: streets }, time, shade: { value: shade } }, vertexShader, fragmentShader: BARK_FRAG })
+  return new THREE.ShaderMaterial({ uniforms: { ...lighting }, vertexShader, fragmentShader: BARK_FRAG })
 }
 
 function createClusterMaterial(
-  sprigAtlas: THREE.Texture, streets: THREE.Texture, time: THREE.IUniform<number>, shade: THREE.Texture,
+  sprigAtlas: THREE.Texture, lighting: TreeLighting,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     alphaToCoverage: true,
-    uniforms: { sprigs: { value: sprigAtlas }, streets: { value: streets }, time, shade: { value: shade } },
+    uniforms: { sprigs: { value: sprigAtlas }, ...lighting },
     vertexShader: /* glsl */ `
       ${SHARED_GLSL}
       attribute vec3 aFaceN, aCard, aAlbedo;
@@ -1025,11 +1037,11 @@ function createClusterMaterial(
 }
 
 function createFarCrownMaterial(
-  farAtlas: THREE.Texture, streets: THREE.Texture, time: THREE.IUniform<number>, shade: THREE.Texture,
+  farAtlas: THREE.Texture, lighting: TreeLighting,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { crowns: { value: farAtlas }, streets: { value: streets }, time, shade: { value: shade } },
+    uniforms: { crowns: { value: farAtlas }, ...lighting },
     vertexShader: /* glsl */ `
       ${SHARED_GLSL}
       attribute vec4 aMeta, aRoot, aStyle;
@@ -1111,7 +1123,9 @@ export function streetTrees(
   streets: THREE.Texture,
   time: THREE.IUniform<number>,
   shade: THREE.Texture,
+  spill: StreetLighting,
 ): THREE.Object3D {
+  const lighting = { streets: { value: streets }, shade: { value: shade }, time, ...spill }
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0 || (buffer.byteLength & 7) !== 0) {
     throw new Error('Invalid street tree survey.')
   }
@@ -1402,7 +1416,7 @@ export function streetTrees(
     geo.setAttribute('aBark', new THREE.Float32BufferAttribute(heroWood.bark, 4))
     geo.setAttribute('aWind', new THREE.Float32BufferAttribute(heroWood.wind, 4))
     geo.setIndex(heroWood.idx)
-    const mesh = new THREE.Mesh(geo, createWoodMaterial(false, streets, time, shade))
+    const mesh = new THREE.Mesh(geo, createWoodMaterial(false, lighting))
     mesh.name = 'city-trees-hero-wood'
     mesh.frustumCulled = false
     group.add(mesh)
@@ -1413,7 +1427,7 @@ export function streetTrees(
     geo.instanceCount = midRoot.length / 4
     geo.setAttribute('aRoot', new THREE.InstancedBufferAttribute(new Float32Array(midRoot), 4))
     geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(new Float32Array(midStyle), 4))
-    const mesh = new THREE.Mesh(geo, createWoodMaterial(true, streets, time, shade))
+    const mesh = new THREE.Mesh(geo, createWoodMaterial(true, lighting))
     mesh.name = 'city-trees-mid-wood'
     mesh.frustumCulled = false
     group.add(mesh)
@@ -1427,13 +1441,13 @@ export function streetTrees(
     geo.setAttribute('aRoot', new THREE.InstancedBufferAttribute(new Float32Array(clRoot), 4))
     geo.setAttribute('aMeta', new THREE.InstancedBufferAttribute(new Float32Array(clMeta), 4))
     geo.setAttribute('aAlbedo', new THREE.InstancedBufferAttribute(new Float32Array(clAlbedo), 3))
-    const mesh = new THREE.Mesh(geo, createClusterMaterial(sprigAtlas, streets, time, shade))
+    const mesh = new THREE.Mesh(geo, createClusterMaterial(sprigAtlas, lighting))
     mesh.name = 'city-trees-foliage'
     mesh.frustumCulled = false
     group.add(mesh)
   }
 
-  const crownMaterial = createFarCrownMaterial(farAtlas, streets, time, shade)
+  const crownMaterial = createFarCrownMaterial(farAtlas, lighting)
   for (const crowns of [distant, reflected]) {
     if (!crowns.roots.length) continue
     const geo = createFarCrownGeometry()
