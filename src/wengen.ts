@@ -1,4 +1,4 @@
-import type * as THREE from 'three'
+import * as THREE from 'three'
 import { Architecture, type Surfaces, sign } from './architecture'
 
 type Finish = THREE.Material | number
@@ -385,9 +385,22 @@ export function createWengen(s: Surfaces) {
   })
 
   // Fountain, Wanderweg signpost and route kiosk
-  kit.box(C.stone, -15.9, 0.42, 7.6, 2.35, 0.84, 1.15)
-  kit.box(s.glass, -15.9, 0.78, 7.6, 2.05, 0.05, 0.85)
-  kit.box(C.chaletDark, -17.15, 0.92, 7.6, 0.34, 1.84, 0.34)
+  kit.box(s.concrete, -15.9, .31, 7.6, 2.35, .62, 1.15)
+  for (const side of [-1, 1]) {
+    kit.box(s.concrete, -15.9, .73, 7.6 + side * .515, 2.35, .22, .12)
+    kit.box(s.concrete, -15.9 + side * 1.115, .73, 7.6, .12, .22, .91)
+  }
+  const basin = new THREE.PlaneGeometry(2.12, .92, 56, 24).rotateX(-Math.PI / 2)
+  const water = new THREE.Mesh(basin, new THREE.MeshStandardMaterial({
+    color: 0x50837e, metalness: .12, roughness: .14, envMapIntensity: 1.45,
+    transparent: true, opacity: .68, depthWrite: false,
+  }))
+  water.receiveShadow = true
+  water.position.set(-15.9, .787, 7.6)
+  const surface = basin.attributes.position
+  const ripples = Array.from({ length: surface.count }, (_, i) =>
+    Math.hypot(surface.getX(i) + .6, surface.getZ(i)))
+  kit.box(s.timber, -17.15, 0.92, 7.6, 0.34, 1.84, 0.34)
   kit.box(C.roofSlate, -17.15, 1.88, 7.6, 0.46, 0.10, 0.46)
   kit.rod(s.metal, [-17.0, 1.28, 7.6], [-16.52, 1.22, 7.6], 0.028, 8)
   kit.rod(s.glass, [-16.54, 1.20, 7.6], [-16.50, 0.78, 7.6], 0.018, 6)
@@ -641,6 +654,7 @@ export function createWengen(s: Surfaces) {
   for (let cx = -4.2; cx <= 15.1; cx += 2.4) kit.rod(C.yellow, [cx, 4.94, -4.72], [cx, 5.96, -4.72], 0.024, 6)
 
   const group = kit.finish()
+  group.add(water)
   const hands = [0, 1, 2].map(i => {
     const hand = new Architecture()
     const length = [.19, .28, .23][i]
@@ -653,11 +667,16 @@ export function createWengen(s: Surfaces) {
   })
   return {
     group,
-    update(seconds: number) {
-      const time = 8 * 3600 + 15 * 60 + seconds
-      hands[0].rotation.x = time * Math.PI / 21600
-      hands[1].rotation.x = time * Math.PI / 1800
-      hands[2].rotation.x = time * Math.PI / 30
+    update(stationSeconds: number, time: number) {
+      for (let i = 0; i < ripples.length; i++) {
+        const radius = ripples[i]
+        surface.setY(i, .012 * Math.sin(radius * 39 - time * 8) / (1 + radius * 6))
+      }
+      surface.needsUpdate = true
+      basin.computeVertexNormals()
+      hands[0].rotation.x = stationSeconds * Math.PI / 21600
+      hands[1].rotation.x = stationSeconds * Math.PI / 1800
+      hands[2].rotation.x = stationSeconds * Math.PI / 30
     },
   }
 }

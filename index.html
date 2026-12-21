@@ -23,6 +23,7 @@
       <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
       <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
       <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+      <symbol id="card" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M13 7v10M5 14h5m-5 3h4m7-10h3v4h-3z"/></symbol>
       <symbol id="mountain" viewBox="0 0 24 24"><path d="M2 19 10 5l8 14H2Zm12-8 2-3 6 11h-4M7 11l2 1 2-1 3 1"/></symbol>
       <symbol id="gondola" viewBox="0 0 32 32"><path d="m1 10 30-8m-20 7 10-2.6M16 8v6M7 26V17a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3Zm0-3h18m-12-9v9m6-9v9"/></symbol>
     </svg>
@@ -88,7 +89,7 @@
             <button id="shutter" title="Take photo (Space)" aria-label="Take photo"></button>
           </div>
         </div>
-        <button id="album" aria-label="View photos" title="View photos" hidden>
+        <button id="album" aria-label="Open photo album" title="Open photo album" hidden>
           <img alt=""><span></span>
         </button>
       </div>
@@ -114,17 +115,23 @@
       <small>Terrain, imagery &amp; buildings ©swisstopo. Route: Swiss Federal Office of Transport. Sky, rock &amp; station surfaces: Poly Haven.</small>
     </dialog>
     <dialog id="photos" aria-labelledby="album-title">
-      <button class="circle close" aria-label="Close photos"><svg><use href="#close"/></svg></button>
-      <h2 id="album-title">Ride photos</h2>
-      <p id="caption"></p>
-      <img id="print" alt="Your photo from the ride">
-      <div class="photo-actions">
+      <div class="album-bar">
+        <h2 id="album-title"><span class="flag" aria-hidden="true"></span>First Lift <span>Photo album</span></h2>
         <button id="previous" class="circle" aria-label="Previous photo"><svg><use href="#arrow"/></svg></button>
         <span id="count"></span>
         <button id="next" class="circle" aria-label="Next photo"><svg><use href="#arrow"/></svg></button>
+        <button class="circle close" aria-label="Close photos" autofocus><svg><use href="#close"/></svg></button>
+      </div>
+      <div class="paper">
+        <canvas id="print" role="img" aria-labelledby="caption"></canvas>
+        <span id="caption" aria-live="polite"></span>
+      </div>
+      <div id="filmstrip" role="group" aria-label="Choose a photo" hidden></div>
+      <div class="photo-actions">
+        <small id="photo-note" role="status">Save your favorites before reloading or closing this tab.</small>
+        <button id="postcard" class="pill"><svg><use href="#card"/></svg>Save postcard</button>
         <a id="download" class="primary pill" download><svg><use href="#save"/></svg>Save photo</a>
       </div>
-      <small>Save your favorites before closing this tab.</small>
     </dialog>
     <script type="module" src="./src/main.ts"></script>
   </body>

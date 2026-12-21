@@ -51,7 +51,8 @@ export function meadow(buffer: ArrayBuffer, time: THREE.IUniform<number>) {
         float t = uv.y;
         vec3 p = base + vec3(cos(angle),0.,sin(angle)) * position.x * height * 1.75;
         p.y += (t-.34)*height;
-        p.z += t*t*.057*sin(base.x*.65+base.z*.8-time*1.86);
+        float gust = sin(dot(base.xz,vec2(.104,-.026)) + time*.67);
+        p.xz += vec2(-.98,.21)*t*t*(.041*gust+.035*sin(base.x*.65-base.z*.16+time*1.86));
         gl_Position = projectionMatrix * viewMatrix * vec4(p,1.);
         st = uv;
         tint = (tuft.w / 113.) * (.84 + seed*.24) * (.68 + .56*t);

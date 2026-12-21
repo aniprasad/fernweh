@@ -1,6 +1,7 @@
 import { RideAudio } from './audio'
 import type { Mode } from './journey'
 import { Ride } from './ride'
+import { drawPostcard, type Print } from './postcard'
 import fontLicense from '@fontsource-variable/inter/LICENSE?url&inline'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!
@@ -8,9 +9,14 @@ const canvas = get<HTMLCanvasElement>('scene')
 const body = document.body
 const audio = new RideAudio()
 const keys = new Set<string>()
-const prints: { url: string, caption: string }[] = []
+const prints: (Print & { frame: HTMLButtonElement })[] = []
 const controls = get<HTMLDialogElement>('controls')
 const photos = get<HTMLDialogElement>('photos')
+const filmstrip = get('filmstrip')
+const print = get<HTMLCanvasElement>('print')
+const postcard = get<HTMLButtonElement>('postcard')
+const photoNote = get('photo-note')
+const saveHint = photoNote.textContent
 const timeLabel = get('time')
 const place = get('place')
 const altitudeLabel = get('altitude')
@@ -98,16 +104,55 @@ function viewfinder(enabled: boolean) {
   zoom(1)
 }
 
-function showPrint(index: number) {
+async function showPrint(index: number) {
+  const browsing = filmstrip.contains(document.activeElement)
+  const previous = prints[selected].frame
+  previous.removeAttribute('aria-current')
+  previous.tabIndex = -1
   selected = (index + prints.length) % prints.length
-  const { url, caption } = prints[selected]
-  get<HTMLImageElement>('print').src = url
-  get('caption').textContent = caption
+  const photo = prints[selected]
+  const { frame } = photo
+  frame.tabIndex = 0
+  frame.setAttribute('aria-current', 'true')
+  if (browsing) frame.focus({ preventScroll: true })
+  frame.scrollIntoView({ block: 'nearest', inline: 'center' })
+  get('caption').textContent = `Photo ${selected + 1}: ${photo.place} · ${photo.elevation} · ${photo.time}`
   const download = get<HTMLAnchorElement>('download')
-  download.href = url
+  download.href = photo.url
   download.download = `Fernweh - First Lift ${selected + 1}.png`
   get('count').textContent = `${selected + 1} / ${prints.length}`
   get<HTMLButtonElement>('previous').disabled = get<HTMLButtonElement>('next').disabled = prints.length < 2
+  postcard.disabled = true
+  photoNote.textContent = saveHint
+  const image = new Image()
+  image.src = photo.url
+  try {
+    await Promise.all([image.decode(), document.fonts.ready])
+    if (photo !== prints[selected]) return
+    drawPostcard(print, image, photo)
+    print.hidden = false
+    postcard.disabled = false
+  } catch (error) {
+    if (photo !== prints[selected]) return
+    console.error(error)
+    print.hidden = true
+    photoNote.textContent = 'Preview unavailable. You can still save the original photo.'
+  }
+}
+
+function savePostcard() {
+  const number = selected + 1
+  print.toBlob(blob => {
+    if (!blob) {
+      photoNote.textContent = 'Could not save the postcard. Try saving the photo instead.'
+      return
+    }
+    const save = document.createElement('a')
+    save.download = `Fernweh - First Lift postcard ${number}.png`
+    save.href = URL.createObjectURL(blob)
+    save.click()
+    window.setTimeout(() => URL.revokeObjectURL(save.href), 10000)
+  }, 'image/png')
 }
 
 async function snap() {
@@ -117,18 +162,30 @@ async function snap() {
   try {
     const picture = ride.takePhoto()
     const trip = ride.trip
-    const place = trip.phase === 'station' || trip.phase === 'closing' ? trip.origin
-      : trip.phase === 'opening' ? trip.destination : `${trip.origin} → ${trip.destination}`
-    const caption = `${place} · ${ride.altitude.toLocaleString('en-US')} m`
+    const place = trip.photoPlace
+    const elevation = `${ride.altitude.toLocaleString('en-US')} m`
+    const time = new Date(trip.stationSeconds * 1000).toISOString().slice(11, 19)
     audio.shutter()
     if (!reducedMotion.matches) canvas.animate([{ opacity: .12 }, { opacity: 1 }], { duration: 210 })
-    const url = URL.createObjectURL(await picture)
-    prints.push({ url, caption })
+    const { file, thumbnail } = await picture
+    const index = prints.length
+    const frame = document.createElement('button')
+    frame.tabIndex = -1
+    frame.title = `${index + 1}. ${place} · ${time}`
+    frame.setAttribute('aria-label', frame.title)
+    frame.onclick = () => showPrint(index)
+    const preview = new Image()
+    preview.src = thumbnail
+    preview.alt = ''
+    frame.append(preview)
+    prints.push({ url: URL.createObjectURL(file), place, elevation, time, frame })
+    filmstrip.append(frame)
+    filmstrip.hidden = prints.length < 2
     const album = get('album')
-    album.querySelector('img')!.src = url
+    album.querySelector('img')!.src = thumbnail
     album.querySelector('span')!.textContent = String(prints.length)
     album.hidden = false
-    if (photos.open) showPrint(prints.length - 1)
+    if (photos.open) void showPrint(index)
     if (prints.length === 1) notice('Open the thumbnail to save your photo.')
   } catch (error) {
     console.error(error)
@@ -267,11 +324,12 @@ function bindControls() {
   get('camera-on').onclick = () => viewfinder(true)
   get('camera-off').onclick = () => viewfinder(false)
   get('shutter').onclick = snap
+  postcard.onclick = savePostcard
   get('minus').onclick = () => zoom(ride.zoom - .5)
   get('plus').onclick = () => zoom(ride.zoom + .5)
   get('album').onclick = () => {
-    showPrint(prints.length - 1)
     openDialog(photos)
+    void showPrint(prints.length - 1)
   }
   get('previous').onclick = () => showPrint(selected - 1)
   get('next').onclick = () => showPrint(selected + 1)
@@ -318,8 +376,10 @@ function bindControls() {
     if (event.ctrlKey || event.metaKey || event.altKey || controls.open || body.dataset.state === 'loading') return
     const key = event.code
     if (photos.open) {
-      if (key === 'ArrowLeft') showPrint(selected - 1)
-      if (key === 'ArrowRight') showPrint(selected + 1)
+      if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        event.preventDefault()
+        void showPrint(selected + (key === 'ArrowLeft' ? -1 : 1))
+      }
       return
     }
     if (riding() && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown'].includes(key)) {

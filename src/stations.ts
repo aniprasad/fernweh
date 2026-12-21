@@ -1,8 +1,11 @@
 import * as THREE from 'three'
 import { Architecture, loadSurfaces, type Surfaces } from './architecture'
+import { perchedChough } from './birds'
+import type { Journey } from './journey'
 import { placeStation } from './lift'
 import { createMaennlichen } from './maennlichen'
 import { createWengen } from './wengen'
+import { walkers } from './walkers'
 
 function villageSpruces(atlas: THREE.Texture) {
   const kit = new Architecture()
@@ -16,7 +19,7 @@ function villageSpruces(atlas: THREE.Texture) {
     [6, -17, 10], [17, -14, 12], [17, 9, 12], [-12, 15, 11],
     [5, 17, 10], [-35, 16, 14], [-16, 13, 7], [-37, -6, 9],
   ]
-  const positions = []
+  const positions: number[] = []
   const uv = []
   const indices = []
   for (const [i, [x, z, height]] of trees.entries()) {
@@ -36,14 +39,31 @@ function villageSpruces(atlas: THREE.Texture) {
     }
   }
   const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  const vertices = new THREE.Float32BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
+  geometry.setAttribute('position', vertices)
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const crowns = new THREE.Mesh(geometry, foliage)
   crowns.castShadow = true
   grove.add(kit.finish(), crowns)
-  return grove
+  return {
+    grove,
+    update(time: number) {
+      // Only the six upper vertices per crown move. The same geometry
+      // casts the shadow, so the dappled light follows the branches.
+      trees.forEach(([x, z, height], i) => {
+        const drift = height * (.009 * Math.sin(time * .67 + z * .1) + .004 * Math.sin(time * 1.57 + x))
+        for (let v = i * 12; v < (i + 1) * 12; v++) {
+          if (v % 4 >= 2) {
+            vertices.setX(v, positions[v * 3] + drift * .27)
+            vertices.setZ(v, positions[v * 3 + 2] - drift)
+          }
+        }
+      })
+      vertices.needsUpdate = true
+    },
+  }
 }
 
 // The last visible stretch of the Holenstein gondola, across the ridge from
@@ -106,20 +126,32 @@ export async function createStations(spruce: THREE.Texture) {
   const lower = createWengen(surfaces)
   const atlas = spruce.clone()
   atlas.colorSpace = THREE.SRGBColorSpace
-  lower.group.add(villageSpruces(atlas))
+  const spruces = villageSpruces(atlas)
+  const chough = perchedChough()
+  lower.group.add(spruces.grove, chough.body)
   const upper = createMaennlichen(surfaces)
   const nearby = gondolas(surfaces)
+  const hikers = walkers()
   placeStation(lower.group, 'Wengen')
   placeStation(upper.group, 'Männlichen')
   const group = new THREE.Group()
-  group.add(lower.group, upper.group, nearby.line)
+  group.add(lower.group, upper.group, nearby.line, hikers.group)
   return {
     group,
-    update(clock: number, fraction: number, sway: boolean) {
-      if (fraction < .08) lower.update(clock)
-      if (fraction > .93 && sway) upper.update(clock)
+    update(trip: Journey, sway: boolean) {
+      const fraction = trip.fraction
+      const time = sway ? trip.clock : 0
+      hikers.update(time, fraction)
+      const nearWengen = fraction < .08
+      chough.body.visible = nearWengen
+      if (nearWengen) {
+        lower.update(trip.stationSeconds, time)
+        spruces.update(time)
+        chough.update(time)
+      }
+      if (fraction > .93) upper.update(time)
       nearby.line.visible = fraction > .7
-      if (nearby.line.visible) nearby.update(clock)
+      if (nearby.line.visible) nearby.update(time)
     },
   }
 }

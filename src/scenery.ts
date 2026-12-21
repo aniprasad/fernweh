@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { soaringBirds } from './birds'
 import { forest } from './forest'
 import { meadow } from './meadow'
 import { village } from './village'
@@ -25,8 +26,10 @@ const daylight = `
   uniform sampler2D skyMap;
   vec2 skyUV(vec3 dir) {
     float facing = max(0., dot(dir, sunDirection));
-    float drift = sin(time * .0025) * .023 * (1. - smoothstep(.6,.985,facing));
-    return vec2(atan(dir.z,dir.x) / 6.283185 + .515 + drift, 1. - asin(clamp(dir.y,0.,1.)) * .63662);
+    // Let higher clouds cross the view faster, keeping the sun and horizon fixed.
+    float drift = .52 * sin(time*.0021) * (1. - smoothstep(.68,.99,facing));
+    dir = normalize(dir + vec3(.98,0.,-.21) * drift * max(0., dir.y));
+    return vec2(atan(dir.z,dir.x) / 6.283185 + .515, 1. - asin(clamp(dir.y,0.,1.)) * .63662);
   }
   vec3 horizon(vec3 ray) {
     float warm = pow(max(dot(ray, sunDirection), 0.), 2.);
@@ -309,11 +312,12 @@ export async function addScenery(scene: THREE.Scene, progress: (percent: number)
     Promise.all(textures.map(asset => asset.then(tracked))),
   ])
   const time = { value: 0 }
+  const flock = soaringBirds(time, atmosphere)
   const { terrain, loadCloseups, car, passing, showStations } = ground(
     heights, { slope, valley, peaks, limestone, alpine, relief, contact, skyMap: sky }, time)
-  scene.add(skyDome(sky, time), terrain,
+  scene.add(skyDome(sky, time), terrain, flock.birds,
     village(houses, chalets, atmosphere, relief),
-    forest(trees, spruce, valley, atmosphere, relief))
+    forest(trees, spruce, valley, atmosphere, relief, time))
   reflection.flipY = true
   reflection.mapping = THREE.EquirectangularReflectionMapping
   reflection.colorSpace = THREE.SRGBColorSpace
@@ -323,6 +327,7 @@ export async function addScenery(scene: THREE.Scene, progress: (percent: number)
     spruce, loadCloseups,
     update(seconds: number, cabin: THREE.Vector3, other: THREE.Vector3, full: boolean) {
       time.value = seconds
+      flock.update(seconds)
       showStations.value = full
       car.value.copy(cabin)
       passing.value.copy(other)

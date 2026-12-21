@@ -5,6 +5,7 @@ type Point = [x: number, z: number]
 
 export const quickDuration = 60
 export const legDuration = 300
+const morningStart = 8 * 3600 + 15 * 60
 const ramp = 12
 const doorSeconds = 2.4
 const cabinEdge = -1.52
@@ -98,6 +99,17 @@ export class Journey {
 
   get atLookout() {
     return this.phase === 'station' && this.origin === 'Männlichen' && this.x <= -26
+  }
+
+  get stationSeconds() {
+    return (morningStart + this.clock) % 86400
+  }
+
+  get photoPlace() {
+    if (this.atLookout) return 'Männlichen lookout'
+    if (this.phase === 'station' || this.phase === 'closing') return this.origin
+    if (this.phase === 'opening') return this.destination
+    return `${this.origin} → ${this.destination}`
   }
 
   cancelGuidedView() {

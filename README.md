@@ -6,6 +6,8 @@ A first-person travel experience for desktop browsers. **01 — First Lift** fol
 
 **Quick Ride** is the original one-minute stretch in midair. The other cabin passes at the halfway point in both modes.
 
+Look for the yellow-billed Alpine chough on Wengen's railing, walkers on the hillside paths, and birds circling over the valley. Wind moves the spruce crowns, meadow grasses and clouds. Pausing the ride also pauses the scenery; the system's reduced-motion setting stills these ambient movements.
+
 ## Run locally
 
 Use Node.js 22.12+ with npm and a desktop browser with hardware-accelerated WebGL 2.
@@ -33,7 +35,7 @@ Three.js draws the moving world locally. The full site is about 25 MB, including
 | Toggle the display / sound / full screen | H / M / F |
 | Show controls or return to the menu | ? or the keyboard icon |
 
-Open the thumbnail to browse photos from both legs and the stops, with location and elevation in the album. Choose **Save photo** to keep a PNG without the game controls. The album persists between rides in the same tab; reloading or closing the tab clears it. Nothing is uploaded.
+Open the thumbnail to see your album. Pick any frame in the filmstrip or use the left and right arrow keys. **Save photo** keeps the original PNG without game controls. **Save postcard** adds a paper border, a Fernweh postmark, the location, elevation and the time on the in-game station clock. The album persists between rides in the same tab; reloading or closing the tab clears it. Nothing is uploaded.
 
 ## Scenery and credits
 

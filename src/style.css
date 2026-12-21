@@ -268,13 +268,63 @@ dl div { border-top: 1px solid #fff2; min-height: 43px; display: flex; align-ite
 dd { margin: 0; color: #d5dcde; text-align: right; }
 dd kbd { margin-left: 4px; }
 dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block; }
-#photos { width: min(850px, 92vw); }
-#print { display: block; width: 100%; max-height: 52vh; object-fit: contain; margin: 22px auto; }
-.photo-actions { gap: 13px; font-size: 14px; }
-#photos small { margin-top: 12px; }
-#caption { font-variant-numeric: tabular-nums; }
+#photos {
+  --gutter: clamp(14px, 2vw, 25px);
+  width: min(960px, 95vw, max(650px, 114vh));
+  max-height: 96vh;
+  padding: 0;
+  background: #152023f7;
+}
+#photos::backdrop { background: #0814179e; backdrop-filter: blur(12px); }
+.album-bar, #album-title, #filmstrip, .photo-actions { display: flex; align-items: center; }
+.album-bar { padding: 16px var(--gutter); gap: 10px; }
+#album-title { font-size: 20px; letter-spacing: -.045em; gap: 10px; margin-right: auto; }
+#album-title .flag { width: 20px; height: 20px; margin: 0; }
+#album-title span:last-child {
+  color: #bec9c8;
+  font-size: 14px;
+  font-weight: 480;
+  letter-spacing: -.02em;
+  padding-left: 11px;
+  border-left: var(--line);
+}
+#photos .close { position: static; margin-left: 10px; }
+#photos .circle svg { width: 17px; }
+#count { font-size: 14px; font-variant-numeric: tabular-nums; text-align: center; min-width: 38px; }
 #previous svg { transform: rotate(180deg); }
-#download { margin-left: auto; height: 44px; font-size: 15px; }
+.paper { padding: 2px var(--gutter) 8px; display: flex; justify-content: center; }
+#print {
+  max-width: 100%;
+  max-height: max(135px, calc(95vh - 233px));
+  object-fit: contain;
+  box-shadow: 0 8px 26px #0004;
+  border-radius: 2px;
+}
+#caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#filmstrip {
+  gap: 8px;
+  padding: 9px var(--gutter) 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #fff4 transparent;
+}
+#filmstrip button {
+  flex: none;
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: 7px;
+  opacity: .68;
+}
+#filmstrip button:first-child { margin-left: auto; }
+#filmstrip button:last-child { margin-right: auto; }
+#filmstrip button:hover, #filmstrip button:focus-visible, #filmstrip button[aria-current] { opacity: 1; }
+#filmstrip button[aria-current] { border-color: #fcf9f0; }
+#filmstrip button:focus-visible { outline-offset: 1px; outline-width: 2px; }
+#filmstrip img { width: 69px; height: 46px; border-radius: 3px; }
+.photo-actions { border-top: 1px solid #ffffff21; gap: 10px; padding: 16px var(--gutter); }
+#photo-note { margin-right: auto; max-width: 32ch; font-size: 12px; }
+.photo-actions .pill { height: 42px; padding: 0 17px; font-size: 14px; gap: 8px; }
+.photo-actions svg { width: 18px; height: 18px; }
 @media (max-width: 880px) {
   #hint { bottom: 68px; }
 }
@@ -286,9 +336,19 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   .circle { width: 41px; height: 41px; }
   .length { padding-left: 10px; margin-left: 2px; font-size: 12px; }
   dialog { padding: 23px; }
-  .photo-actions { gap: 9px; }
-  #download { padding: 0 13px; font-size: 14px; }
   #camera-on kbd { display: none; }
+}
+@media (max-width: 620px) {
+  #photos { width: 95vw; border-radius: 16px; }
+  #album-title span:last-child { display: none; }
+  .album-bar { gap: 6px; padding-block: 12px; }
+  #album-title { font-size: 18px; gap: 7px; }
+  #photos .circle { width: 32px; height: 32px; }
+  #photos .close { margin-left: 4px; }
+  #print { max-height: max(125px, calc(95vh - 265px)); }
+  .photo-actions { flex-wrap: wrap; justify-content: center; padding-block: 12px; }
+  .photo-actions .pill { padding: 0 13px; font-size: 13px; }
+  #photo-note { order: 1; width: 100%; max-width: none; text-align: center; font-size: 11px; }
 }
 @media (max-width: 490px) {
   .location { font-size: 13px; }
@@ -310,12 +370,19 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   [data-state=riding] #album { bottom: max(44px, 6vh); }
 }
 @media (max-height: 490px) {
+  .album-bar, .photo-actions { padding-block: 7px; }
+  #filmstrip { padding-block: 4px; }
+  #filmstrip img { width: 48px; height: 32px; }
+  #print { max-height: max(108px, calc(95vh - 177px)); }
+  .photo-actions .pill { height: 36px; }
   #welcome, #finish { bottom: 27px; font-size: 59px; }
   .route { margin-top: 8px; font-size: 19px; }
   .buttons { margin-top: 18px; }
   .pace { margin-top: 9px; font-size: 12px; }
 }
 @media (max-width: 370px) {
+  #photos .pill { padding: 0 10px; }
+  #photos .pill svg { display: none; }
   :root { --edge: 14px; }
   .buttons .pill { font-size: 13px; padding: 0 13px; gap: 6px; }
   #quick svg, .instruments #altitude { display: none; }

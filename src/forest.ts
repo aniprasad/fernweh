@@ -220,6 +220,7 @@ export function forest(
   valley: THREE.Texture,
   atmosphere: string,
   relief: THREE.Texture,
+  time: THREE.IUniform<number>,
 ): THREE.Object3D {
   const raw = new Int16Array(buffer)
   if (!raw.length || raw.length % 4) throw new Error('Invalid Wengen forest data.')
@@ -320,6 +321,17 @@ export function forest(
     }
   }
 
+  // A tree's silhouette and horizontal boughs must move together. Sample
+  // passing gusts at the trunk, never at the corners of the foliage cards.
+  const wind = `
+    uniform float time;
+    vec2 bend(vec2 root, float aboveGround) {
+      float phase = dot(root, vec2(.104, -.026));
+      float gust = sin(phase + time*.67) + .48*sin(phase*.38 + time*.43);
+      float flutter = sin(time*1.69 + dot(root,vec2(.47,.73)));
+      return aboveGround * vec2(-.98,.21) * (.008*gust + .0028*flutter);
+    }
+  `
   const sharedShade = /* glsl */ `
     vec3 shadeFoliage(vec3 albedo, vec3 N, float hNorm, float rNorm, float vis, float sideDim) {
       float ao = mix(0.44, 0.96, smoothstep(0.0, 0.85, hNorm)) * mix(0.68, 1.0, smoothstep(0.0, 0.65, rNorm));
@@ -342,8 +354,9 @@ export function forest(
 
   const cards = new THREE.Mesh(cardGeo, new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { spruce: { value: spruce }, valley: { value: valley }, relief: { value: relief } },
+    uniforms: { spruce: { value: spruce }, valley: { value: valley }, relief: { value: relief }, time },
     vertexShader: /* glsl */ `
+      ${wind}
       attribute vec4 aTree, aCard;
       attribute vec3 aTint;
       uniform sampler2D valley;
@@ -357,6 +370,7 @@ export function forest(
           position.y * aTree.w,
           axis.y * (position.x * aCard.x) - axis.x * (aCard.w * position.y)
         );
+        world.xz += bend(aTree.xz, position.y * aTree.w);
         vCardXY = position.xy;
         vAxis = axis;
         vColFlip = aCard.z;
@@ -409,8 +423,9 @@ export function forest(
 
   const whorls = new THREE.Mesh(whorlGeo, new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { whorl: { value: createWhorlAtlas() }, valley: { value: valley }, relief: { value: relief } },
+    uniforms: { whorl: { value: createWhorlAtlas() }, valley: { value: valley }, relief: { value: relief }, time },
     vertexShader: /* glsl */ `
+      ${wind}
       attribute vec4 aBase, aShape, aCrown, aExtra;
       uniform sampler2D valley;
       varying vec3 world, vTint, vCrownDir;
@@ -420,6 +435,7 @@ export function forest(
         float c = cos(aShape.y), s = sin(aShape.y), v = floor(aShape.z + 0.5);
         vec2 rot = vec2(position.x * c - position.z * s, position.x * s + position.z * c);
         world = aBase.xyz + vec3(rot.x * aBase.w, position.y * aShape.x, rot.y * aBase.w);
+        world.xz += bend(aBase.xz, world.y - aCrown.x);
         vAtlasUv = vec2(mod(v, 2.0), floor(v * 0.5)) * 0.5 + uv * 0.5;
         vLocalXZ = position.xz;
         vYawCS = vec2(c, s);

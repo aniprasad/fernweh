@@ -160,7 +160,7 @@ export class Ride {
     this.passenger.setDoorOpening(trip.doors)
     if (this.stations) {
       this.stations.group.visible = !trip.quick
-      if (!trip.quick) this.stations.update(trip.clock, trip.fraction, sway)
+      if (!trip.quick) this.stations.update(trip, sway)
     }
 
     const nearStation = !trip.quick && Math.min(trip.fraction, 1 - trip.fraction) < .035
@@ -183,8 +183,12 @@ export class Ride {
     const image = document.createElement('canvas')
     image.width = this.canvas.width
     image.height = this.canvas.height
-    const ctx = image.getContext('2d')
+    const ctx = image.getContext('2d', { alpha: false })
     if (!ctx) throw new Error('Could not create the photo.')
+    // MSAA coverage at grass edges can leave fractional alpha in WebGL.
+    // Composite against the same ground as the player, not the postcard paper.
+    ctx.fillStyle = getComputedStyle(document.documentElement).backgroundColor
+    ctx.fillRect(0, 0, image.width, image.height)
     ctx.drawImage(this.canvas, 0, 0)
     ctx.font = `${Math.max(11, image.width / 135)}px sans-serif`
     ctx.textAlign = 'right'
@@ -192,9 +196,19 @@ export class Ride {
     ctx.shadowBlur = 3
     ctx.fillStyle = 'rgba(255,255,255,.85)'
     ctx.fillText('©swisstopo', image.width - 12, image.height - 12)
-    return new Promise<Blob>((resolve, reject) => image.toBlob(blob => {
+    // The filmstrip should not keep a decoded full-size bitmap for every shot.
+    const preview = document.createElement('canvas')
+    preview.width = 192
+    preview.height = 128
+    const small = preview.getContext('2d')
+    if (!small) throw new Error('Could not create the photo thumbnail.')
+    const scale = Math.max(preview.width / image.width, preview.height / image.height)
+    const w = image.width * scale, h = image.height * scale
+    small.drawImage(image, (preview.width - w) / 2, (preview.height - h) / 2, w, h)
+    const file = await new Promise<Blob>((resolve, reject) => image.toBlob(blob => {
       if (blob) resolve(blob)
       else reject(new Error('Could not encode the photo.'))
     }, 'image/png'))
+    return { file, thumbnail: preview.toDataURL('image/jpeg', .91) }
   }
 }
