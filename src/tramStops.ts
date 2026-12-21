@@ -1,0 +1,1601 @@
+import * as THREE from 'three'
+import { Architecture, loadSurfaces, sign, type Surfaces } from './architecture'
+import { routes } from './journey'
+import { trail } from './walkers'
+
+type Vec3 = [number, number, number]
+type Finish = THREE.Material | number
+
+const TAU = Math.PI * 2
+const FONT = 'Inter, "Helvetica Neue", Helvetica, Arial, sans-serif'
+
+const C = {
+  charcoal: 0x20252b,
+  curbDark: 0x3b4046,
+  safetyYellow: 0xe2b11e,
+  soil: 0x2f2923,
+  amber: 0xe39b24,
+  cladSilver: 0x9aa3ab,
+  whiteTrim: 0xeceae2,
+} as const
+
+function seeded(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 4294967296
+  }
+}
+
+function frame(cx: number, cy: number, cz: number, yaw = 0) {
+  const cos = Math.cos(yaw), sin = Math.sin(yaw)
+  return (lx: number, ly: number, lz: number): Vec3 => [
+    cx + lx * cos + lz * sin,
+    cy + ly,
+    cz - lx * sin + lz * cos,
+  ]
+}
+
+function makePalette(s: Surfaces) {
+  // NYC glazed ceramic subway-tile wall (running bond off-white with fine grout lines)
+  const tileWall = sign(256, 256, ctx => {
+    const rnd = seeded(957)
+    ctx.fillStyle = '#aba79e'
+    ctx.fillRect(0, 0, 256, 256)
+    const rows = 8, cols = 4, rh = 256 / rows, cw = 256 / cols
+    for (let r = 0; r < rows; r++) {
+      const shift = (r % 2) * (cw * 0.5)
+      for (let c = -1; c <= cols; c++) {
+        const x = c * cw + shift, y = r * rh
+        const tone = 224 + Math.floor((rnd() - 0.5) * 14)
+        ctx.fillStyle = `rgb(${tone},${tone - 2},${tone - 7})`
+        ctx.fillRect(x + 2, y + 2, cw - 4, rh - 4)
+        ctx.fillStyle = 'rgba(255,255,255,0.16)'
+        ctx.fillRect(x + 2, y + 2, cw - 4, 2)
+        ctx.fillStyle = 'rgba(40,44,48,0.08)'
+        ctx.fillRect(x + 2, y + rh - 4, cw - 4, 2)
+      }
+    }
+  }, { roughness: 0.30, metalness: 0.06, emissive: 0.0, castShadow: true })
+  if (tileWall.map) {
+    tileWall.map.wrapS = tileWall.map.wrapT = THREE.RepeatWrapping
+    tileWall.map.repeat.set(2, 2)
+    tileWall.bumpMap = tileWall.map
+    tileWall.bumpScale = 0.008
+  }
+
+  // Late-summer NYC urban ornamental grass & boxwood planter greenery (alpha cutout)
+  const urbanGrass = sign(384, 192, ctx => {
+    ctx.clearRect(0, 0, 384, 192)
+    const rnd = seeded(2026)
+    const leafCols = ['#243b24', '#2e4a2b', '#3a5931', '#476838', '#33522d']
+    for (let i = 0; i < 78; i++) {
+      const lx = 20 + rnd() * 344, ly = 96 + rnd() * 94
+      const rx = 12 + rnd() * 16, ry = 8 + rnd() * 12
+      ctx.save(); ctx.translate(lx, ly); ctx.rotate((rnd() - 0.5) * 1.4)
+      ctx.fillStyle = leafCols[i % leafCols.length]
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, TAU); ctx.fill()
+      ctx.restore()
+    }
+    for (let b = 0; b < 68; b++) {
+      const bx = 24 + rnd() * 336
+      const h = 88 + rnd() * 92
+      const lean = (rnd() - 0.5) * 86
+      const w = 1.6 + rnd() * 2.2
+      const grad = ctx.createLinearGradient(bx, 192, bx + lean, 192 - h)
+      grad.addColorStop(0, '#1f331c')
+      grad.addColorStop(0.6, rnd() > 0.45 ? '#4c6734' : '#5e763a')
+      grad.addColorStop(1, rnd() > 0.35 ? '#9c9558' : '#b7a96c')
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.moveTo(bx - w, 192)
+      ctx.quadraticCurveTo(bx + lean * 0.4 - w * 0.3, 192 - h * 0.55, bx + lean, 192 - h)
+      ctx.quadraticCurveTo(bx + lean * 0.4 + w * 0.3, 192 - h * 0.55, bx + w, 192)
+      ctx.closePath(); ctx.fill()
+    }
+    const golds = ['#d89c1e', '#e5b32a', '#c9881a']
+    for (let f = 0; f < 10; f++) {
+      const fx = 36 + f * 33 + (rnd() - 0.5) * 14, fy = 78 + rnd() * 58
+      ctx.fillStyle = golds[f % golds.length]
+      for (let p = 0; p < 7; p++) {
+        const a = (p / 7) * TAU
+        ctx.beginPath()
+        ctx.ellipse(fx + Math.cos(a) * 6.5, fy + Math.sin(a) * 6.5, 4.5, 2.3, a, 0, TAU)
+        ctx.fill()
+      }
+      ctx.fillStyle = '#3c2512'
+      ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, TAU); ctx.fill()
+    }
+  }, { roughness: 0.86, metalness: 0.0, emissive: 0.0, castShadow: true })
+  urbanGrass.side = THREE.DoubleSide
+
+  return {
+    s,
+    tileWall,
+    signalGreen: new THREE.MeshStandardMaterial({
+      color: 0x22b85c, emissive: new THREE.Color(0x1fd168), emissiveIntensity: 0.85, roughness: 0.24, metalness: 0.08,
+    }),
+    urbanGrass,
+  }
+}
+
+type Palette = ReturnType<typeof makePalette>
+
+function drawTramIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, sz: number) {
+  ctx.save()
+  ctx.strokeStyle = '#f4f3ee'
+  ctx.fillStyle = '#f4f3ee'
+  ctx.lineWidth = Math.max(2.5, sz * 0.075)
+  ctx.lineCap = 'round'
+  // Track cable + vertical hanger
+  ctx.beginPath()
+  ctx.moveTo(cx - sz * 0.48, cy - sz * 0.42)
+  ctx.lineTo(cx + sz * 0.48, cy - sz * 0.30)
+  ctx.moveTo(cx, cy - sz * 0.36)
+  ctx.lineTo(cx, cy - sz * 0.08)
+  ctx.stroke()
+  // Simple original aerial cabin silhouette
+  const w = sz * 0.74, h = sz * 0.48
+  ctx.beginPath()
+  ctx.roundRect(cx - w / 2, cy - sz * 0.08, w, h, sz * 0.08)
+  ctx.fill()
+  ctx.fillStyle = '#171a1e'
+  ctx.fillRect(cx - w * 0.38, cy - sz * 0.01, w * 0.22, h * 0.46)
+  ctx.fillRect(cx - w * 0.11, cy - sz * 0.01, w * 0.22, h * 0.46)
+  ctx.fillRect(cx + w * 0.16, cy - sz * 0.01, w * 0.22, h * 0.46)
+  ctx.fillStyle = '#c62a24'
+  ctx.fillRect(cx - w * 0.46, cy + h * 0.62, w * 0.92, h * 0.16)
+  ctx.restore()
+}
+
+function drawArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, dir: 'down' | 'up' | 'left' | 'right', col: string) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  const rot = dir === 'down' ? 0 : dir === 'up' ? Math.PI : dir === 'left' ? Math.PI / 2 : -Math.PI / 2
+  ctx.rotate(rot)
+  ctx.fillStyle = col
+  const sw = r * 0.44
+  ctx.beginPath()
+  ctx.moveTo(-sw / 2, -r)
+  ctx.lineTo(sw / 2, -r)
+  ctx.lineTo(sw / 2, r * 0.06)
+  ctx.lineTo(r * 0.88, r * 0.06)
+  ctx.lineTo(0, r)
+  ctx.lineTo(-r * 0.88, r * 0.06)
+  ctx.lineTo(-sw / 2, r * 0.06)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+function makeSigns() {
+  const txt = (
+    ctx: CanvasRenderingContext2D,
+    s: string,
+    x: number,
+    y: number,
+    spec: string,
+    col: string,
+    align: CanvasTextAlign = 'left',
+  ) => {
+    ctx.fillStyle = col
+    ctx.font = `${spec} ${FONT}`
+    ctx.textAlign = align
+    ctx.fillText(s, x, y)
+  }
+
+  const paintPanelBg = (ctx: CanvasRenderingContext2D, w: number, h: number, accentBottom = true) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h)
+    g.addColorStop(0, '#1e2228')
+    g.addColorStop(1, '#14181d')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#f4f3ee'
+    ctx.fillRect(0, 12, w, 4)
+    if (accentBottom) {
+      ctx.fillStyle = '#c62a24'
+      ctx.fillRect(0, h - 12, w, 12)
+    }
+    ctx.strokeStyle = 'rgba(235,238,242,0.16)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(6, 6, w - 12, h - 12)
+  }
+
+  const manhattanFascia = sign(1024, 192, ctx => {
+    paintPanelBg(ctx, 1024, 192, true)
+    ctx.fillStyle = '#232930'; ctx.fillRect(30, 38, 102, 102)
+    ctx.strokeStyle = '#c62a24'; ctx.lineWidth = 4; ctx.strokeRect(30, 38, 102, 102)
+    drawTramIcon(ctx, 81, 89, 82)
+    txt(ctx, 'ROOSEVELT ISLAND TRAMWAY', 156, 88, '700 40px', '#f5f4ef')
+    txt(ctx, 'SECOND AVENUE  ·  E 59–60 ST  ·  TRAMWAY PLAZA', 158, 134, '500 22px', '#bcc4cc')
+    ctx.fillStyle = 'rgba(244,243,238,0.22)'; ctx.fillRect(796, 40, 2, 104)
+    txt(ctx, 'BOARDING', 990, 88, '700 28px', '#f5f4ef', 'right')
+    txt(ctx, 'EAST RIVER', 990, 130, '500 21px', '#9ea8b2', 'right')
+  }, { roughness: 0.34, metalness: 0.14, emissive: 0.24 })
+
+  const manhattanBoardingGantry = sign(1024, 176, ctx => {
+    paintPanelBg(ctx, 1024, 176, false)
+    ctx.fillStyle = '#22b85c'; ctx.fillRect(0, 0, 18, 176)
+    txt(ctx, 'TO ROOSEVELT ISLAND', 46, 80, '700 46px', '#f5f4ef')
+    txt(ctx, 'CABIN 1  ·  BOARDING  ·  ALL PASSENGERS', 48, 128, '500 24px', '#bcc4cc')
+    ctx.fillStyle = '#1f2b26'; ctx.fillRect(854, 30, 132, 116)
+    drawArrow(ctx, 920, 88, 42, 'down', '#28c766')
+  }, { roughness: 0.26, metalness: 0.10, emissive: 0.38 })
+
+  const manhattanExitGantry = sign(1024, 176, ctx => {
+    paintPanelBg(ctx, 1024, 176, false)
+    ctx.fillStyle = '#f4f3ee'; ctx.fillRect(0, 0, 18, 176)
+    txt(ctx, 'EXIT  ·  SECOND AVENUE', 46, 80, '700 46px', '#f5f4ef')
+    txt(ctx, 'E 59TH ST  ·  E 60TH ST  ·  MANHATTAN', 48, 128, '500 24px', '#bcc4cc')
+    drawArrow(ctx, 920, 88, 42, 'down', '#f5f4ef')
+  }, { roughness: 0.26, metalness: 0.10, emissive: 0.36 })
+
+  const manhattanDockWall = sign(1024, 192, ctx => {
+    paintPanelBg(ctx, 1024, 192, true)
+    drawTramIcon(ctx, 84, 96, 86)
+    txt(ctx, 'MANHATTAN', 156, 104, '700 62px', '#f5f4ef')
+    txt(ctx, 'SECOND AVENUE  ·  EAST 59–60 STREET', 158, 148, '500 23px', '#b8c0c8')
+    txt(ctx, 'BERTH', 986, 88, '600 24px', '#9fa8b2', 'right')
+    txt(ctx, 'TRAMWAY PLAZA', 986, 130, '600 24px', '#f5f4ef', 'right')
+  }, { roughness: 0.32, metalness: 0.12, emissive: 0.30 })
+
+  const routeBoard = sign(512, 640, ctx => {
+    ctx.fillStyle = '#181c21'; ctx.fillRect(0, 0, 512, 640)
+    ctx.fillStyle = '#f4f3ee'; ctx.fillRect(24, 24, 464, 4)
+    ctx.fillStyle = '#c62a24'; ctx.fillRect(24, 108, 464, 4)
+    drawTramIcon(ctx, 64, 68, 56)
+    txt(ctx, 'EAST RIVER TRAMWAY', 112, 66, '700 28px', '#f5f4ef')
+    txt(ctx, 'MANHATTAN  ↔  ROOSEVELT ISLAND', 112, 94, '500 17px', '#aeb7c0')
+
+    // Elevation profile across East River & Queensboro Bridge
+    ctx.fillStyle = '#222931'; ctx.fillRect(24, 128, 464, 192)
+    ctx.fillStyle = '#1f4158'; ctx.fillRect(154, 286, 212, 34)
+    // Stylized Queensboro Bridge trusses silhouette in background
+    ctx.strokeStyle = 'rgba(180,192,204,0.34)'; ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(46, 266); ctx.lineTo(466, 266)
+    ctx.moveTo(156, 294); ctx.lineTo(156, 210); ctx.lineTo(256, 250); ctx.lineTo(364, 210); ctx.lineTo(364, 294)
+    ctx.stroke()
+    // Tramway cable arc
+    ctx.strokeStyle = '#d9322c'; ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.moveTo(64, 224); ctx.quadraticCurveTo(230, 148, 444, 256)
+    ctx.stroke()
+    for (const [nx, ny] of [[64, 224], [444, 256]]) {
+      ctx.fillStyle = '#f5f4ef'; ctx.beginPath(); ctx.arc(nx, ny, 6.5, 0, TAU); ctx.fill()
+    }
+    txt(ctx, '2ND AVE', 44, 206, '700 18px', '#f5f4ef')
+    txt(ctx, 'EAST RIVER', 260, 309, '600 15px', '#9bc3dc', 'center')
+    txt(ctx, 'ROOSEVELT', 474, 232, '700 17px', '#f5f4ef', 'right')
+    txt(ctx, 'ISLAND', 474, 250, '700 17px', '#f5f4ef', 'right')
+
+    const rows: [string, string][] = [
+      ['SPAN LENGTH', '957 m  (3,140 ft)'],
+      ['SUPPORT TOWERS', '3'],
+      ['CROSSING TIME', '3 min'],
+      ['LANDMARK', 'Queensboro Bridge'],
+      ['ISLAND EXIT', 'Main Street'],
+      ['MANHATTAN EXIT', '2nd Ave & E 59–60 St'],
+    ]
+    rows.forEach(([k, v], i) => {
+      const y = 368 + i * 42
+      txt(ctx, k, 32, y, '600 16px', '#98a3ad')
+      txt(ctx, v, 480, y, '600 18px', '#f5f4ef', 'right')
+      ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fillRect(32, y + 12, 448, 1.5)
+    })
+  }, { roughness: 0.28, metalness: 0.12, emissive: 0.28 })
+
+  const gateReader = sign(192, 256, ctx => {
+    ctx.fillStyle = '#15191e'; ctx.fillRect(0, 0, 192, 256)
+    ctx.strokeStyle = '#404852'; ctx.lineWidth = 4; ctx.strokeRect(8, 8, 176, 240)
+    drawArrow(ctx, 96, 78, 36, 'down', '#28c766')
+    ctx.strokeStyle = '#dce2e8'; ctx.lineWidth = 3.5
+    for (const r of [14, 24, 34]) {
+      ctx.beginPath(); ctx.arc(96, 154, r, -Math.PI * 0.78, -Math.PI * 0.22); ctx.stroke()
+    }
+    txt(ctx, 'TAP & GO', 96, 194, '700 24px', '#f5f4ef', 'center')
+    txt(ctx, 'FARE GATE', 96, 224, '500 17px', '#9ca6b0', 'center')
+  }, { roughness: 0.24, metalness: 0.12, emissive: 0.36 })
+
+  const kioskScreen = sign(256, 384, ctx => {
+    ctx.fillStyle = '#161b22'; ctx.fillRect(0, 0, 256, 384)
+    ctx.fillStyle = '#c62a24'; ctx.fillRect(0, 0, 256, 56)
+    txt(ctx, 'TRAMWAY FARE', 128, 37, '700 23px', '#f5f4ef', 'center')
+    const btns = ['SINGLE RIDE', 'ROUND TRIP', 'ADD VALUE', 'INFO & HOURS']
+    btns.forEach((label, i) => {
+      const y = 84 + i * 62
+      ctx.fillStyle = i === 0 ? '#244b3c' : '#252c35'
+      ctx.fillRect(22, y, 212, 48)
+      ctx.strokeStyle = i === 0 ? '#28c766' : '#4a5562'; ctx.lineWidth = 2; ctx.strokeRect(22, y, 212, 48)
+      txt(ctx, label, 128, y + 31, '600 19px', '#f5f4ef', 'center')
+    })
+    txt(ctx, 'TAP AT GATE TO BOARD', 128, 356, '500 15px', '#9aa5b0', 'center')
+  }, { roughness: 0.22, metalness: 0.10, emissive: 0.42 })
+
+  const stairsSign = sign(640, 144, ctx => {
+    paintPanelBg(ctx, 640, 144, false)
+    txt(ctx, 'EXIT  ·  SECOND AVENUE', 32, 66, '700 34px', '#f5f4ef')
+    txt(ctx, 'STAIRS TO E 59–60 ST', 34, 108, '500 22px', '#bcc4cc')
+    drawArrow(ctx, 568, 72, 34, 'down', '#f5f4ef')
+  }, { roughness: 0.28, metalness: 0.12, emissive: 0.34 })
+
+  const elevatorSign = sign(640, 144, ctx => {
+    paintPanelBg(ctx, 640, 144, false)
+    ctx.strokeStyle = '#f5f4ef'; ctx.lineWidth = 4; ctx.strokeRect(34, 38, 68, 68)
+    drawArrow(ctx, 56, 72, 16, 'up', '#f5f4ef')
+    drawArrow(ctx, 80, 72, 16, 'down', '#f5f4ef')
+    txt(ctx, 'ELEVATOR', 128, 68, '700 36px', '#f5f4ef')
+    txt(ctx, 'STREET LEVEL  ·  2ND AVE', 130, 108, '500 22px', '#bcc4cc')
+  }, { roughness: 0.28, metalness: 0.12, emissive: 0.34 })
+
+  const clockFace = sign(256, 256, ctx => {
+    ctx.clearRect(0, 0, 256, 256)
+    ctx.fillStyle = '#20262d'; ctx.beginPath(); ctx.arc(128, 128, 124, 0, TAU); ctx.fill()
+    ctx.strokeStyle = '#b9c2ca'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(128, 128, 118, 0, TAU); ctx.stroke()
+    const dial = ctx.createRadialGradient(118, 112, 16, 128, 128, 112)
+    dial.addColorStop(0, '#222830'); dial.addColorStop(1, '#14181d')
+    ctx.fillStyle = dial; ctx.beginPath(); ctx.arc(128, 128, 112, 0, TAU); ctx.fill()
+    for (let i = 0; i < 60; i++) {
+      const major = i % 5 === 0
+      ctx.save(); ctx.translate(128, 128); ctx.rotate((i / 60) * TAU)
+      ctx.fillStyle = major ? '#f4f3ee' : '#7f8892'
+      ctx.fillRect(major ? -4 : -1.5, -104, major ? 8 : 3, major ? 22 : 9)
+      ctx.restore()
+    }
+    ctx.fillStyle = '#f4f3ee'; ctx.beginPath(); ctx.arc(128, 128, 6, 0, TAU); ctx.fill()
+  }, { roughness: 0.22, metalness: 0.18, emissive: 0.30 })
+
+  const islandExitTransom = sign(1024, 176, ctx => {
+    paintPanelBg(ctx, 1024, 176, false)
+    ctx.fillStyle = '#f4f3ee'; ctx.fillRect(0, 0, 18, 176)
+    txt(ctx, 'ROOSEVELT ISLAND', 46, 80, '700 48px', '#f5f4ef')
+    txt(ctx, 'EXIT  ·  TRAMWAY PLAZA  ·  RIVERFRONT VIEW', 48, 128, '500 24px', '#bcc4cc')
+    drawArrow(ctx, 920, 88, 42, 'down', '#f5f4ef')
+  }, { roughness: 0.26, metalness: 0.10, emissive: 0.36 })
+
+  const islandCityBoundTransom = sign(1024, 176, ctx => {
+    paintPanelBg(ctx, 1024, 176, false)
+    ctx.fillStyle = '#c62a24'; ctx.fillRect(0, 0, 18, 176)
+    txt(ctx, 'CITY-BOUND  ·  MANHATTAN', 46, 80, '700 44px', '#f5f4ef')
+    txt(ctx, 'SECOND AVENUE  ·  CABIN 1 BOARDING', 48, 128, '500 24px', '#bcc4cc')
+    ctx.fillStyle = '#1f2b26'; ctx.fillRect(854, 30, 132, 116)
+    drawArrow(ctx, 920, 88, 42, 'down', '#28c766')
+  }, { roughness: 0.26, metalness: 0.10, emissive: 0.38 })
+
+  const islandBrowFascia = sign(1024, 176, ctx => {
+    paintPanelBg(ctx, 1024, 176, true)
+    drawTramIcon(ctx, 84, 88, 82)
+    txt(ctx, 'ROOSEVELT ISLAND', 154, 96, '700 54px', '#f5f4ef')
+    txt(ctx, 'AERIAL TRAMWAY  ·  EAST RIVER', 156, 138, '500 22px', '#bcc4cc')
+    ctx.fillStyle = 'rgba(244,243,238,0.22)'; ctx.fillRect(772, 34, 2, 104)
+    txt(ctx, 'CITY-BOUND', 990, 84, '700 28px', '#f5f4ef', 'right')
+    txt(ctx, 'MANHATTAN', 990, 126, '500 22px', '#9ea8b2', 'right')
+  }, { roughness: 0.34, metalness: 0.14, emissive: 0.24 })
+
+  const islandDockWall = sign(1024, 192, ctx => {
+    paintPanelBg(ctx, 1024, 192, true)
+    drawTramIcon(ctx, 84, 96, 86)
+    txt(ctx, 'ROOSEVELT ISLAND', 156, 104, '700 56px', '#f5f4ef')
+    txt(ctx, 'TRAMWAY PLAZA  ·  MAIN STREET  ·  EAST RIVER', 158, 148, '500 22px', '#b8c0c8')
+  }, { roughness: 0.32, metalness: 0.12, emissive: 0.30 })
+
+  const islandSkylinePlaque = sign(1024, 280, ctx => {
+    const bg = ctx.createLinearGradient(0, 0, 0, 280)
+    bg.addColorStop(0, '#20262c'); bg.addColorStop(1, '#161b20')
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, 1024, 280)
+    ctx.strokeStyle = '#c5b07c'; ctx.lineWidth = 4; ctx.strokeRect(10, 10, 1004, 260)
+    ctx.strokeStyle = 'rgba(197,176,124,0.34)'; ctx.lineWidth = 1.5; ctx.strokeRect(18, 18, 988, 244)
+
+    // Stylized East River & Midtown skyline silhouette from Roosevelt Island looking West (-Z)
+    ctx.fillStyle = '#2d3740'
+    const blocks: [number, number, number, number][] = [
+      [42, 134, 48, 76], [96, 146, 36, 64], [148, 108, 42, 102], [206, 128, 38, 82],
+      [260, 118, 44, 92], [322, 86, 34, 124], [364, 122, 48, 88], [428, 96, 52, 114],
+      [492, 114, 44, 96], [552, 102, 54, 108], [620, 124, 58, 86], [692, 134, 52, 76],
+      [758, 126, 60, 84], [834, 138, 56, 72], [904, 144, 72, 66],
+    ]
+    for (const [bx, by, bw, bh] of blocks) ctx.fillRect(bx, by, bw, bh)
+    // Chrysler-style stepped spire around x=339
+    ctx.beginPath(); ctx.moveTo(339, 54); ctx.lineTo(351, 86); ctx.lineTo(327, 86); ctx.closePath(); ctx.fill()
+    // Queensboro Bridge double cantilever span on the south (-X = left)
+    ctx.strokeStyle = '#d9c58e'; ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(34, 168); ctx.lineTo(256, 168)
+    ctx.moveTo(76, 210); ctx.lineTo(76, 118); ctx.lineTo(136, 152); ctx.lineTo(196, 118); ctx.lineTo(196, 210)
+    ctx.stroke()
+    ctx.fillStyle = '#c5b07c'; ctx.fillRect(34, 208, 956, 2)
+
+    const landmarks: [number, number, string][] = [
+      [136, 116, 'QUEENSBORO BRIDGE'],
+      [339, 56, 'MIDTOWN EAST'],
+      [520, 98, 'SUTTON PLACE'],
+      [718, 124, 'SECOND AVE TERMINAL'],
+      [918, 136, 'UPPER EAST SIDE'],
+    ]
+    for (const [lx, ly, label] of landmarks) {
+      ctx.strokeStyle = 'rgba(217,197,142,0.55)'; ctx.lineWidth = 1.6
+      ctx.beginPath(); ctx.moveTo(lx, ly - 4); ctx.lineTo(lx, 48); ctx.stroke()
+      ctx.fillStyle = '#e5d4a2'; ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, TAU); ctx.fill()
+      txt(ctx, label, lx, 38, '700 18px', '#f5f2e8', 'center')
+    }
+    txt(ctx, 'EAST RIVER OVERLOOK  ·  ROOSEVELT ISLAND', 36, 246, '600 19px', '#b8c0c8')
+    txt(ctx, 'S   ·   SW   ·   W   ·   NW', 988, 246, '600 19px', '#e5d4a2', 'right')
+  }, { roughness: 0.40, metalness: 0.24, emissive: 0.18 })
+
+  const islandPlazaBlade = sign(512, 256, ctx => {
+    paintPanelBg(ctx, 512, 256, true)
+    const rows: [string, 'up' | 'right' | 'left', string][] = [
+      ['CITY-BOUND TRAM', 'up', '#28c766'],
+      ['MAIN STREET · SUBWAY', 'right', '#f5f4ef'],
+      ['RIVERFRONT PROMENADE', 'left', '#f5f4ef'],
+    ]
+    rows.forEach(([label, dir, col], i) => {
+      const cy = 62 + i * 68
+      drawArrow(ctx, 52, cy, 18, dir, col)
+      txt(ctx, label, 92, cy + 9, '700 26px', '#f5f4ef')
+      if (i < 2) {
+        ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(30, cy + 34, 452, 2)
+      }
+    })
+  }, { roughness: 0.30, metalness: 0.12, emissive: 0.30 })
+
+  return {
+    manhattanFascia,
+    manhattanBoardingGantry,
+    manhattanExitGantry,
+    manhattanDockWall,
+    routeBoard,
+    gateReader,
+    kioskScreen,
+    stairsSign,
+    elevatorSign,
+    clockFace,
+    islandExitTransom,
+    islandCityBoundTransom,
+    islandBrowFascia,
+    islandDockWall,
+    islandSkylinePlaque,
+    islandPlazaBlade,
+  }
+}
+
+type Signs = ReturnType<typeof makeSigns>
+
+interface ClockRig {
+  hands: THREE.Group[]
+}
+
+/** Collects ornamental grass tuft cards into one merged BufferGeometry for subtle East River breeze sway. */
+class GrassSwayer {
+  private readonly positions: number[] = []
+  private readonly uvs: number[] = []
+  private readonly indices: number[] = []
+  private readonly swayWeight: number[] = []
+  private readonly phases: number[] = []
+
+  addBed(cx: number, baseY: number, cz: number, lenX: number, lenZ: number, height: number, count: number, seed: number) {
+    const rnd = seeded(seed)
+    for (let i = 0; i < count; i++) {
+      const px = cx + (rnd() - 0.5) * lenX
+      const pz = cz + (rnd() - 0.5) * lenZ
+      const h = height * (0.78 + rnd() * 0.42)
+      const w = h * (1.25 + rnd() * 0.45)
+      const baseYaw = rnd() * Math.PI
+      const phase = px * 0.35 + pz * 0.41 + rnd() * TAU
+      for (let k = 0; k < 2; k++) {
+        const a = baseYaw + k * (Math.PI * 0.5)
+        const dx = Math.cos(a) * w * 0.5
+        const dz = Math.sin(a) * w * 0.5
+        const v = this.positions.length / 3
+        this.positions.push(
+          px - dx, baseY, pz - dz,
+          px + dx, baseY, pz + dz,
+          px - dx, baseY + h, pz - dz,
+          px + dx, baseY + h, pz + dz,
+        )
+        this.uvs.push(0, 0, 1, 0, 0, 1, 1, 1)
+        this.swayWeight.push(0, 0, h, h)
+        this.phases.push(phase, phase, phase, phase)
+        this.indices.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
+      }
+    }
+  }
+
+  finish(mat: THREE.Material) {
+    const geo = new THREE.BufferGeometry()
+    const base = new Float32Array(this.positions)
+    const attr = new THREE.Float32BufferAttribute(new Float32Array(base), 3)
+    attr.setUsage(THREE.DynamicDrawUsage)
+    geo.setAttribute('position', attr)
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2))
+    geo.setIndex(this.indices)
+    geo.computeVertexNormals()
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    const weights = this.swayWeight
+    const phases = this.phases
+    return {
+      mesh,
+      update(seconds: number) {
+        if (seconds === 0) {
+          for (let i = 0; i < weights.length; i++) {
+            attr.setXYZ(i, base[i * 3], base[i * 3 + 1], base[i * 3 + 2])
+          }
+          attr.needsUpdate = true
+          return
+        }
+        for (let i = 0; i < weights.length; i++) {
+          const w = weights[i]
+          if (w === 0) continue
+          const ph = phases[i]
+          const gust = w * (0.045 * Math.sin(seconds * 1.45 + ph) + 0.018 * Math.sin(seconds * 3.1 + ph * 1.7))
+          attr.setXYZ(i, base[i * 3] + gust * 0.45, base[i * 3 + 1], base[i * 3 + 2] + gust)
+        }
+        attr.needsUpdate = true
+      },
+    }
+  }
+}
+
+function addSignPanel(
+  kit: Architecture,
+  p: Palette,
+  front: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  depth: number,
+  yaw: number,
+  back?: THREE.Material,
+) {
+  const nx = Math.sin(yaw)
+  const nz = Math.cos(yaw)
+  kit.box(p.s.steel, x, y, z, w + 0.08, h + 0.08, depth, 0, yaw)
+  kit.box(p.s.metal, x, y + h * 0.5 + 0.048, z, w + 0.12, 0.022, depth + 0.03, 0, yaw)
+  const offset = depth * 0.5 + 0.008
+  kit.panel(front, x + nx * offset, y, z + nz * offset, w, h, yaw)
+  if (back) {
+    kit.panel(back, x - nx * offset, y, z - nz * offset, w, h, yaw + Math.PI)
+  }
+}
+
+function addClock(kit: Architecture, p: Palette, dial: THREE.Material, x: number, y: number, z: number): ClockRig {
+  // Mounted facing -X so clockwise hand rotation is +X around dial center.
+  kit.rod(p.s.steel, [x + 0.18, y, z], [x + 0.01, y, z], 0.40, 24)
+  kit.rod(p.s.metal, [x + 0.02, y, z], [x - 0.008, y, z], 0.386, 24)
+  kit.panel(dial, x - 0.012, y, z, 0.74, 0.74, -Math.PI / 2)
+  const hands = [0, 1, 2].map(i => {
+    const hand = new Architecture()
+    const length = [0.18, 0.27, 0.29][i]
+    const width = [0.030, 0.020, 0.009][i]
+    const mat: Finish = i === 2 ? p.s.red : C.whiteTrim
+    hand.box(mat, 0, (length - 0.04) * 0.5, 0, 0.005, length + 0.04, width)
+    if (i === 2) hand.rod(p.s.red, [-0.003, length * 0.78, 0], [0.003, length * 0.78, 0], 0.022, 10)
+    const mesh = hand.finish()
+    mesh.position.set(x - 0.020 - i * 0.007, y, z)
+    return mesh
+  })
+  return { hands }
+}
+
+function updateClock(rig: ClockRig, totalSeconds: number) {
+  rig.hands[0].rotation.x = (totalSeconds / 43200) * TAU
+  rig.hands[1].rotation.x = (totalSeconds / 3600) * TAU
+  rig.hands[2].rotation.x = (totalSeconds / 60) * TAU
+}
+
+function addUrbanBench(kit: Architecture, p: Palette, x: number, y: number, z: number, len: number, yaw = 0) {
+  const pt = frame(x, y, z, yaw)
+  kit.contactPad(...pt(0, 0.005, -0.02), len + 0.24, 0.74, yaw)
+  for (const sx of [-len * 0.38, 0, len * 0.38]) {
+    if (len < 1.9 && sx === 0) continue
+    kit.box(p.s.steel, ...pt(sx, 0.014, 0), 0.12, 0.028, 0.48, 0, yaw)
+    kit.box(p.s.steel, ...pt(sx, 0.22, -0.16), 0.05, 0.42, 0.07, 0, yaw)
+    kit.box(p.s.steel, ...pt(sx, 0.22, 0.16), 0.05, 0.42, 0.07, 0, yaw)
+    kit.box(p.s.steel, ...pt(sx, 0.41, 0), 0.055, 0.048, 0.44, 0, yaw)
+    kit.box(p.s.steel, ...pt(sx, 0.64, -0.195), 0.048, 0.45, 0.052, -0.16, yaw)
+  }
+  for (const sz of [-0.145, 0, 0.145]) {
+    kit.box(p.s.timber, ...pt(0, 0.455, sz), len, 0.046, 0.11, 0, yaw)
+  }
+  for (const [sy, sz] of [[0.67, -0.21], [0.82, -0.235]]) {
+    kit.box(p.s.timber, ...pt(0, sy, sz), len, 0.10, 0.04, -0.16, yaw)
+  }
+}
+
+function addPlanter(
+  kit: Architecture,
+  p: Palette,
+  grass: GrassSwayer,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  d: number,
+  h: number,
+  seed: number,
+) {
+  kit.contactPad(x, y + 0.005, z, w + 0.28, d + 0.28)
+  kit.box(p.s.concrete, x, y + h * 0.5, z, w, h, d)
+  kit.box(p.s.steel, x, y + h - 0.015, z, w + 0.03, 0.03, d + 0.03)
+  kit.box(p.s.stone, x, y + h + 0.03, z, w + 0.09, 0.06, d + 0.09)
+  kit.box(C.soil, x, y + h - 0.01, z, w - 0.14, 0.06, d - 0.14)
+  grass.addBed(x, y + h + 0.01, z, Math.max(0.25, w - 0.34), Math.max(0.20, d - 0.24), 0.46, Math.max(6, Math.round(w * d * 8)), seed)
+}
+
+function addGlassCableRail(
+  kit: Architecture,
+  p: Palette,
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  height = 1.06,
+  stepLights = true,
+  woodTop = false,
+  startPost = true,
+  endPost = true,
+) {
+  const dx = x2 - x1
+  const dz = z2 - z1
+  const len = Math.hypot(dx, dz)
+  const yaw = Math.atan2(-dz, dx)
+  const mx = (x1 + x2) * 0.5
+  const mz = (z1 + z2) * 0.5
+
+  // Low perimeter toe curb + laminated glass + stainless tension cable + top handrail
+  kit.box(p.s.steel, mx, 0.065, mz, len + 0.04, 0.13, 0.07, 0, yaw)
+  kit.box(woodTop ? p.s.timber : p.s.metal, mx, height, mz, len + 0.06, 0.044, 0.076, 0, yaw)
+  kit.box(p.s.steel, mx, height - 0.036, mz, len + 0.04, 0.024, 0.038, 0, yaw)
+  kit.rod(p.s.metal, [x1, height - 0.14, z1], [x2, height - 0.14, z2], 0.008, 6)
+  kit.panel(p.s.glass, mx, 0.13 + (height - 0.28) * 0.5, mz, Math.max(0.1, len - 0.08), height - 0.28, yaw)
+
+  const bays = Math.max(1, Math.round(len / 2.1))
+  for (let i = 0; i <= bays; i++) {
+    if (i === 0 && !startPost) continue
+    if (i === bays && !endPost) continue
+    const t = i / bays
+    const px = x1 + dx * t
+    const pz = z1 + dz * t
+    kit.box(p.s.steel, px, 0.015, pz, 0.11, 0.03, 0.12, 0, yaw)
+    kit.box(p.s.steel, px, height * 0.5, pz, 0.052, height, 0.072, 0, yaw)
+    for (const cy of [0.26, height - 0.24]) {
+      kit.box(p.s.metal, px, cy, pz, 0.072, 0.042, 0.048, 0, yaw)
+    }
+    if (stepLights && i < bays && i % 2 === 0) {
+      const lx = x1 + dx * ((i + 0.5) / bays)
+      const lz = z1 + dz * ((i + 0.5) / bays)
+      kit.box(p.s.steel, lx, 0.085, lz, 0.34, 0.042, 0.082, 0, yaw)
+      kit.box(p.s.light, lx, 0.080, lz, 0.26, 0.018, 0.086, 0, yaw)
+    }
+  }
+}
+
+function addPlatformEdge(kit: Architecture, p: Palette, zMin: number, zMax: number) {
+  const len = zMax - zMin
+  const midZ = (zMin + zMax) * 0.5
+  // Flush stainless edge nosing at x=-1.96, ADA tactile yellow strip at x=-2.14, flat doorway crossing mat
+  kit.box(p.s.metal, -1.98, 0.002, midZ, 0.045, 0.006, len)
+  kit.box(C.charcoal, -2.03, 0.002, midZ, 0.055, 0.006, len)
+  kit.box(C.safetyYellow, -2.14, 0.003, midZ, 0.16, 0.006, len - 0.08)
+  kit.box(C.charcoal, -2.24, 0.003, midZ, 0.03, 0.006, len - 0.08)
+  kit.box(C.charcoal, -2.08, 0.004, 0, 0.24, 0.008, 2.16)
+  for (let mz = -0.9; mz <= 0.91; mz += 0.30) {
+    kit.box(C.safetyYellow, -2.06, 0.0085, mz, 0.16, 0.004, 0.07)
+  }
+
+  // Guardrails strictly at x=-2.02 leaving z=[-1.18, +1.18] completely open (required >= +-1.10)
+  const addSegment = (z0: number, z1: number) => {
+    const segLen = z1 - z0
+    const cz = (z0 + z1) * 0.5
+    kit.rod(p.s.metal, [-2.02, 1.06, z0], [-2.02, 1.06, z1], 0.025, 10)
+    kit.rod(p.s.metal, [-2.02, 0.16, z0], [-2.02, 0.16, z1], 0.016, 8)
+    kit.panel(p.s.glass, -2.02, 0.58, cz, segLen - 0.08, 0.80, -Math.PI / 2)
+    const count = Math.max(2, Math.round(segLen / 1.05) + 1)
+    for (let i = 0; i < count; i++) {
+      const pz = z0 + (i / (count - 1)) * segLen
+      kit.rod(p.s.steel, [-2.02, 0, pz], [-2.02, 0.042, pz], 0.060, 8)
+      kit.rod(p.s.metal, [-2.02, 0, pz], [-2.02, 1.06, pz], 0.022, 8)
+      for (const cy of [0.26, 0.88]) kit.box(p.s.metal, -2.02, cy, pz, 0.056, 0.044, 0.064)
+    }
+  }
+  addSegment(zMin + 0.12, -1.18)
+  addSegment(1.18, zMax - 0.12)
+  for (const ez of [-1.18, 1.18]) {
+    kit.rod(p.s.red, [-2.02, 0.74, ez], [-2.02, 0.98, ez], 0.029, 10)
+  }
+}
+
+function addFareGateBank(
+  kit: Architecture,
+  p: Palette,
+  signs: Signs,
+  gateX: number,
+  frontSign: THREE.Material,
+  backSign: THREE.Material,
+  consoleZs: number[],
+  wallHalfZ: number,
+  ceilingY: number,
+) {
+  // Center aisle |z| <= 1.59 is strictly unobstructed (required |z| <= 1.15 with camera margin).
+  for (const gz of consoleZs) {
+    const isCenterEdge = Math.abs(Math.abs(gz) - 1.72) < 0.05
+    kit.contactPad(gateX, 0.005, gz, 1.58, 0.50)
+    kit.box(p.s.steel, gateX, 0.022, gz, 1.42, 0.044, 0.30)
+    kit.box(p.s.metal, gateX, 0.49, gz, 1.34, 0.92, 0.24)
+    kit.box(p.s.steel, gateX, 0.97, gz, 1.38, 0.05, 0.26)
+    kit.box(isCenterEdge ? p.signalGreen : C.amber, gateX, 0.995, gz, 1.04, 0.024, 0.05)
+    kit.panel(signs.gateReader, gateX - 0.678, 0.72, gz, 0.21, 0.28, -Math.PI / 2)
+    kit.panel(signs.gateReader, gateX + 0.678, 0.72, gz, 0.21, 0.28, Math.PI / 2)
+    if (isCenterEdge) {
+      const innerZ = gz - Math.sign(gz) * 0.145
+      kit.panel(p.s.glass, gateX + 0.34, 0.54, innerZ, 0.62, 0.74, gz > 0 ? Math.PI : 0)
+    }
+  }
+  for (let i = 0; i < consoleZs.length - 1; i++) {
+    const zA = consoleZs[i], zB = consoleZs[i + 1]
+    if (Math.sign(zA) !== Math.sign(zB)) continue
+    const midZ = (zA + zB) * 0.5
+    const gap = Math.abs(zB - zA) - 0.26
+    if (gap > 0.2) {
+      kit.panel(p.s.glass, gateX + 0.08, 0.52, midZ, gap - 0.06, 0.76, -Math.PI / 2)
+      kit.box(p.s.red, gateX + 0.08, 0.88, midZ, 0.024, 0.036, gap - 0.08)
+    }
+  }
+  // Glazed end-wing screens sealing outer consoles to hall side walls so the fare line feels complete
+  const outerZ = Math.max(...consoleZs.map(Math.abs))
+  const wingLen = wallHalfZ - (outerZ + 0.12)
+  if (wingLen > 0.15) {
+    for (const side of [-1, 1]) {
+      const z0 = side * (outerZ + 0.12)
+      const z1 = side * (wallHalfZ - 0.06)
+      kit.rod(p.s.metal, [gateX, 1.02, z0], [gateX, 1.02, z1], 0.020, 8)
+      kit.panel(p.s.glass, gateX, 0.54, (z0 + z1) * 0.5, Math.abs(z1 - z0) - 0.04, 0.86, -Math.PI / 2)
+    }
+  }
+  addSignPanel(kit, p, frontSign, gateX, 3.26, 0, 2.94, 0.50, 0.09, -Math.PI / 2, backSign)
+  for (const rz of [-1.18, 1.18]) {
+    kit.rod(p.s.steel, [gateX, 3.55, rz], [gateX, ceilingY, rz], 0.022, 8)
+  }
+}
+
+function addQueueStanchions(kit: Architecture, p: Palette, xs: number[], z: number) {
+  for (let i = 0; i < xs.length; i++) {
+    const px = xs[i]
+    kit.contactPad(px, 0.005, z, 0.34, 0.34)
+    kit.rod(p.s.steel, [px, 0, z], [px, 0.028, z], 0.145, 12)
+    kit.rod(p.s.metal, [px, 0.028, z], [px, 0.94, z], 0.030, 10)
+    kit.rod(p.s.steel, [px, 0.86, z], [px, 0.95, z], 0.038, 10)
+    if (i < xs.length - 1) {
+      kit.box(C.charcoal, (px + xs[i + 1]) * 0.5, 0.87, z, Math.abs(xs[i + 1] - px) - 0.06, 0.055, 0.012)
+    }
+  }
+}
+
+function addBollardLight(kit: Architecture, p: Palette, x: number, y: number, z: number) {
+  kit.contactPad(x, y + 0.005, z, 0.32, 0.32)
+  kit.rod(p.s.steel, [x, y, z], [x, y + 0.04, z], 0.11, 12)
+  kit.rod(p.s.steel, [x, y + 0.04, z], [x, y + 0.72, z], 0.075, 12)
+  kit.rod(p.s.light, [x, y + 0.72, z], [x, y + 0.79, z], 0.064, 12)
+  kit.rod(p.s.steel, [x, y + 0.79, z], [x, y + 0.86, z], 0.088, 12)
+}
+
+function addPlazaLamp(kit: Architecture, p: Palette, x: number, y: number, z: number, h = 3.85) {
+  kit.contactPad(x, y + 0.005, z, 0.44, 0.44)
+  kit.box(p.s.steel, x, y + 0.035, z, 0.28, 0.07, 0.28)
+  kit.rod(p.s.steel, [x, y + 0.07, z], [x, y + 0.65, z], 0.095, 10)
+  kit.rod(p.s.steel, [x, y + 0.65, z], [x, y + h - 0.24, z], 0.054, 10)
+  kit.rod(p.s.metal, [x, y + h - 0.28, z], [x, y + h - 0.22, z], 0.088, 10)
+  kit.rod(p.s.steel, [x, y + h - 0.10, z], [x, y + h, z], 0.32, 16)
+  kit.rod(p.s.light, [x, y + h - 0.135, z], [x, y + h - 0.095, z], 0.22, 14)
+  kit.rod(p.s.steel, [x, y + h - 0.24, z], [x, y + h - 0.10, z], 0.042, 10)
+}
+
+function addBullwheelAssembly(kit: Architecture, p: Palette, tx: number, rearSignZ: number) {
+  const dir = rearSignZ
+  const bufZ = dir * 3.45
+  const sadZ = dir * 4.55
+  const bwZ = dir * 6.95
+  const bwY = 6.95
+  const r = 1.92
+
+  kit.box(p.s.concrete, tx, -0.58, dir * 4.45, 3.4, 1.36, 1.9)
+  for (const ox of [-1.18, 1.18]) {
+    kit.beam(p.s.steel, [tx + ox, 0.05, dir * 4.8], [tx + ox, 0.62, dir * 3.75], 0.20, 0.20)
+    kit.rod(p.s.metal, [tx + ox, 0.36, dir * 4.55], [tx + ox, 0.36, bufZ], 0.10, 10)
+    kit.box(p.s.red, tx + ox, 0.36, dir * 3.42, 0.32, 0.32, 0.09)
+    kit.box(C.safetyYellow, tx + ox, 0.36, dir * 3.36, 0.22, 0.22, 0.04)
+  }
+
+  kit.box(p.s.steel, tx, 7.22, sadZ, 1.56, 0.40, 2.05)
+  kit.box(p.s.red, tx, 7.22, dir * 3.50, 1.32, 0.26, 0.12)
+  kit.beam(p.s.steel, [tx - 1.52, 4.95, sadZ], [tx - 0.72, 7.2, sadZ], 0.22, 0.22)
+  kit.beam(p.s.steel, [tx + 1.52, 4.95, sadZ], [tx + 0.72, 7.2, sadZ], 0.22, 0.22)
+
+  for (let i = 0; i < 12; i++) {
+    const a0 = (i / 12) * TAU
+    const a1 = ((i + 1) / 12) * TAU
+    const p0: Vec3 = [tx + Math.cos(a0) * r, bwY, bwZ + Math.sin(a0) * r]
+    const p1: Vec3 = [tx + Math.cos(a1) * r, bwY, bwZ + Math.sin(a1) * r]
+    kit.beam(p.s.steel, p0, p1, 0.24, 0.28)
+    if (i % 2 === 0) kit.beam(p.s.red, [tx, bwY, bwZ], p0, 0.14, 0.16)
+  }
+  kit.rod(p.s.metal, [tx, bwY - 1.35, bwZ], [tx, bwY + 0.85, bwZ], 0.34, 12)
+  kit.rod(p.s.steel, [tx, bwY + 0.22, bwZ], [tx, bwY + 0.36, bwZ], 0.56, 12)
+  kit.rod(p.s.red, [tx, bwY - 1.52, bwZ], [tx, bwY - 0.68, bwZ], 0.62, 12)
+  kit.box(p.s.steel, tx, bwY - 1.92, bwZ, 1.85, 0.72, 1.85)
+  for (const sx of [-2.35, 2.35]) kit.box(p.s.steel, tx + sx, 2.5, bwZ, 0.30, 5.1, 0.30)
+  kit.box(p.s.steel, tx, 4.92, bwZ, 5.05, 0.36, 1.80)
+}
+
+function driveVents(kit: Architecture, p: Palette, x: number, z: number) {
+  kit.box(p.s.red,x,2.92,z,.07,.12,5.88)
+  for (const dz of [-2.74,0,2.74]) kit.box(p.s.steel,x,5.75,z+dz,.095,5.62,.082)
+  for (const dz of [-1.36,1.36]) {
+    kit.box(C.charcoal,x,4.03,z+dz,.1,1.38,2.32)
+    for (let i = 0; i < 10; i++) kit.box(p.s.metal,x-.078,3.43+i*.13,z+dz,.16,.051,2.3,0,0,.32)
+  }
+}
+
+function secondAvenue(kit: Architecture, p: Palette) {
+  const curb = -5.44
+  kit.box(p.s.paving,-12,curb-.16,11.06,48,.32,2.94)
+  kit.box(p.s.concrete,-12,curb-.15,12.63,48,.30,.21)
+  for (let i = -34; i < 12; i+=2) {
+    kit.box(C.curbDark,i,curb+.002,11.06,.025,.006,2.94)
+    if (i < -13 || i > -6) kit.rod(p.s.steel,[i,curb,12.28],[i,curb+.89,12.28],.081)
+  }
+  const street = sign(512,112,ctx => {
+    ctx.fillStyle = '#12553f'
+    ctx.fillRect(0,0,512,112)
+    ctx.strokeStyle = ctx.fillStyle = '#f9f7ec'
+    ctx.lineWidth = 4
+    ctx.strokeRect(5,5,502,102)
+    ctx.font = `bold 78px ${FONT}`
+    ctx.textAlign = 'center'
+    ctx.fillText('2 AV',256,84)
+  })
+  for (const [x,z,dir] of [[-13,12.2,1],[26,35,-1]]) {
+    const top = curb+6.95
+    kit.rod(p.s.metal,[x,curb-.4,z],[x,top,z],.103)
+    kit.rod(C.curbDark,[x,curb-.38,z],[x,curb+.84,z],.227)
+    kit.beam(p.s.metal,[x,top,z],[x,top,z+dir*6.98],.12)
+    kit.beam(p.s.metal,[x,top-1.1,z],[x,top,z+dir*2.9],.083)
+    addSignPanel(kit,p,street,x-.82,curb+3.94,z,1.43,.313,.05,0,street)
+    const lightZ = z+dir*6.7
+    kit.box(C.safetyYellow,x,top-.67,lightZ,.36,1.36,.49)
+    for (let i = 0; i < 3; i++) {
+      const y = top-.29-i*.396
+      kit.rod(C.charcoal,[x+.17,y,lightZ],[x+.24,y,lightZ],.166)
+      kit.rod(i === 2 ? p.signalGreen : 0x251f21,[x+.24,y,lightZ],[x+.26,y,lightZ],.127)
+    }
+  }
+  for (const x of [-32,17]) {
+    kit.rod(p.s.steel,[x,-5.98,12],[x,2.7,12],.09)
+    kit.beam(p.s.metal,[x,2.56,12],[x,3.12,14.4],.118)
+    kit.box(C.curbDark,x,3.1,14.74,.46,.18,1.11)
+    kit.box(p.s.light,x,3,14.74,.36,.05,1)
+  }
+  return trail([[-34,curb,11],[-14,curb,11],[10,curb,11]],1.35,8,[0x455165,0x8d593b],[-.86,-.42])
+}
+
+function buildManhattan(p: Palette, signs: Signs) {
+  const kit = new Architecture()
+  const grass = new GrassSwayer()
+  const pavement = secondAvenue(kit,p)
+  const groundY = -5.6
+  const footY = -7.2
+  const subH = Math.abs(footY)
+
+  // 1. Elevated Tramway Plaza Concourse Deck (x[-22.5, -10.2], z[-5.55, +5.55], y=0)
+  kit.box(p.s.paving, -16.35, -0.18, 0, 12.3, 0.36, 11.1)
+  kit.box(p.s.concrete, -16.35, -0.56, 0, 12.42, 0.44, 11.24)
+  kit.box(p.s.steel, -16.35, -0.02, -5.58, 12.46, 0.08, 0.08)
+  kit.box(p.s.steel, -16.35, -0.02, 5.58, 12.46, 0.08, 0.08)
+  kit.box(p.s.steel, -22.53, -0.02, 0, 0.08, 0.08, 11.24)
+  for (let gx = -21.2; gx <= -11.4; gx += 2.45) {
+    kit.box(C.curbDark, gx, 0.0015, 0, 0.045, 0.003, 10.7)
+  }
+  for (const gz of [-3.65, -1.82, 1.82, 3.65]) {
+    kit.box(C.curbDark, -16.35, 0.0015, gz, 11.9, 0.003, 0.045)
+  }
+  kit.box(C.charcoal, -10.72, 0.0015, 0, 0.14, 0.003, 9.8)
+  for (let dz = -4.6; dz <= 4.61; dz += 0.24) {
+    kit.box(p.s.metal, -10.72, 0.0032, dz, 0.11, 0.0024, 0.08)
+  }
+  kit.box(C.charcoal, -10.12, 0.003, 0, 0.96, 0.006, 3.24)
+  for (let mx = -10.52; mx <= -9.72; mx += 0.11) {
+    kit.box(p.s.metal, mx, 0.0068, 0, 0.026, 0.003, 3.16)
+  }
+
+  // Heavy elevated NYC steel-and-concrete viaduct piers down to street level (y=-5.6) & footings (y=-7.2)
+  for (const bx of [-21.4, -16.4, -11.4]) {
+    kit.box(p.s.steel, bx, -1.04, 0, 0.42, 0.56, 10.6)
+    for (const sz of [-4.4, 4.4]) {
+      kit.box(p.s.steel, bx, (groundY - 0.8) * 0.5, sz, 0.46, Math.abs(groundY) - 0.8, 0.46)
+      kit.beam(p.s.steel, [bx, -2.55, sz], [bx, -1.10, sz - Math.sign(sz) * 1.45], 0.22, 0.24)
+      kit.box(p.s.concrete, bx, (groundY + 0.55 + footY) * 0.5, sz, 1.05, (groundY + 0.55) - footY, 1.05)
+      kit.box(p.s.stone, bx, groundY + 0.58, sz, 1.12, 0.08, 1.12)
+    }
+  }
+  for (const sz of [-4.4, 4.4]) {
+    kit.box(p.s.steel, -16.4, -1.06, sz, 10.6, 0.48, 0.34)
+  }
+
+  // Protected plaza perimeter railings (open Manhattan & bridge views, gaps at stairs & elevator, sealed return corners)
+  addGlassCableRail(kit, p, -22.42, -5.45, -22.42, 5.45, 1.10, true, true, true, true)
+  addGlassCableRail(kit, p, -22.42, -5.45, -17.65, -5.45, 1.10, true, true, false, true)
+  addGlassCableRail(kit, p, -14.85, -5.45, -10.35, -5.45, 1.10, true, true, true, true)
+  addGlassCableRail(kit, p, -22.42, 5.45, -16.75, 5.45, 1.10, true, true, false, true)
+  addGlassCableRail(kit, p, -13.65, 5.45, -10.35, 5.45, 1.10, true, true, true, true)
+  addGlassCableRail(kit, p, -10.35, -5.45, -10.35, -4.42, 1.10, false, true, false, true)
+  addGlassCableRail(kit, p, -10.35, 4.42, -10.35, 5.45, 1.10, false, true, true, false)
+
+  // Perimeter plaza contact strips, benches, planters, ticket kiosks & modern NYC plaza lamps (all |z| >= 4.45)
+  kit.contactStrip(-22.14, 0.004, 0, 0.38, 10.6, 0)
+  for (const side of [-1, 1]) {
+    kit.contactStrip(-16.4, 0.004, side * 5.18, 0.38, 11.6, side > 0 ? Math.PI / 2 : -Math.PI / 2)
+  }
+  addUrbanBench(kit, p, -20.0, 0, -4.88, 2.3, 0)
+  addUrbanBench(kit, p, -19.8, 0, 4.88, 2.3, Math.PI)
+  addPlanter(kit, p, grass, -21.75, 0, -4.92, 0.96, 0.64, 0.56, 101)
+  addPlanter(kit, p, grass, -21.75, 0, 4.92, 0.96, 0.64, 0.56, 102)
+  addPlanter(kit, p, grass, -12.6, 0, 4.95, 1.9, 0.62, 0.56, 103)
+  addPlanter(kit, p, grass, -13.3, 0, -4.95, 1.4, 0.62, 0.56, 104)
+  for (const [lx, lz] of [[-22.05, -5.18], [-22.05, 5.18], [-13.65, -5.18], [-13.65, 5.18]] as [number, number][]) {
+    addPlazaLamp(kit, p, lx, 0, lz, 3.85)
+  }
+
+  // Twin NYC stainless-steel Transit Fare Vending Machines tucked at z=-4.95 (facing +Z, outside |z|<=3.65)
+  for (const kx of [-11.85, -10.95]) {
+    kit.contactPad(kx, 0.005, -4.92, 0.88, 0.68)
+    kit.box(p.s.steel, kx, 0.96, -5.02, 0.74, 1.92, 0.44)
+    kit.box(p.s.metal, kx, 0.96, -4.79, 0.68, 1.82, 0.04)
+    kit.panel(signs.kioskScreen, kx, 1.24, -4.762, 0.44, 0.66, 0)
+    kit.box(p.s.red, kx, 1.78, -4.76, 0.64, 0.14, 0.03)
+    kit.box(C.charcoal, kx, 0.54, -4.76, 0.48, 0.24, 0.04)
+  }
+
+  // 2. Street-Level Circulation Cue A: Steel Switchback Staircase (-Z side down to street y=-5.6)
+  for (const sx of [-17.58, -14.92]) {
+    kit.box(p.s.steel, sx, 1.65, -5.52, 0.16, 3.3, 0.16)
+  }
+  addSignPanel(kit, p, signs.stairsSign, -16.25, 2.98, -5.52, 2.46, 0.54, 0.10, 0)
+  kit.box(p.s.concrete, -16.25, -0.18, -6.18, 2.86, 0.36, 1.32)
+  addGlassCableRail(kit, p, -17.58, -6.80, -14.85, -6.80, 1.08, false, false, true, true)
+  addGlassCableRail(kit, p, -14.85, -5.45, -14.85, -6.80, 1.08, false, false, false, false)
+  const stepsPerFlight = 14
+  for (let i = 0; i < stepsPerFlight; i++) {
+    const sx = -17.52 - i * 0.23
+    const sy = -0.20 - i * 0.186
+    kit.box(p.s.concrete, sx, sy, -6.18, 0.26, 0.14, 1.26)
+  }
+  for (const sz of [-5.56, -6.80]) {
+    kit.beam(p.s.steel, [-17.42, -0.20, sz], [-20.72, -2.88, sz], 0.08, 0.28)
+    kit.beam(p.s.metal, [-17.42, 0.92, sz], [-20.72, -1.76, sz], 0.036, 0.042)
+    for (let k = 0; k <= 4; k++) {
+      const f = k / 4
+      const px = -17.42 - f * 3.30
+      const py = -0.14 - f * 2.68
+      kit.box(p.s.steel, px, py + 0.54, sz, 0.04, 1.08, 0.04)
+    }
+  }
+  kit.box(p.s.concrete, -21.4, -2.96, -6.88, 1.65, 0.32, 2.75)
+  kit.box(p.s.steel, -21.4, (-2.96 + footY) * 0.5, -6.88, 0.42, -2.96 - footY, 0.42)
+  for (const bz of [-8.22, -6.88, -5.54]) kit.box(p.s.steel, -22.18, -2.26, bz, 0.06, 1.12, 0.06)
+  kit.rod(p.s.metal, [-22.18, -1.72, -8.22], [-22.18, -1.72, -5.54], 0.024, 8)
+  kit.rod(p.s.metal, [-22.18, -1.72, -8.22], [-20.65, -1.72, -8.22], 0.024, 8)
+  kit.panel(p.s.glass, -22.18, -2.26, -6.88, 2.62, 0.92, -Math.PI / 2)
+  kit.panel(p.s.glass, -21.42, -2.26, -8.22, 1.48, 0.92, Math.PI)
+  for (let i = 0; i < stepsPerFlight; i++) {
+    const sx = -20.52 + i * 0.23
+    const sy = -2.98 - i * 0.186
+    kit.box(p.s.concrete, sx, sy, -7.58, 0.26, 0.14, 1.26)
+  }
+  for (const sz of [-6.96, -8.20]) {
+    kit.beam(p.s.steel, [-20.65, -2.98, sz], [-17.35, -5.66, sz], 0.08, 0.28)
+    kit.beam(p.s.metal, [-20.65, -1.86, sz], [-17.35, -4.54, sz], 0.036, 0.042)
+    for (let k = 0; k <= 4; k++) {
+      const f = k / 4
+      const px = -20.65 + f * 3.30
+      const py = -2.92 - f * 2.68
+      kit.box(p.s.steel, px, py + 0.54, sz, 0.04, 1.08, 0.04)
+    }
+  }
+  kit.box(p.s.concrete, -16.4, (groundY - 0.02 + footY) * 0.5, -7.58, 2.2, (groundY - 0.02) - footY, 1.65)
+
+  // 3. Street-Level Circulation Cue B: Architectural Glass Elevator Shaft (+Z side at x=-15.2, z=+6.95)
+  const elX = -15.2, elZ = 6.95, elW = 2.65, elD = 2.55, elTop = 4.15
+  kit.box(p.s.concrete, elX, (groundY + 0.15 + footY) * 0.5, elZ, elW + 0.45, (groundY + 0.15) - footY, elD + 0.45)
+  kit.box(p.s.paving, elX, -0.18, 5.62, elW + 0.4, 0.36, 0.38)
+  for (const ox of [-elW * 0.5, elW * 0.5]) {
+    for (const oz of [-elD * 0.5, elD * 0.5]) {
+      kit.box(p.s.steel, elX + ox, (elTop + groundY) * 0.5, elZ + oz, 0.18, elTop - groundY, 0.18)
+    }
+  }
+  for (const ry of [groundY + 2.35, -2.8, 0.0, 2.35, elTop]) {
+    kit.box(p.s.steel, elX, ry, elZ + elD * 0.5, elW + 0.12, 0.14, 0.14)
+    kit.box(p.s.steel, elX, ry, elZ - elD * 0.5, elW + 0.12, 0.14, 0.14)
+    kit.box(p.s.steel, elX - elW * 0.5, ry, elZ, 0.14, 0.14, elD + 0.12)
+    kit.box(p.s.steel, elX + elW * 0.5, ry, elZ, 0.14, 0.14, elD + 0.12)
+  }
+  const glassH = elTop - groundY
+  const glassMidY = (elTop + groundY) * 0.5
+  kit.panel(p.s.glass, elX, glassMidY, elZ + elD * 0.5, elW - 0.14, glassH - 0.2, 0)
+  kit.panel(p.s.glass, elX - elW * 0.5, glassMidY, elZ, elD - 0.14, glassH - 0.2, -Math.PI / 2)
+  kit.panel(p.s.glass, elX + elW * 0.5, glassMidY, elZ, elD - 0.14, glassH - 0.2, Math.PI / 2)
+  kit.panel(p.s.glass, elX, 3.25, elZ - elD * 0.5, elW - 0.14, 1.75, Math.PI)
+  kit.box(C.cladSilver, elX, elTop + 0.16, elZ, elW + 0.34, 0.30, elD + 0.34)
+  kit.box(p.s.metal, elX, elTop + 0.32, elZ, elW + 0.38, 0.03, elD + 0.38)
+  kit.box(p.s.metal, elX - 0.42, 1.14, elZ - elD * 0.5 + 0.04, 0.80, 2.24, 0.06)
+  kit.box(p.s.metal, elX + 0.42, 1.14, elZ - elD * 0.5 + 0.04, 0.80, 2.24, 0.06)
+  kit.box(p.s.steel, elX, 1.14, elZ - elD * 0.5 + 0.03, 0.03, 2.24, 0.07)
+  kit.box(p.s.steel, elX + 1.04, 1.02, elZ - elD * 0.5 - 0.02, 0.16, 0.34, 0.05)
+  kit.box(p.signalGreen, elX + 1.04, 1.06, elZ - elD * 0.5 - 0.05, 0.04, 0.04, 0.02)
+  addSignPanel(kit, p, signs.elevatorSign, elX, 2.74, elZ - elD * 0.5 - 0.06, 2.38, 0.52, 0.09, Math.PI)
+
+  // Animated glass-and-steel elevator cab inside hoistway (rests cleanly at plaza level y=0 when seconds=0)
+  const cabKit = new Architecture()
+  cabKit.box(p.s.steel, 0, 0.08, 0, 2.08, 0.16, 1.98)
+  cabKit.box(p.s.steel, 0, 2.28, 0, 2.08, 0.14, 1.98)
+  cabKit.box(p.s.light, 0, 2.18, 0, 1.65, 0.05, 1.55)
+  for (const cx of [-0.98, 0.98]) {
+    for (const cz of [-0.94, 0.94]) cabKit.box(p.s.metal, cx, 1.18, cz, 0.09, 2.18, 0.09)
+  }
+  cabKit.box(p.s.metal, 0, 0.48, 0.95, 1.92, 0.82, 0.06)
+  cabKit.panel(p.s.glass, 0, 1.48, 0.95, 1.88, 1.28, 0)
+  cabKit.rod(p.s.metal, [-0.88, 0.92, 0.88], [0.88, 0.92, 0.88], 0.022, 8)
+  const elevatorCab = cabKit.finish()
+  elevatorCab.position.set(elX, 0, elZ)
+
+  // 4. Station Platform, Berth Pits, Operations Island & Rear Drive Substructure (to y=-7.2)
+  kit.box(p.s.paving, -6.08, -0.15, 0, 8.24, 0.30, 8.70)
+  kit.box(p.s.concrete, -6.08, -0.30 - (subH - 0.30) * 0.5, 0, 8.24, subH - 0.30, 8.70)
+  kit.box(p.s.concrete, 2.5, -subH * 0.5, -7.38, 25.4, subH, 6.06)
+  kit.box(p.s.concrete, 0.12, (-1.95 + footY) * 0.5, 0.72, 4.16, -1.95 - footY, 10.15)
+  kit.box(p.s.concrete, 10.78, (-1.95 + footY) * 0.5, 0.72, 4.36, -1.95 - footY, 10.15)
+  for (const tx of [0, 10.8]) kit.box(C.charcoal, tx, -1.93, 0.9, 0.52, 0.04, 9.4)
+  for (const wx of [-1.93, 2.17, 8.63, 12.93]) kit.box(C.safetyYellow, wx, -0.82, 0.7, 0.04, 0.12, 8.6)
+  for (const lz of [3.5, 3.9]) kit.rod(p.s.steel, [2.14, -1.95, lz], [2.14, -0.05, lz], 0.018, 6)
+  for (let ly = -1.72; ly <= -0.32; ly += 0.32) kit.rod(p.s.steel, [2.14, ly, 3.5], [2.14, ly, 3.9], 0.014, 6)
+
+  kit.box(p.s.concrete, 5.4, -subH * 0.5, 0.72, 6.4, subH, 10.15)
+  kit.box(p.s.paving, 5.4, 0.004, 0.72, 6.2, 0.016, 9.95)
+  kit.box(p.s.concrete, 14.08, -subH * 0.5, 0.52, 2.24, subH, 9.75)
+  for (const rx of [2.38, 8.42]) {
+    kit.rod(C.safetyYellow, [rx, 1.04, -3.5], [rx, 1.04, 5.6], 0.025, 8)
+    kit.rod(C.safetyYellow, [rx, 0.54, -3.5], [rx, 0.54, 5.6], 0.018, 6)
+    for (let rz = -3.4; rz <= 5.61; rz += 2.25) kit.rod(p.s.steel, [rx, 0, rz], [rx, 1.06, rz], 0.026, 8)
+  }
+
+  kit.box(p.s.concrete, 5.4, 0.48, 0.6, 4.2, 0.96, 4.4)
+  kit.box(p.s.steel, 5.4, 0.98, 0.6, 4.3, 0.06, 4.5)
+  kit.box(p.s.steel, 5.4, 3.04, 0.6, 4.5, 0.28, 4.7)
+  kit.box(p.s.light, 5.4, 2.86, 0.6, 2.8, 0.05, 0.22)
+  kit.box(C.charcoal, 5.4, 1.05, 1.75, 2.8, 0.22, 0.72)
+  kit.box(p.signalGreen, 4.6, 1.18, 1.65, 0.14, 0.04, 0.14)
+  kit.box(C.amber, 4.9, 1.18, 1.65, 0.14, 0.04, 0.14)
+  kit.panel(p.s.glass, 5.4, 1.96, 2.78, 4.0, 1.88, 0)
+  kit.panel(p.s.glass, 3.34, 1.96, 0.6, 4.2, 1.88, -Math.PI / 2)
+  kit.panel(p.s.glass, 7.46, 1.96, 0.6, 4.2, 1.88, Math.PI / 2)
+  for (const mx of [3.34, 5.4, 7.46]) kit.box(p.s.steel, mx, 1.96, 2.78, 0.10, 1.94, 0.10)
+
+  // 5. Platform Edge Guardrails, Fare Gates, Waiting Lanes & Platform Furnishings
+  addPlatformEdge(kit, p, -4.30, 4.30)
+  addFareGateBank(
+    kit,
+    p,
+    signs,
+    -8.45,
+    signs.manhattanBoardingGantry,
+    signs.manhattanExitGantry,
+    [-3.82, -2.76, -1.72, 1.72, 2.76, 3.82],
+    4.36,
+    8.55,
+  )
+  addQueueStanchions(kit, p, [-6.45, -5.05, -3.65], 3.45)
+  addQueueStanchions(kit, p, [-6.45, -5.05, -3.65], -3.45)
+  addUrbanBench(kit, p, -5.05, 0, -3.96, 2.5, 0)
+  addUrbanBench(kit, p, -5.05, 0, 3.96, 2.5, Math.PI)
+  for (const qz of [-2.88, 2.88]) kit.box(p.s.metal, -4.85, 0.002, qz, 3.8, 0.003, 0.045)
+
+  // 6. West Entrance Curtain Wall (x=-10.2), Cantilevered Entry Canopy & Animated NYC Clock
+  for (const side of [-1, 1]) {
+    kit.box(p.s.concrete, -10.2, 0.36, side * 3.12, 0.40, 0.72, 2.72)
+    kit.box(p.s.steel, -10.26, 0.74, side * 3.12, 0.50, 0.055, 2.78)
+    kit.contactStrip(-10.58, 0.005, side * 3.12, 0.42, 2.70, Math.PI)
+    kit.box(p.s.steel, -10.2, 4.35, side * 1.86, 0.36, 8.70, 0.34)
+    kit.box(p.s.steel, -10.2, 4.35, side * 4.42, 0.36, 8.70, 0.34)
+    kit.panel(p.s.glass, -10.2, 2.28, side * 3.14, 2.38, 3.04, -Math.PI / 2)
+    kit.panel(p.s.glass, -10.2, 6.24, side * 3.14, 2.38, 4.32, -Math.PI / 2)
+    kit.box(p.s.steel, -10.2, 2.28, side * 3.14, 0.14, 3.08, 0.08)
+    kit.box(p.s.steel, -10.2, 3.88, side * 3.14, 0.20, 0.16, 2.54)
+    kit.box(p.s.steel, -10.2, 6.24, side * 3.14, 0.14, 4.36, 0.08)
+  }
+  kit.box(p.s.steel, -10.2, 3.88, 0, 0.34, 0.28, 3.84)
+  kit.panel(p.s.glass, -10.2, 6.24, 0, 3.56, 4.32, -Math.PI / 2)
+  for (const mz of [-1.18, 1.18]) kit.box(p.s.steel, -10.2, 6.24, mz, 0.14, 4.36, 0.09)
+  kit.box(p.s.steel, -10.2, 6.24, 0, 0.14, 0.10, 8.84)
+
+  const clock = addClock(kit, p, signs.clockFace, -10.42, 3.12, -3.12)
+  addSignPanel(kit, p, signs.routeBoard, -10.44, 1.66, 3.12, 1.14, 1.42, 0.09, -Math.PI / 2)
+
+  // Cantilevered NYC steel-and-glass Entry Canopy (x[-12.65, -10.2], z[-5.1, +5.1], y=3.74)
+  kit.box(p.s.steel, -11.42, 3.74, 0, 2.52, 0.30, 10.2)
+  kit.box(C.cladSilver, -11.42, 3.58, 0, 2.40, 0.05, 9.96)
+  kit.box(p.s.metal, -11.42, 3.91, 0, 2.58, 0.04, 10.26)
+  kit.box(p.s.red, -12.69, 3.62, 0, 0.04, 0.06, 10.22)
+  for (const lz of [-3.3, -1.1, 1.1, 3.3]) {
+    kit.box(p.s.steel, -11.4, 3.53, lz, 1.85, 0.04, 0.20)
+    kit.box(p.s.light, -11.4, 3.515, lz, 1.76, 0.024, 0.12)
+  }
+  for (const sz of [-4.42, -1.86, 1.86, 4.42]) {
+    kit.rod(p.s.metal, [-10.24, 6.15, sz], [-12.35, 3.90, sz], 0.032, 8)
+    kit.box(p.s.steel, -10.24, 6.15, sz, 0.16, 0.28, 0.22)
+    kit.box(p.s.steel, -12.35, 3.90, sz, 0.26, 0.14, 0.20)
+  }
+  addSignPanel(kit, p, signs.manhattanFascia, -12.72, 4.04, 0, 4.82, 0.84, 0.12, -Math.PI / 2)
+
+  // Boarding hall side glazed windscreen walls (z=+-4.38, x[-10.2, -2.24]) with NYC glazed subway-tile plinths
+  for (const side of [-1, 1]) {
+    const wz = side * 4.38
+    kit.box(p.s.concrete, -6.22, 0.44, wz, 7.96, 0.88, 0.28)
+    kit.box(p.s.steel, -6.22, 0.90, wz, 8.0, 0.05, 0.34)
+    kit.contactStrip(-6.22, 0.005, side * 4.04, 0.40, 7.8, side > 0 ? Math.PI / 2 : -Math.PI / 2)
+    for (const tx of [-8.8, -6.2, -3.6]) {
+      kit.box(p.tileWall, tx, 0.46, wz - side * 0.15, 2.32, 0.82, 0.04)
+    }
+    kit.panel(p.s.glass, -6.22, 4.65, wz, 7.84, 7.42, side > 0 ? Math.PI : 0)
+    for (const gx of [-10.2, -8.2, -6.2, -4.2, -2.26]) {
+      kit.box(p.s.steel, gx, 4.42, wz, 0.22, 8.84, 0.24)
+    }
+    for (const gy of [3.55, 6.15, 8.50]) {
+      kit.box(p.s.steel, -6.22, gy, wz, 8.0, 0.12, 0.16)
+    }
+  }
+  addSignPanel(kit, p, signs.routeBoard, -5.2, 1.98, -4.16, 1.12, 1.40, 0.07, 0)
+
+  // Split the roof to leave both hanger lanes open.
+  kit.box(p.s.steel, -6.51, 8.92, 0.82, 8.60, 0.22, 8.58, 0, 0, -0.05)
+  kit.box(C.cladSilver, -6.51, 8.78, 0.82, 8.44, 0.08, 8.42, 0, 0, -0.05)
+  kit.box(p.s.steel, -2.24, 8.68, 0.82, 0.16, 0.48, 8.64)
+  kit.box(p.s.steel, -10.78, 9.12, 0.82, 0.18, 0.48, 8.64)
+  kit.box(p.s.metal, -10.82, 9.36, 0.82, 0.22, 0.04, 8.68)
+  for (let rz = -3.3; rz <= 4.95; rz += 2.75) {
+    kit.beam(p.s.steel, [-10.65, 8.90, rz], [-2.28, 8.48, rz], 0.20, 0.36)
+  }
+  for (const lz of [-1.8, 0.8, 3.4]) {
+    kit.box(p.s.steel, -5.8, 8.44, lz, 4.4, 0.09, 0.22)
+    kit.box(p.s.light, -5.8, 8.38, lz, 4.2, 0.036, 0.13)
+  }
+  for (const cz of [-4.38, 4.38]) {
+    kit.beam(p.s.steel, [-6.2, 6.8, cz], [-2.30, 8.52, cz], 0.14, 0.16)
+  }
+
+  kit.box(p.s.steel, 5.4, 8.86, 0.82, 6.34, 0.22, 8.58)
+  kit.box(C.cladSilver, 5.4, 8.72, 0.82, 6.18, 0.08, 8.42)
+  for (const ex of [2.25, 8.55]) kit.box(p.s.steel, ex, 8.78, 0.82, 0.16, 0.48, 8.64)
+  for (let rz = -3.3; rz <= 4.95; rz += 2.75) {
+    kit.beam(p.s.steel, [2.30, 8.56, rz], [8.50, 8.56, rz], 0.20, 0.36)
+    kit.box(p.s.steel, 3.25, 4.32, rz, 0.26, 8.64, 0.26)
+    kit.box(p.s.steel, 7.55, 4.32, rz, 0.26, 8.64, 0.26)
+    kit.beam(p.s.steel, [3.25, 6.65, rz], [7.55, 8.48, rz], 0.11, 0.11)
+    kit.beam(p.s.steel, [7.55, 6.65, rz], [3.25, 8.48, rz], 0.11, 0.11)
+  }
+  for (const lz of [-1.4, 1.4, 3.8]) kit.box(p.s.light, 5.4, 8.42, lz, 0.20, 0.05, 1.9)
+
+  kit.box(p.s.steel, 14.18, 8.82, 0.72, 2.34, 0.22, 8.38, 0, 0, 0.05)
+  kit.box(C.cladSilver, 14.18, 8.68, 0.72, 2.20, 0.08, 8.22, 0, 0, 0.05)
+  kit.box(p.s.steel, 13.04, 8.74, 0.72, 0.16, 0.46, 8.42)
+  for (let rz = -3.3; rz <= 4.75; rz += 2.65) {
+    kit.box(p.s.steel, 14.85, 4.32, rz, 0.26, 8.64, 0.26)
+    kit.beam(p.s.steel, [14.85, 6.9, rz], [13.12, 8.62, rz], 0.14, 0.14)
+  }
+  for (let sz = -3.2; sz <= 4.6; sz += 0.62) {
+    kit.box(p.s.metal, 15.16, 4.32, sz, 0.10, 8.40, 0.20)
+  }
+
+  // Rear drive and bullwheel house.
+  kit.box(p.s.steel, 2.4, 9.16, -6.92, 26.2, 0.26, 7.08)
+  kit.box(C.cladSilver, 2.4, 8.98, -6.92, 25.8, 0.10, 6.90)
+  kit.box(p.s.metal, 2.4, 9.31, -6.92, 26.26, 0.04, 7.12)
+  for (const tz of [-3.55, -6.9, -10.25]) {
+    kit.beam(p.s.steel, [-10.5, 8.72, tz], [15.3, 8.72, tz], 0.32, 0.46)
+  }
+  kit.box(p.s.concrete, 2.5, 1.45, -10.28, 25.4, 2.90, 0.40)
+  kit.box(C.cladSilver, 2.5, 4.65, -10.28, 25.4, 3.50, 0.32)
+  kit.panel(p.s.glass, 2.5, 7.56, -10.28, 24.8, 2.24, 0)
+  for (let mx = -10.2; mx <= 15.25; mx += 3.175) {
+    kit.box(p.s.steel, mx, 4.5, -10.28, 0.24, 9.0, 0.28)
+  }
+  for (const sx of [-10.2, 15.16]) {
+    kit.box(p.s.concrete, sx, 1.45, -7.35, 0.38, 2.90, 5.90)
+    kit.box(C.cladSilver, sx, 5.85, -7.35, 0.30, 5.90, 5.90)
+  }
+  driveVents(kit,p,-10.39,-7.35)
+  kit.box(p.s.red, 2.6, 2.92, -10.04, 24.4, 0.14, 0.08)
+  for (const bx of [0, 10.8]) {
+    addSignPanel(kit, p, signs.manhattanDockWall, bx, 3.85, -10.02, 4.30, 0.80, 0.09, 0)
+  }
+  for (const wx of [-6.8, -3.5, 3.6, 7.2, 13.7]) {
+    kit.box(p.s.steel, wx, 2.36, -10.00, 0.20, 0.34, 0.14)
+    kit.box(p.s.light, wx, 2.55, -10.00, 0.16, 0.05, 0.12)
+    kit.box(p.s.light, wx, 2.17, -10.00, 0.16, 0.05, 0.12)
+  }
+
+  for (let sr = -3.0; sr <= 4.6; sr += 1.52) {
+    kit.box(p.s.metal, -6.51, 9.05, sr, 8.45, 0.055, 0.055, 0, 0, -0.05)
+    kit.box(p.s.metal, 5.4, 8.99, sr, 6.20, 0.055, 0.055)
+  }
+  for (let rx = -9.6; rx <= 14.6; rx += 2.2) {
+    kit.box(p.s.metal, rx, 9.31, -6.92, 0.06, 0.06, 6.95)
+  }
+
+  addBullwheelAssembly(kit, p, 0, -1)
+  addBullwheelAssembly(kit, p, 10.8, -1)
+  kit.box(p.s.steel, 5.4, 4.92, -5.20, 19.4, 0.16, 1.12)
+  kit.rod(C.safetyYellow, [-4.2, 5.98, -4.68], [15.0, 5.98, -4.68], 0.024, 8)
+  kit.rod(C.safetyYellow, [-4.2, 5.50, -4.68], [15.0, 5.50, -4.68], 0.018, 6)
+  for (let cx = -4.1; cx <= 15.05; cx += 2.38) {
+    kit.rod(C.safetyYellow, [cx, 4.96, -4.68], [cx, 5.98, -4.68], 0.022, 6)
+  }
+
+  const group = kit.finish()
+  group.name = 'manhattan-tram-station'
+  const swayingGrass = grass.finish(p.urbanGrass)
+  group.add(...clock.hands, elevatorCab, swayingGrass.mesh, pavement.group)
+  group.position.set(-5.4, 25.6, 0)
+
+  return {
+    group,
+    update(seconds: number, stationSeconds: number) {
+      updateClock(clock, stationSeconds)
+      swayingGrass.update(seconds)
+      pavement.update(seconds)
+      const cycle = ((seconds % 36) + 36) % 36
+      let elevFrac = 0
+      if (cycle >= 14 && cycle < 20) {
+        const t = (cycle - 14) / 6
+        elevFrac = t * t * (3 - 2 * t)
+      } else if (cycle >= 20 && cycle < 30) {
+        elevFrac = 1
+      } else if (cycle >= 30) {
+        const t = (cycle - 30) / 6
+        elevFrac = 1 - t * t * (3 - 2 * t)
+      }
+      elevatorCab.position.y = -elevFrac * 5.6
+    },
+  }
+}
+
+// This extension is level with the island platform. The long bay between
+// the last two supports leaves West Main Street clear below.
+function addRiverWalk(kit: Architecture, p: Palette) {
+  const s = p.s
+  const pier = -19
+  const roadStart = -4.85, end = -96
+  const length = roadStart-end
+  const centre = (roadStart+end)/2
+  kit.box(s.planks, pier, -.065, centre, 4.14, .13, length)
+  kit.box(s.steel, pier, -.24, centre, 4.2, .24, length)
+  kit.box(s.planks, pier, -.065, -103.75, 13.6, .13, 15.5)
+  kit.box(s.steel, pier, -.29, -103.75, 13.71, .33, 15.62)
+  for (const side of [-1,1]) {
+    const inner = pier + side*2
+    const outer = pier + side*6.65
+    addGlassCableRail(kit,p,inner,-4.72,inner,end,1.06,true,true,false)
+    addGlassCableRail(kit,p,inner,end,outer,end,1.06,true,true,false)
+    addGlassCableRail(kit,p,outer,end,outer,-111.35,1.06,true,true,false)
+    kit.box(s.steel, inner, -.3, centre, .18,.52,length)
+    for (const z of [-10,-22,-34,-46,-58,-71,-90]) {
+      kit.rod(s.concrete,[pier+side*1.48,-6.8,z],[pier+side*1.48,-.32,z],.35)
+      kit.box(s.steel, pier+side*1.48, -.47,z,.9,.52,1.4)
+      if (side === 1) kit.box(s.metal,pier,-.002,z,4.05,.006,.11)
+      if (z!==-90 && z!==-71) addBollardLight(kit,p,inner-side*.16,0,z)
+    }
+  }
+  for (const dx of [-5.6,0,5.6]) {
+    for (const z of [-97,-103.8,-110.5]) {
+      kit.rod(s.concrete,[pier+dx,-9,z],[pier+dx,-.45,z],.39)
+      kit.rod(s.steel,[pier+dx,-2,z],[pier+dx,-.43,z],.43)
+    }
+  }
+  addGlassCableRail(kit,p,pier-6.65,-111.35,pier+6.65,-111.35,1.06,true,true,false,false)
+  const board = sign(768,148,ctx => {
+    ctx.fillStyle = '#173948'
+    ctx.fillRect(0,0,768,148)
+    ctx.fillStyle = '#f0b843'
+    ctx.fillRect(0,0,12,148)
+    ctx.fillStyle = '#f6f4ed'
+    ctx.font = `bold 52px ${FONT}`
+    ctx.fillText('East River',35,68)
+    ctx.font = `500 29px ${FONT}`
+    ctx.fillText('Promenade   /   Midtown view',36,117)
+    drawArrow(ctx,690,72,38,'up','#f0b843')
+  }, { emissive: .26 })
+  kit.box(s.steel,pier-2.2,.93,-5.55,.1,1.86,.1)
+  kit.box(s.steel,pier-2.2,1.82,-5.55,1.22,.25,.09)
+  kit.panel(board,pier-2.2,1.82,-5.50,1.19,.23)
+}
+
+function buildRooseveltIsland(p: Palette, signs: Signs) {
+  const kit = new Architecture()
+  const grass = new GrassSwayer()
+  const groundY = -1.7
+  const footY = -3.4
+  const subH = Math.abs(footY)
+
+  // 1. Track Bays, Operations Island & Rear (+Z) Return Machinery Substructure (grounded down to y=-3.4)
+  kit.box(p.s.paving, -6.18, -0.14, 0, 8.44, 0.28, 7.50)
+  kit.box(p.s.concrete, -6.18, -0.28 - (subH - 0.28) * 0.5, 0, 8.44, subH - 0.28, 7.50)
+  kit.box(p.s.concrete, 2.3, -subH * 0.5, 6.70, 25.4, subH, 5.90)
+  kit.box(p.s.concrete, 0.12, (-1.35 + footY) * 0.5, -0.35, 4.16, -1.35 - footY, 8.20)
+  kit.box(p.s.concrete, 10.78, (-1.35 + footY) * 0.5, -0.35, 4.36, -1.35 - footY, 8.20)
+  for (const tx of [0, 10.8]) kit.box(C.charcoal, tx, -1.33, -0.45, 0.50, 0.04, 7.6)
+  for (const wx of [-1.93, 2.17, 8.63, 12.93]) kit.box(C.safetyYellow, wx, -0.68, -0.35, 0.04, 0.11, 7.4)
+
+  kit.box(p.s.concrete, 5.4, -subH * 0.5, -0.30, 6.4, subH, 8.10)
+  kit.box(p.s.paving, 5.4, 0.004, -0.30, 6.2, 0.016, 7.90)
+  kit.box(p.s.concrete, 13.98, -subH * 0.5, -0.30, 2.04, subH, 8.10)
+  for (const rx of [2.38, 8.42]) {
+    kit.rod(C.safetyYellow, [rx, 1.04, -4.15], [rx, 1.04, 3.55], 0.025, 8)
+    kit.rod(C.safetyYellow, [rx, 0.54, -4.15], [rx, 0.54, 3.55], 0.018, 6)
+    for (let rz = -4.05; rz <= 3.56; rz += 1.90) kit.rod(p.s.steel, [rx, 0, rz], [rx, 1.06, rz], 0.026, 8)
+  }
+
+  kit.box(p.s.concrete, 5.4, 0.46, 0.45, 4.1, 0.92, 4.0)
+  kit.box(p.s.steel, 5.4, 0.94, 0.45, 4.2, 0.06, 4.1)
+  kit.box(p.s.steel, 5.4, 2.98, 0.45, 4.4, 0.28, 4.3)
+  kit.box(p.s.light, 5.4, 2.80, 0.45, 2.7, 0.05, 0.22)
+  kit.panel(p.s.glass, 5.4, 1.90, -1.53, 3.9, 1.84, Math.PI)
+  kit.panel(p.s.glass, 3.38, 1.90, 0.45, 3.8, 1.84, -Math.PI / 2)
+  kit.panel(p.s.glass, 7.42, 1.90, 0.45, 3.8, 1.84, Math.PI / 2)
+  for (const mx of [3.38, 5.4, 7.42]) kit.box(p.s.steel, mx, 1.90, -1.53, 0.10, 1.90, 0.10)
+
+  // The island drive is behind the cars, opposite the Manhattan layout.
+  kit.box(p.s.steel, 2.3, 8.95, 6.60, 25.8, 0.26, 6.26)
+  kit.box(C.cladSilver, 2.3, 8.78, 6.60, 25.4, 0.10, 6.08)
+  kit.box(p.s.metal, 2.3, 9.10, 6.60, 25.86, 0.04, 6.30)
+  for (const tz of [3.65, 6.60, 9.48]) {
+    kit.beam(p.s.steel, [-10.4, 8.54, tz], [15.0, 8.54, tz], 0.30, 0.42)
+  }
+  kit.box(p.s.concrete, 2.3, 1.40, 9.52, 25.4, 2.80, 0.38)
+  kit.box(C.cladSilver, 2.3, 4.55, 9.52, 25.4, 3.50, 0.30)
+  kit.panel(p.s.glass, 2.3, 7.40, 9.52, 24.8, 2.15, Math.PI)
+  for (let mx = -10.4; mx <= 15.05; mx += 3.175) {
+    kit.box(p.s.steel, mx, 4.4, 9.52, 0.24, 8.8, 0.28)
+  }
+  for (const sx of [-10.35, 14.96]) {
+    kit.box(p.s.concrete, sx, 1.40, 6.60, 0.36, 2.80, 5.90)
+    kit.box(C.cladSilver, sx, 5.75, 6.60, 0.28, 5.90, 5.90)
+  }
+  driveVents(kit,p,-10.53,6.6)
+  kit.box(p.s.red, 2.3, 2.86, 9.28, 24.2, 0.14, 0.08)
+  for (const bx of [0, 10.8]) {
+    addSignPanel(kit, p, signs.islandDockWall, bx, 3.85, 9.24, 4.30, 0.80, 0.09, Math.PI)
+  }
+  addBullwheelAssembly(kit, p, 0, 1)
+  addBullwheelAssembly(kit, p, 10.8, 1)
+  kit.box(p.s.steel, 5.4, 4.92, 5.20, 19.2, 0.16, 1.10)
+  kit.rod(C.safetyYellow, [-4.1, 5.98, 4.68], [14.9, 5.98, 4.68], 0.024, 8)
+  kit.rod(C.safetyYellow, [-4.1, 5.50, 4.68], [14.9, 5.50, 4.68], 0.018, 6)
+  for (let cx = -4.0; cx <= 14.95; cx += 2.36) {
+    kit.rod(C.safetyYellow, [cx, 4.96, 4.68], [cx, 5.98, 4.68], 0.022, 6)
+  }
+  for (let sz = -3.8; sz <= 3.4; sz += 0.60) {
+    kit.box(p.s.metal, 14.92, 1.85, sz, 0.10, 3.70, 0.18)
+  }
+  kit.box(p.s.steel, 14.92, 3.74, -0.2, 0.18, 0.14, 7.6)
+
+  // Arrival pavilion.
+  const pavSlope = Math.atan2(1.06, 8.70)
+  const pavY = (x: number) => 4.38 + (x + 10.95) * (1.06 / 8.70)
+  for (const [rx, rz, w, d] of [
+    [-6.60, -3.05, 8.75, 1.72],
+    [-6.60, 3.05, 8.75, 1.72],
+    [-3.32, 0, 2.22, 4.44],
+    [-8.88, 0, 4.18, 4.44],
+  ] as [number, number, number, number][]) {
+    kit.box(C.cladSilver, rx, pavY(rx), rz, w, 0.10, d, 0, 0, pavSlope)
+    kit.box(p.s.steel, rx, pavY(rx) + 0.13, rz, w + 0.04, 0.16, d + (rz ? 0.08 : 0), 0, 0, pavSlope)
+  }
+  const skyY = pavY(-5.6)
+  for (const sz of [-2.2, 2.2]) kit.box(p.s.steel, -5.6, skyY + 0.22, sz, 2.42, 0.20, 0.12, 0, 0, pavSlope)
+  for (const sz of [-0.74, 0.74]) kit.box(p.s.steel, -5.6, skyY + 0.26, sz, 2.38, 0.07, 0.06, 0, 0, pavSlope)
+  kit.box(p.s.glass, -5.6, skyY + 0.28, 0, 2.38, 0.03, 4.36, 0, 0, pavSlope)
+  for (const rz of [-3.68, -1.86, 0, 1.86, 3.68]) {
+    kit.beam(p.s.steel, [-10.85, pavY(-10.85) - 0.12, rz], [-2.28, pavY(-2.28) - 0.12, rz], 0.15, 0.24)
+    if (rz !== 0) {
+      const lz = rz + (rz < 0 ? 0.18 : -0.18)
+      kit.beam(p.s.light, [-9.8, pavY(-9.8) - 0.18, lz], [-2.8, pavY(-2.8) - 0.18, lz], 0.055, 0.035)
+    }
+  }
+  addSignPanel(kit, p, signs.islandBrowFascia, -11.02, 4.24, 0, 4.40, 0.72, 0.12, -Math.PI / 2)
+  for (let rx = -9.6; rx <= 14.4; rx += 2.2) {
+    kit.box(p.s.metal, rx, 9.10, 6.60, 0.06, 0.06, 6.10)
+  }
+
+  kit.box(p.s.stone, -6.28, 0.09, -3.68, 8.20, 0.18, 0.22)
+  kit.contactStrip(-6.28, 0.004, -3.38, 0.36, 8.0, -Math.PI / 2)
+  const rMullions = [-10.35, -8.30, -6.28, -4.26, -2.28]
+  for (let i = 0; i < rMullions.length; i++) {
+    const mx = rMullions[i]
+    const h = pavY(mx) - 0.08
+    kit.box(p.s.steel, mx, h * 0.5, -3.68, 0.12, h, 0.14)
+    if (i < rMullions.length - 1) {
+      const nx = rMullions[i + 1]
+      const topY = pavY(mx) - 0.14
+      kit.panel(p.s.glass, (mx + nx) * 0.5, (topY + 0.18) * 0.5, -3.68, nx - mx - 0.10, topY - 0.18, 0)
+    }
+  }
+
+  // Main Street +Z NYC glazed ceramic subway-tile feature wall (z=+3.68), bench & route board
+  kit.box(p.s.concrete, -6.28, 0.44, 3.68, 8.20, 0.88, 0.24)
+  kit.box(p.s.steel, -6.28, 0.90, 3.65, 8.24, 0.04, 0.28)
+  for (const tx of [-9.1, -6.6, -4.1]) {
+    kit.box(p.tileWall, tx, 2.26, 3.64, 2.42, 2.70, 0.14)
+  }
+  kit.box(p.s.red, -6.28, 3.56, 3.56, 8.0, 0.10, 0.05)
+  kit.panel(p.s.glass, -6.28, 4.35, 3.68, 7.9, 1.35, Math.PI)
+  for (const mx of rMullions) kit.box(p.s.steel, mx, pavY(mx) * 0.5, 3.68, 0.14, pavY(mx), 0.18)
+  kit.contactStrip(-6.28, 0.004, 3.36, 0.40, 8.0, Math.PI / 2)
+  addUrbanBench(kit, p, -5.2, 0, 3.30, 2.4, Math.PI)
+  addSignPanel(kit, p, signs.routeBoard, -5.2, 2.02, 3.52, 1.12, 1.40, 0.07, Math.PI)
+
+  addPlatformEdge(kit, p, -3.65, 3.65)
+  addFareGateBank(
+    kit,
+    p,
+    signs,
+    -8.50,
+    signs.islandCityBoundTransom,
+    signs.islandExitTransom,
+    [-2.78, -1.72, 1.72, 2.78],
+    3.66,
+    pavY(-8.50) - 0.10,
+  )
+  addQueueStanchions(kit, p, [-6.55, -5.10, -3.65], -3.22)
+  addQueueStanchions(kit, p, [-3.65, -2.75], 3.22)
+  for (const qz of [-2.85, 2.85]) kit.box(p.s.metal, -4.85, 0.002, qz, 3.8, 0.003, 0.045)
+
+  for (const side of [-1, 1]) {
+    kit.box(p.s.steel, -10.35, 2.22, side * 1.88, 0.18, 4.44, 0.16)
+    kit.panel(p.s.glass, -10.35, 1.65, side * 2.78, 1.62, 3.16, -Math.PI / 2)
+    kit.box(p.s.steel, -10.35, 3.30, side * 2.78, 0.12, 0.12, 1.68)
+  }
+  kit.box(p.s.steel, -10.35, 3.30, 0, 0.22, 0.20, 3.92)
+  kit.box(C.charcoal, -10.48, 0.002, 0, 0.36, 0.004, 3.40)
+  for (const gx of [-10.60, -10.48, -10.36]) kit.box(p.s.metal, gx, 0.0045, 0, 0.032, 0.003, 3.34)
+  // Animated NYC station clock mounted solidly to steel transom strut at exterior west pavilion flank
+  kit.box(p.s.steel, -10.35, 2.86, 2.78, 0.14, 0.90, 0.12)
+  const clock = addClock(kit, p, signs.clockFace, -10.50, 2.86, 2.78)
+
+  // Terrace and opening to the river walk.
+  kit.box(p.s.paving, -16.52, -0.14, 0, 12.26, 0.28, 9.70)
+  kit.box(p.s.stone, -16.52, -0.34, 0, 12.42, 0.18, 9.88)
+  kit.box(p.s.concrete, -16.52, -0.43 - (subH - 0.43) * 0.5, 0, 12.22, subH - 0.43, 9.68)
+  for (let gx = -21.6; gx <= -11.6; gx += 2.5) {
+    kit.box(C.curbDark, gx, 0.0015, 0, 0.045, 0.003, 9.2)
+  }
+  for (const gz of [-3.2, -1.6, 1.6, 3.2]) {
+    kit.box(C.curbDark, -16.52, 0.0015, gz, 11.8, 0.003, 0.045)
+  }
+  kit.box(p.s.stone, -19.0, 0.002, 0, 2.6, 0.004, 2.6, 0, Math.PI / 4)
+  kit.box(p.s.metal, -19.0, 0.0035, 0, 1.85, 0.003, 0.045)
+  kit.box(p.s.metal, -19.0, 0.0035, 0, 0.045, 0.003, 1.85)
+
+  kit.box(p.s.paving, -19.7, -0.14, 5.18, 3.10, 0.28, 0.72)
+  kit.box(p.s.concrete, -19.7, -0.28 - (subH - 0.28) * 0.5, 5.18, 3.04, subH - 0.28, 0.70)
+  addUrbanBench(kit, p, -19.7, 0, 5.14, 2.45, Math.PI)
+
+  addGlassCableRail(kit, p, -22.52, -4.72, -22.52, 4.72, 1.02, true, true, true, true)
+  addGlassCableRail(kit, p, -22.52, -4.72, -21, -4.72, 1.02, true, true, false, true)
+  addGlassCableRail(kit, p, -17, -4.72, -10.42, -4.72, 1.02, true, true, true, true)
+  addRiverWalk(kit, p)
+  addGlassCableRail(kit, p, -22.52, 4.72, -21.22, 4.72, 1.02, true, true, false, true)
+  addGlassCableRail(kit, p, -21.22, 5.46, -18.18, 5.46, 1.02, false, true, true, true)
+  for (const ax of [-21.22, -18.18]) addGlassCableRail(kit, p, ax, 4.72, ax, 5.46, 1.02, false, true, false, false)
+  addGlassCableRail(kit, p, -18.18, 4.72, -17.20, 4.72, 1.02, false, true, false, true)
+  addGlassCableRail(kit, p, -13.00, 4.72, -10.42, 4.72, 1.02, true, true, true, true)
+  addGlassCableRail(kit, p, -10.42, -4.72, -10.42, -3.68, 1.02, false, true, false, true)
+  addGlassCableRail(kit, p, -10.42, 3.68, -10.42, 4.72, 1.02, false, true, true, false)
+  kit.contactStrip(-22.24, 0.004, 0, 0.36, 9.2, 0)
+  kit.contactStrip(-13.7, 0.004, -4.46, 0.36, 6.4, -Math.PI / 2)
+
+  for (const bx of [-17.35, -12.85]) addBollardLight(kit, p, bx, 0, 4.55)
+
+  // The skyline plaque sits beside the pier entrance.
+  const pqX = -14.6, pqZ = -4.74, pqTilt = 0.48
+  for (const ox of [-0.46, 0.46]) {
+    kit.box(p.s.steel, pqX + ox, 1.02, pqZ, 0.065, 0.065, 0.11)
+    kit.beam(p.s.steel, [pqX + ox, 1.05, pqZ], [pqX + ox, 1.13, pqZ - 0.06], 0.036, 0.036)
+  }
+  kit.box(p.s.bronze, pqX, 1.135, pqZ - 0.06, 1.26, 0.032, 0.34, pqTilt, 0, 0)
+  const plaqueMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 0.30), signs.islandSkylinePlaque)
+  plaqueMesh.position.set(pqX, 1.135 + 0.020 * Math.cos(pqTilt), pqZ - 0.06 + 0.020 * Math.sin(pqTilt))
+  plaqueMesh.rotation.set(-(Math.PI / 2 - pqTilt), 0, 0)
+  plaqueMesh.receiveShadow = true
+
+  // 5. Broad Civic Granite Steps down to Roosevelt Island Ground (+Z side, x[-17.2, -13.0], y=0 -> -1.7m)
+  const stepCount = 9
+  const riser = Math.abs(groundY) / stepCount
+  for (let i = 0; i < stepCount; i++) {
+    const topY = -(i + 1) * riser
+    const sz = 4.98 + i * 0.32
+    kit.box(p.s.stone, -15.10, topY - 0.10, sz, 4.18, 0.20, 0.35)
+    kit.box(p.s.concrete, -15.10, (topY - 0.20 + footY) * 0.5, sz, 4.16, (topY - 0.20) - footY, 0.34)
+  }
+  kit.box(p.s.stone, -15.10, groundY - 0.08, 8.18, 4.86, 0.16, 1.15)
+  kit.box(p.s.concrete, -15.10, (groundY - 0.16 + footY) * 0.5, 8.18, 4.82, (groundY - 0.16) - footY, 1.12)
+  for (const sx of [-17.32, -12.88]) {
+    for (let k = 0; k < 3; k++) {
+      const cTop = -k * (Math.abs(groundY) / 3)
+      const cZ = 5.30 + k * 0.96
+      kit.box(p.s.stone, sx, (cTop + footY) * 0.5, cZ, 0.34, cTop - footY, 1.02)
+    }
+    kit.beam(p.s.metal, [sx, 0.96, 4.80], [sx, groundY + 0.96, 7.66], 0.036, 0.038)
+    for (const [hz, hy] of [[4.86, 0.0], [6.24, -0.82], [7.62, groundY]] as [number, number][]) {
+      kit.rod(p.s.steel, [sx, hy, hz], [sx, hy + 0.96, hz], 0.024, 8)
+    }
+  }
+  kit.beam(p.s.metal, [-15.10, 0.94, 4.88], [-15.10, groundY + 0.94, 7.66], 0.036, 0.038)
+  for (const [hz, hy] of [[4.94, 0.0], [6.28, -0.82], [7.60, groundY]] as [number, number][]) {
+    kit.rod(p.s.steel, [-15.10, hy, hz], [-15.10, hy + 0.94, hz], 0.024, 8)
+  }
+
+  // NYC Plaza Wayfinding Totem beside top of Main Street steps (outside |z|<4.35, at z=+5.06)
+  kit.contactPad(-12.25, 0.005, 5.06, 0.56, 0.56)
+  kit.box(p.s.steel, -12.25, 1.38, 5.06, 0.14, 2.76, 0.14)
+  addSignPanel(kit, p, signs.islandPlazaBlade, -12.25, 2.08, 5.00, 1.24, 0.62, 0.08, Math.PI)
+
+  for (const px of [-15.4, -12.0]) {
+    kit.box(p.s.concrete, px, (-1.18 + footY) * 0.5, -5.36, 2.40, -1.18 - footY, 1.04)
+    addPlanter(kit, p, grass, px, -1.18, -5.36, 2.24, 0.92, 0.56, 200 + Math.round(Math.abs(px)))
+  }
+  kit.box(p.s.concrete, -11.55, (-1.10 + footY) * 0.5, 5.42, 2.15, -1.10 - footY, 1.04)
+  addPlanter(kit, p, grass, -11.55, -1.10, 5.42, 1.98, 0.90, 0.56, 240)
+
+  const group = kit.finish()
+  group.name = 'roosevelt-island-tram-station'
+  const swayingGrass = grass.finish(p.urbanGrass)
+  group.add(...clock.hands, plaqueMesh, swayingGrass.mesh)
+  group.position.set(-5.4, 7.2, 957)
+
+  return {
+    group,
+    update(seconds: number, stationSeconds: number) {
+      updateClock(clock, stationSeconds)
+      swayingGrass.update(seconds)
+    },
+  }
+}
+
+export async function createTramStops() {
+  const surfaces = await loadSurfaces()
+  const palette = makePalette(surfaces)
+  const signs = makeSigns()
+
+  const manhattan = buildManhattan(palette, signs)
+  const island = buildRooseveltIsland(palette, signs)
+
+  const group = new THREE.Group()
+  group.name = 'nyc-tram-stops'
+  group.add(manhattan.group, island.group)
+
+  let lastSeconds = Number.NaN
+  let lastStationSeconds = Number.NaN
+  function update(seconds: number, stationSeconds = routes.nyc.start + seconds) {
+    if (seconds === lastSeconds && stationSeconds === lastStationSeconds) return
+    lastSeconds = seconds
+    lastStationSeconds = stationSeconds
+    manhattan.update(seconds, stationSeconds)
+    island.update(seconds, stationSeconds)
+    palette.signalGreen.emissiveIntensity = seconds === 0 ? 0.85 : 0.85 + 0.14 * Math.sin(seconds * 2.2)
+  }
+
+  update(0, routes.nyc.start)
+  return { group, update }
+}

@@ -144,7 +144,40 @@ header {
   letter-spacing: .17em;
   margin-bottom: 13px;
 }
-.edition span { height: 1px; width: 36px; background: currentColor; }
+.edition i { height: 1px; width: 36px; background: currentColor; }
+#destinations {
+  display: flex;
+  align-items: center;
+  border-radius: 28px;
+  padding: 4px;
+  background: #10212894;
+  border: var(--line);
+  backdrop-filter: blur(14px);
+}
+#destinations button {
+  height: 38px;
+  padding: 0 16px 0 11px;
+  gap: 9px;
+  border-radius: 22px;
+  font-size: 14px;
+  font-weight: 580;
+  letter-spacing: -.02em;
+}
+#destinations .flag, .ny-mark { width: 20px; height: 20px; margin: 0; }
+.ny-mark {
+  background: #ffc04b;
+  color: #182333;
+  font: 800 10px/20px Inter, sans-serif;
+  letter-spacing: -.06em;
+  text-align: center;
+  border-radius: 50%;
+}
+#destinations button:hover { background: #ffffff26; }
+#destinations button[aria-pressed=true] { background: #fffdf5; color: #152427; }
+body:not([data-state=ready]) #destinations, body:not([data-state=finished]) .location,
+body[data-route=nyc] .alps-only, body:not([data-route=nyc]) .city-only,
+#photos[data-route=nyc] .flag, #photos:not([data-route=nyc]) .ny-mark { display: none; }
+[data-route=nyc] #overlay { --red: #e03c2c; }
 .pace { margin-top: 15px; font-size: 14px; letter-spacing: -.013em; color: #fffe; }
 #start svg { width: 25px; height: 25px; }
 #quick svg { width: 16px; height: 16px; }
@@ -206,6 +239,15 @@ body:not(.photograph) #finder, .photograph #journey, .photograph header { displa
 }
 #hint span { width: 3px; height: 3px; background: currentColor; border-radius: 50%; }
 #camera-on { height: 48px; font-size: 15px; padding: 0 18px; }
+#telescope, #river-walk {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  height: 48px;
+  padding: 0 18px;
+  font-size: 15px;
+  background-color: #18292cbb;
+}
 kbd { display: inline-block; font: 500 12px Inter, sans-serif; background: #fff2; min-width: 23px; line-height: 22px; padding: 0 5px; text-align: center; border-radius: 5px; }
 #camera-on kbd { border: var(--line); line-height: 19px; min-width: 20px; font-size: 11px; }
 #finder { box-shadow: inset 0 0 96px #0005; }
@@ -218,6 +260,63 @@ kbd { display: inline-block; font: 500 12px Inter, sans-serif; background: #fff2
 }
 #freeze { position: absolute; top: 4.6vh; left: var(--edge); }
 #camera-off { position: absolute; top: 4.6vh; right: var(--edge); }
+#resolution {
+  position: absolute;
+  top: 4.6vh;
+  left: 50%;
+  translate: -50% 0;
+  height: 42px;
+  padding: 0 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#resolution span + span { border-left: var(--line); padding-left: 11px; font-size: 12px; }
+#resolution[aria-pressed=true] { background: #132628e3; border-color: #e5c990; color: #ffe6b6; }
+.scoping #finder {
+  background: radial-gradient(ellipse 66% 78%, transparent 62%, #081219a6 92%, #060c0e 100%);
+  box-shadow: inset 0 0 9vmin #08151899;
+}
+.scoping .grid, .scoping .zoom, body:not(.scoping) #peak-controls { display: none; }
+#peak-controls {
+  display: flex;
+  align-items: center;
+  font-weight: 550;
+  font-size: 14px;
+  border: var(--line);
+  background: #142124ce;
+  border-radius: 30px;
+  white-space: nowrap;
+}
+#peak-controls button { width: 48px; height: 44px; border-radius: 50%; }
+#peak-controls button:focus-visible { outline-offset: -4px; outline-width: 2px; }
+#prev-peak svg { transform: rotate(180deg); }
+#summit-pin {
+  position: absolute;
+  translate: -50% calc(-100% - 29px);
+  background: #142124d9;
+  padding: 9px 15px;
+  border: var(--line);
+  border-radius: 12px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 16px;
+  letter-spacing: -.02em;
+  pointer-events: none;
+}
+#summit-pin strong { font-weight: 600; }
+#summit-pin span { display: block; margin-top: 4px; font-size: 12px; color: #f3d9a5; letter-spacing: 0; }
+#summit-pin::before, #summit-pin::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  translate: -50% 0;
+  background: #ffdf9e;
+  width: 2px;
+  height: 26px;
+  box-shadow: 0 1px 4px #172E39a6;
+}
+#summit-pin::after { margin-top: 25px; width: 8px; height: 8px; border: 1px solid #252014b3; border-radius: 50%; }
 .camera-tools { position: absolute; bottom: 5vh; left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 17px; }
 .zoom button { width: 40px; height: 36px; font-size: 22px; font-weight: 350; }
 #zoom { width: 48px; text-align: center; }
@@ -339,6 +438,14 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   #camera-on kbd { display: none; }
 }
 @media (max-width: 620px) {
+  #destinations button { font-size: 13px; padding: 0 11px; }
+  #destinations .flag, #destinations .ny-mark { display: none; }
+  .route { gap: .42em; font-size: clamp(16px, 5.2vw, 22px); }
+  .location { max-width: 43%; }
+  #telescope, #river-walk { bottom: 65px; }
+  #resolution { padding: 0 12px; gap: 8px; font-size: 13px; }
+  #resolution span + span { padding-left: 8px; }
+  #summit-pin { font-size: 14px; padding: 7px 10px; }
   #photos { width: 95vw; border-radius: 16px; }
   #album-title span:last-child { display: none; }
   .album-bar { gap: 6px; padding-block: 12px; }
@@ -370,6 +477,11 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   [data-state=riding] #album { bottom: max(44px, 6vh); }
 }
 @media (max-height: 490px) {
+  .camera-tools { gap: 10px; }
+  #shutter { width: 57px; height: 57px; }
+  #summit-pin { translate: -50% 14px; }
+  #summit-pin::before { top: -15px; height: 15px; }
+  #summit-pin::after { top: -20px; margin: 0; }
   .album-bar, .photo-actions { padding-block: 7px; }
   #filmstrip { padding-block: 4px; }
   #filmstrip img { width: 48px; height: 32px; }
@@ -381,6 +493,10 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   .pace { margin-top: 9px; font-size: 12px; }
 }
 @media (max-width: 370px) {
+  #destinations button { padding: 0 8px; font-size: 12px; }
+  #telescope, #river-walk { left: 0; translate: none; }
+  #resolution { padding: 0 9px; font-size: 12px; }
+  #resolution span + span { font-size: 11px; }
   #photos .pill { padding: 0 10px; }
   #photos .pill svg { display: none; }
   :root { --edge: 14px; }

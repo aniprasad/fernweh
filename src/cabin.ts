@@ -610,7 +610,7 @@ interface PassingMaterials extends SharedMaterials, LiveryMaterials {
 }
 
 let cachedSharedMats: SharedMaterials | null = null;
-const cachedLiveryMats = new Map<1 | 2, LiveryMaterials>();
+const cachedLiveryMats = new Map<string, LiveryMaterials>();
 let cachedBogieTemplate: THREE.Group | null = null;
 
 function getSharedMaterials(): SharedMaterials {
@@ -715,10 +715,11 @@ function getSharedMaterials(): SharedMaterials {
   return cachedSharedMats;
 }
 
-function getLiveryMaterials(carNumber: 1 | 2): LiveryMaterials {
-  const existing = cachedLiveryMats.get(carNumber);
+function getLiveryMaterials(carNumber: 1 | 2, city: boolean): LiveryMaterials {
+  const key = `${city}:${carNumber}`;
+  const existing = cachedLiveryMats.get(key);
   if (existing) return existing;
-  const tex = getLiveryTextures(carNumber);
+  const tex = getLiveryTextures(carNumber, city);
   const mats: LiveryMaterials = {
     sideLivery: new THREE.MeshStandardMaterial({
       map: tex.exteriorSideLivery,
@@ -748,61 +749,117 @@ function getLiveryMaterials(carNumber: 1 | 2): LiveryMaterials {
       polygonOffsetFactor: -2,
     }),
   };
-  cachedLiveryMats.set(carNumber, mats);
+  cachedLiveryMats.set(key, mats);
   return mats;
 }
 
-// A faint reflection of the opposite wall gives the passenger a depth cue
-// when changing windows. Use the cabin's dimensions rather than a second render.
-function glazing() {
+// Subtle view-dependent reflection of the cabin interior and opposite sky without extra passes.
+function glazing(city: boolean, leafOffset = new THREE.Vector3()) {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    uniforms: {
+      uLeafOffset: { value: leafOffset },
+    },
     vertexShader: `
-      varying vec2 st;
-      varying vec3 pane, sight, inward;
+      uniform vec3 uLeafOffset;
+      varying vec3 vLocal, vPane, vInward, vSight, vWorldSight, vWorldNormal;
       void main() {
-        st = uv;
-        pane = position;
-        inward = normal;
-        sight = position - (inverse(modelMatrix) * vec4(cameraPosition, 1.)).xyz;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+        vLocal = position;
+        vPane = position + uLeafOffset;
+        vInward = normal;
+        mat3 rot = mat3(modelMatrix);
+        vec3 worldPos = (modelMatrix * vec4(position, 1.)).xyz;
+        vWorldSight = worldPos - cameraPosition;
+        vSight = vWorldSight * rot;
+        vWorldNormal = rot * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
-      varying vec2 st;
-      varying vec3 pane, sight, inward;
+      const vec3 sunDir = normalize(vec3(${city ? '-.86, .68, -.42' : '9., 11., 5.'}));
+      varying vec3 vLocal, vPane, vInward, vSight, vWorldSight, vWorldNormal;
       void main() {
-        vec3 eye = normalize(sight);
-        vec3 ray = reflect(eye, inward);
-        vec2 window = vec2(1.84, 2.84);
-        vec2 t = (window - sign(ray.xz)*pane.xz) / max(abs(ray.xz),vec2(.000001));
-        vec3 opposite = pane + min(t.x,t.y) * ray;
-        float direction = 1. - abs(dot(eye, inward));
-        vec2 margin = min(st,1.-st);
-        float seal = 1.-smoothstep(.015,.04,min(margin.x,margin.y));
-        float rim = (1. - smoothstep(.018,.055,abs(opposite.y - .85)));
-        float inside = smoothstep(.63,.72,opposite.y) * (1.-smoothstep(2.30,2.40,opposite.y));
-        float strut = min(abs(abs(opposite.z) - .9), abs(opposite.z));
-        float post = (1.-smoothstep(.055,.12,strut)) * step(t.x,t.y);
-        float intensity = (.024 + .18*pow(direction,3.)) * (1. - seal);
-        vec3 sky = mix(vec3(.27,.32,.27),vec3(.72,.83,.94),smoothstep(-.18,.17,ray.y));
-        vec3 color = mix(vec3(.13,.14,.15),sky,inside * (1. - post));
-        color = mix(color,vec3(.81,.83,.85),rim);
-        gl_FragColor = vec4(mix(color,vec3(.048,.053,.058),seal),max(.88*seal,intensity));
+        vec3 n = normalize(vInward);
+        vec3 eye = normalize(vSight);
+        float ndv = clamp(-dot(eye, n), 0., 1.);
+        vec3 ray = reflect(eye, n);
+        vec3 wRay = reflect(normalize(vWorldSight), normalize(vWorldNormal));
+
+        // Ray-box intersection against the cabin interior (x: +/-1.85, y: 0..2.55, z: +/-2.85).
+        vec3 hitMask = step(vec3(1e-5), abs(ray));
+        vec3 safeRay = mix(vec3(1.), ray, hitMask);
+        vec3 target = mix(vec3(-1.85, 0., -2.85), vec3(1.85, 2.55, 2.85), step(vec3(0.), safeRay));
+        vec3 tBox = mix(vec3(1e5), max((target - vPane) / safeRay, vec3(0.)), hitMask);
+        float tWall = min(tBox.x, tBox.z);
+        float tHit = min(tWall, tBox.y);
+        vec3 hit = vPane + ray * tHit;
+
+        float hitY = step(tBox.y, tWall);
+        float hitCeil = hitY * step(0., ray.y);
+        float hitFloor = hitY * (1. - step(0., ray.y));
+        float hitX = (1. - hitY) * step(tBox.x, tBox.z);
+
+        // Opposite wall openings, pillars, door stiles, sill bead and brushed handrail.
+        float winBand = smoothstep(.64, .70, hit.y) * (1. - smoothstep(2.30, 2.36, hit.y));
+        float endOpen = 1. - smoothstep(1.50, 1.58, abs(hit.x));
+        float sideOpen = (1. - smoothstep(2.50, 2.58, abs(hit.z)))
+          * smoothstep(.045, .105, abs(abs(hit.z) - .90))
+          * smoothstep(.022, .062, abs(hit.z));
+        float oppWindow = (1. - hitY) * winBand * mix(endOpen, sideOpen, hitX);
+        float handrail = (1. - hitY) * (1. - smoothstep(.012, .036, abs(hit.y - .85)));
+        float sillBead = (1. - hitY) * (1. - smoothstep(.010, .032, abs(hit.y - .64)))
+          * (1. - hitX * (1. - smoothstep(.80, .86, abs(hit.z))));
+
+        // Reflected sky & horizon through opposite windows using world-space sun alignment.
+        vec3 outsideRefl = mix(vec3(.30, .35, .33), vec3(.86, .89, .91), smoothstep(-.16, .04, wRay.y));
+        outsideRefl = mix(outsideRefl, vec3(.56, .73, .91), smoothstep(.04, .48, wRay.y));
+        outsideRefl += vec3(1., .95, .85) * (.38 * pow(max(dot(wRay, sunDir), 0.), 10.));
+
+        // Acoustic ceiling cassettes & warm overhead linear LED strips (x = +/-1.06, |z| < 2.31).
+        float ledBand = (1. - smoothstep(.022, .075, abs(abs(hit.x) - 1.06)))
+          * (1. - smoothstep(2.24, 2.36, abs(hit.z)));
+        float ceilRib = 1. - smoothstep(.018, .05, abs(mod(hit.z + .45, .9) - .45));
+        vec3 ceilCol = mix(vec3(.42, .44, .46), vec3(.22, .24, .26), ceilRib * .45);
+        ceilCol = mix(ceilCol, vec3(1., .97, .90), ledBand * .88);
+
+        vec3 wallCol = mix(vec3(.13, .15, .17), outsideRefl, oppWindow);
+        wallCol = mix(wallCol, vec3(.54, .50, .46), sillBead * .48);
+        wallCol = mix(wallCol, vec3(.84, .86, .88), handrail * .72);
+        vec3 refl = mix(wallCol, ceilCol, hitCeil);
+        refl = mix(refl, vec3(.09, .10, .11), hitFloor);
+        refl = mix(refl, refl * vec3(.95, .99, 1.), .30);
+
+        float grazing = 1. - ndv;
+        float fresnel = .010 + .185 * pow(grazing, 3.5);
+        float luma = clamp(dot(refl, vec3(.299, .587, .114)), 0., 1.);
+        float sunGlint = pow(max(dot(wRay, sunDir), 0.), 42.) * (.18 + .82 * grazing) * oppWindow;
+        refl += vec3(1., .96, .88) * (sunGlint * .35);
+
+        // Uniform metric edge darkening behind the 3D EPDM gaskets (works identically on doors & fixed panes).
+        float dy = min(vLocal.y - .675, 2.33 - vLocal.y);
+        float az = abs(vLocal.z);
+        float dxX = mix(min(az - .054, .794 - az), min(az - .96, 2.54 - az), step(.90, az));
+        float dx = mix(1.54 - abs(vLocal.x), dxX, step(.5, abs(n.x)));
+        float edge = 1. - smoothstep(.006, .028, min(dx, dy));
+
+        float reflAlpha = fresnel * (.35 + .65 * smoothstep(.10, .82, luma)) + sunGlint * .04;
+        vec3 finalCol = mix(refl, vec3(.045, .052, .058), edge);
+        float finalAlpha = max(reflAlpha * (1. - .65 * edge), .30 * edge);
+        gl_FragColor = vec4(finalCol, clamp(finalAlpha, 0., .34));
       }`,
   });
 }
 
-function getPassengerMaterials(): PassengerMaterials {
+function getPassengerMaterials(city: boolean): PassengerMaterials {
   const shared = getSharedMaterials();
   const sTex = getSharedTextures();
-  const iTex = getInteriorTextures();
-  const livery = getLiveryMaterials(1);
+  const iTex = getInteriorTextures(city);
+  const livery = getLiveryMaterials(1, city);
   return {
     ...shared,
     ...livery,
     dadoComposite: new THREE.MeshStandardMaterial({
-      color: 0x393e45,
+      color: city ? 0x254457 : 0x393e45,
       metalness: 0.12,
       roughness: 0.68,
       envMapIntensity: 0.5,
@@ -825,7 +882,7 @@ function getPassengerMaterials(): PassengerMaterials {
       metalness: 0.06,
       envMapIntensity: 0.45,
     }),
-    interiorGlass: glazing(),
+    interiorGlass: glazing(city),
     // Outward-facing reflective glass (backface-culled from inside so valley vistas stay clear).
     passengerExteriorGlass: new THREE.MeshPhysicalMaterial({
       color: 0x23313d,
@@ -868,9 +925,9 @@ function getPassengerMaterials(): PassengerMaterials {
   };
 }
 
-function getPassingMaterials(): PassingMaterials {
+function getPassingMaterials(city: boolean): PassingMaterials {
   const shared = getSharedMaterials();
-  const livery = getLiveryMaterials(2);
+  const livery = getLiveryMaterials(2, city);
   return {
     ...shared,
     ...livery,
@@ -949,6 +1006,7 @@ function addRoofCrownAndBalcony(
   accentB: GeometryBucket,
   balconyGlassB: GeometryBucket,
   bowSign: 1 | -1,
+  city: boolean,
 ): void {
   // Hollow lower crown fascia clears the interior ceiling (y = 2.55); solid deck starts above y = 2.576.
   frameB.add(
@@ -985,6 +1043,19 @@ function addRoofCrownAndBalcony(
       6,
     ),
   );
+
+  if (city) {
+    // The city tram has an enclosed services roof, not the Swiss sun deck.
+    frameB.addBox(3.38, .145, 5.34, 0, 2.71, 0);
+    for (const side of [-1, 1]) {
+      steelB.addBox(1.64, .27, 1.04, 0, 2.89, side * 1.8);
+      for (let i = -6; i <= 6; i++) {
+        frameB.addBox(.065, .03, .79, i * .113, 3.035, side * 1.8);
+      }
+      stainlessB.addBox(.045, .055, 5.22, side * 1.62, 2.82, 0);
+    }
+    return;
+  }
 
   // Royal Ride open-air slatted rooftop deck
   const deckHalfW = 1.72;
@@ -1085,6 +1156,7 @@ function addRoofCrownAndBalcony(
 function buildMovingDoorLeaf(
   mats: PassengerMaterials,
   leafSign: 1 | -1,
+  innerGlass: THREE.Material = mats.interiorGlass,
 ): THREE.Group {
   const leaf = new THREE.Group();
   leaf.name = leafSign < 0 ? 'PlayerDoorLeafNegZ' : 'PlayerDoorLeafPosZ';
@@ -1176,7 +1248,7 @@ function buildMovingDoorLeaf(
     frameB.buildMesh(mats.anthraciteFrame, 'DoorLeafFrame', true, true),
     rubberB.buildMesh(mats.epdmRubber, 'DoorLeafRubber', true, true),
     stainlessB.buildMesh(mats.satinStainless, 'DoorLeafHardware', true, true),
-    innerGlassB.buildMesh(mats.interiorGlass, 'DoorLeafInnerGlass', false, false, 2),
+    innerGlassB.buildMesh(innerGlass, 'DoorLeafInnerGlass', false, false, 2),
     outerGlassB.buildMesh(mats.passengerExteriorGlass, 'DoorLeafOuterGlass', false, false, 2),
     decalB.buildMesh(mats.doorDecal, 'DoorLeafDecal', false, false, 3),
   ];
@@ -1187,9 +1259,9 @@ function buildMovingDoorLeaf(
 }
 
 // ── PLAYER CABIN #1 (Unified Close-Up Interior + Hero Parked Exterior + Animated -X Doors) ──
-function buildPassengerCabin(mats: PassengerMaterials) {
+function buildPassengerCabin(mats: PassengerMaterials, city: boolean) {
   const root = new THREE.Group();
-  root.name = 'WengenCabinPassenger';
+  root.name = city ? 'EastRiverPassenger' : 'WengenCabinPassenger';
 
   const frameB = new GeometryBucket();
   const dadoB = new GeometryBucket();
@@ -1661,14 +1733,16 @@ function buildPassengerCabin(mats: PassengerMaterials) {
   if (noseLiveryMesh) root.add(noseLiveryMesh);
 
   // 11. Shared Roof Crown, Royal Ride Rooftop Balcony, Mirrored Swan-Neck Hanger (+X bow) & Bogie
-  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, 1);
+  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, 1, city);
   buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, 1);
   const bogie = getBogieInstance(mats);
   root.add(bogie);
 
   // 12. Moving -X Bi-Parting Plug-Sliding Doors
-  const doorNegZ = buildMovingDoorLeaf(mats, -1);
-  const doorPosZ = buildMovingDoorLeaf(mats, 1);
+  const doorNegOffset = new THREE.Vector3();
+  const doorPosOffset = new THREE.Vector3();
+  const doorNegZ = buildMovingDoorLeaf(mats, -1, glazing(city, doorNegOffset));
+  const doorPosZ = buildMovingDoorLeaf(mats, 1, glazing(city, doorPosOffset));
   root.add(doorNegZ, doorPosZ);
 
   // 13. Finalize Batched Static Meshes
@@ -1702,14 +1776,16 @@ function buildPassengerCabin(mats: PassengerMaterials) {
       const z = DOOR_SLIDE_Z * THREE.MathUtils.smoothstep(fraction, .18, 1);
       doorNegZ.position.set(x, 0, -z);
       doorPosZ.position.set(x, 0, z);
+      doorNegOffset.set(x, 0, -z);
+      doorPosOffset.set(x, 0, z);
     },
   };
 }
 
 // ── PASSING HERO CABIN #2 (Seen From Outside) ──
-function buildPassingCabin(mats: PassingMaterials) {
+function buildPassingCabin(mats: PassingMaterials, city: boolean) {
   const root = new THREE.Group();
-  root.name = 'WengenCabinExterior';
+  root.name = city ? 'EastRiverExterior' : 'WengenCabinExterior';
 
   const scarletB = new GeometryBucket();
   const frameB = new GeometryBucket();
@@ -1814,7 +1890,7 @@ function buildPassingCabin(mats: PassingMaterials) {
   if (noseLiveryMesh) root.add(noseLiveryMesh);
 
   // Shared roof crown, Royal Ride balcony, swan-neck hanger (-X bow) & cached bogie
-  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, -1);
+  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, -1, city);
   buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, -1);
 
   const bogie = getBogieInstance(mats);
@@ -2140,10 +2216,10 @@ function getBogieInstance(mats: SharedMaterials): THREE.Group {
   return cachedBogieTemplate.clone(true);
 }
 
-export function createPassengerCar() {
-  return buildPassengerCabin(getPassengerMaterials());
+export function createPassengerCar(city: boolean) {
+  return buildPassengerCabin(getPassengerMaterials(city), city);
 }
 
-export function createPassingCar() {
-  return buildPassingCabin(getPassingMaterials());
+export function createPassingCar(city: boolean) {
+  return buildPassingCabin(getPassingMaterials(city), city);
 }

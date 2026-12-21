@@ -2,20 +2,32 @@ import * as THREE from 'three'
 import { createPassengerCar, createPassingCar } from './cabin'
 import { createLift, placeCar } from './lift'
 import { addScenery } from './scenery'
-import { Journey, quickDuration, type Mode } from './journey'
+import { Journey, quickDuration, type Mode, type Route } from './journey'
+import { createTelescope } from './telescope'
+import { printSize } from './postcard'
 import type { createStations } from './stations'
+import type { eastRiver } from './eastRiver'
 
 const { clamp } = THREE.MathUtils
 
+export function createRenderer(canvas: HTMLCanvasElement) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  return renderer
+}
+
 export class Ride {
-  trip = new Journey('quick')
+  trip: Journey
+  private readonly telescope = createTelescope()
   private readonly scene = new THREE.Scene()
   private readonly camera = new THREE.PerspectiveCamera(66, 1, .12, 36000)
-  private readonly passenger = createPassengerCar()
-  private readonly other = createPassingCar()
-  private readonly renderer: THREE.WebGLRenderer
+  private readonly passenger: ReturnType<typeof createPassengerCar>
+  private readonly other: ReturnType<typeof createPassingCar>
+  private readonly canvas: HTMLCanvasElement
   private stations?: Awaited<ReturnType<typeof createStations>>
   private landscape?: Awaited<ReturnType<typeof addScenery>>
+  private city?: Awaited<ReturnType<typeof eastRiver>>
   private readonly toOther = new THREE.Vector3()
   private readonly cameraRight = new THREE.Vector3()
   private readonly sun = new THREE.DirectionalLight(0xfff1d3, 2.73)
@@ -23,12 +35,12 @@ export class Ride {
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shadowRadius = 0
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({
-      canvas, antialias: true, powerPreference: 'high-performance',
-    })
-    this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFShadowMap
+  constructor(private readonly renderer: THREE.WebGLRenderer, readonly route: Route = 'wengen') {
+    this.canvas = renderer.domElement
+    const city = route === 'nyc'
+    this.trip = new Journey('quick', route)
+    this.passenger = createPassengerCar(city)
+    this.other = createPassingCar(city)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(1536, 1536)
     this.sun.shadow.normalBias = .008
@@ -36,16 +48,62 @@ export class Ride {
     this.passenger.car.add(this.camera)
     const bounce = new THREE.DirectionalLight(0xe0edff, .45)
     bounce.position.set(-5, 3, -8)
-    this.scene.add(this.passenger.car, this.other.car, createLift(), this.sun, this.sun.target,
-      new THREE.HemisphereLight(0xe3edff, 0xcac5b4, 1.28), bounce)
+    if (city) {
+      this.sunlight.set(-.86,.68,-.42).normalize()
+      this.sun.color.setHex(0xffdfad)
+      this.sun.intensity = 2.59
+      bounce.position.set(7, 4, 8)
+      bounce.intensity = .33
+    }
+    this.scene.add(this.passenger.car, this.other.car, createLift(city), this.sun, this.sun.target,
+      new THREE.HemisphereLight(city ? 0xd7e8ff : 0xe3edff, 0xcac5b4, 1.28), bounce)
   }
 
   async load(progress: (fraction: number) => void) {
-    this.landscape = await addScenery(this.scene, progress)
+    if (this.route === 'nyc') {
+      const { eastRiver } = await import('./eastRiver')
+      this.city = await eastRiver(this.scene, progress)
+    } else {
+      this.landscape = await addScenery(this.scene, progress)
+    }
     await this.waitForGraphics()
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) {
       await this.renderer.compileAsync(this.scene, this.camera)
     }
+  }
+
+  // Release GPU handles on route changes and before Three rebuilds a lost
+  // context. The scene's CPU data remains available for restoration.
+  releaseGraphics() {
+    const textures = new Set<THREE.Texture>()
+    const materials = new Set<THREE.Material>()
+    const geometries = new Set<THREE.BufferGeometry>()
+    function collect(value: unknown) {
+      if (value instanceof THREE.Texture) textures.add(value)
+    }
+    this.scene.traverse(object => {
+      if (object instanceof THREE.InstancedMesh) object.dispose()
+      if (!(object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points)) return
+      geometries.add(object.geometry)
+      if (Array.isArray(object.material)) object.material.forEach(m => materials.add(m))
+      else materials.add(object.material)
+    })
+    collect(this.scene.environment)
+    collect(this.scene.background)
+    materials.forEach(material => {
+      Object.values(material).forEach(collect)
+      if (material instanceof THREE.ShaderMaterial) {
+        Object.values(material.uniforms).forEach(uniform => collect(uniform.value))
+      }
+      material.dispose()
+    })
+    geometries.forEach(geometry => geometry.dispose())
+    this.city?.dispose()
+    textures.forEach(texture => {
+      if (!texture.isRenderTargetTexture) texture.dispose()
+    })
+    this.sun.shadow.dispose()
+    this.renderer.renderLists.dispose()
   }
 
   // Three rebuilds its GL resources on restoration. Keep the loaded geography,
@@ -81,18 +139,25 @@ export class Ride {
 
   cover() {
     const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
-    this.trip = new Journey('quick')
+    this.trip = new Journey('quick', this.route)
     this.trip.seconds = quickDuration / 2 + .63
     this.trip.x = -1.07
     this.trip.z = -1.4
     this.trip.pitch = -.18 - narrow * .25
     this.trip.yaw = 1.35 - narrow * .24
+    if (this.route === 'nyc') {
+      this.trip.seconds = 30.88 - .25 * narrow
+      this.trip.x = -1.42
+      this.trip.z = -1.64
+      this.trip.yaw = 1.28 - .20 * narrow
+      this.trip.pitch = -.14 - .154 * narrow
+    }
     this.zoom = 1
     this.draw()
   }
 
   async begin(mode: Mode) {
-    if (mode === 'round' && !this.stations) {
+    if (mode === 'round' && this.route === 'wengen' && !this.stations) {
       if (!this.landscape) throw new Error('Landscape not loaded.')
       const { createStations } = await import('./stations')
       const [stations, meadow] = await Promise.all([createStations(this.landscape.spruce), this.landscape.loadCloseups()])
@@ -101,7 +166,7 @@ export class Ride {
       this.scene.add(this.stations.group)
     }
     await this.waitForGraphics()
-    this.trip = new Journey(mode)
+    this.trip = new Journey(mode, this.route)
     this.zoom = 1
     this.resize()
     this.draw()
@@ -118,7 +183,7 @@ export class Ride {
   }
 
   set zoom(value: number) {
-    this.camera.zoom = clamp(value, 1, 3)
+    this.camera.zoom = this.trip.usingTelescope ? 3.5 : clamp(value, 1, 3)
     this.camera.updateProjectionMatrix()
   }
 
@@ -127,7 +192,18 @@ export class Ride {
   }
 
   look(horizontal: number, vertical: number) {
-    this.trip.look(horizontal / this.zoom, vertical / this.zoom)
+    if (this.trip.usingTelescope) this.telescope.pan(horizontal / this.zoom, vertical / this.zoom)
+    else this.trip.look(horizontal / this.zoom, vertical / this.zoom)
+  }
+
+  get peakMarker() {
+    if (this.trip.usingTelescope) {
+      return this.telescope.marker(this.camera, this.canvas.clientWidth, this.canvas.clientHeight)
+    }
+  }
+
+  nextPeak(direction: number) {
+    if (this.trip.usingTelescope) this.telescope.step(direction)
   }
 
   move(dt: number, keys: Set<string>, paused: boolean) {
@@ -152,11 +228,18 @@ export class Ride {
     const { trip } = this
     const sway = !this.reduceMotion.matches
     const bob = sway && trip.walking ? Math.sin(trip.distanceWalked * 9) * .012 : 0
-    this.camera.position.set(trip.x, 1.62 + bob, trip.z)
-    this.camera.rotation.set(trip.pitch, trip.yaw, 0, 'YXZ')
+    if (trip.usingTelescope) {
+      this.camera.position.copy(this.telescope.lens)
+      this.camera.rotation.copy(this.telescope.rotation)
+    } else {
+      this.camera.position.set(trip.x, 1.62 + bob, trip.z)
+      this.camera.rotation.set(trip.pitch, trip.yaw, 0, 'YXZ')
+    }
     placeCar(this.passenger, trip, true, sway)
     placeCar(this.other, trip, false, sway)
-    this.landscape?.update(sway ? trip.clock : 0, this.passenger.car.position, this.other.car.position, !trip.quick)
+    const time = sway ? trip.clock : 0
+    this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
+    this.city?.update(time, this.passenger.car.position, this.other.car.position, trip.stationSeconds)
     this.passenger.setDoorOpening(trip.doors)
     if (this.stations) {
       this.stations.group.visible = !trip.quick
@@ -174,28 +257,69 @@ export class Ride {
     }
     this.camera.getWorldPosition(this.sun.target.position)
     this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunlight, radius * 2.5)
+    this.city?.reflect(this.renderer, this.camera)
     this.renderer.render(this.scene, this.camera)
   }
 
-  async takePhoto() {
+  photoSize(large: boolean) {
+    const { width, height, clientWidth, clientHeight } = this.canvas
+    return large ? printSize(clientWidth || width, clientHeight || height) : { width, height }
+  }
+
+  private renderPrint(ctx: CanvasRenderingContext2D) {
+    // Four off-axis renders share the shutter instant, shadows and viewport
+    // framing. Never allocate a 4K multisampled WebGL buffer on the laptop.
+    const { width, height } = ctx.canvas
+    const tileW = Math.ceil(width / 2), tileH = Math.ceil(height / 2)
+    const original = this.photoSize(false)
+    const { renderer, camera } = this
+    const gl = renderer.getContext()
+    const aspect = camera.aspect
+    const update = renderer.shadowMap.autoUpdate
+    try {
+      renderer.shadowMap.autoUpdate = false
+      renderer.setSize(tileW, tileH, false)
+      if (gl.drawingBufferWidth !== tileW || gl.drawingBufferHeight !== tileH) {
+        throw new Error('Print tile exceeds the graphics buffer.')
+      }
+      for (let y = 0; y < height; y += tileH) {
+        for (let x = 0; x < width; x += tileW) {
+          camera.setViewOffset(width, height, x, y, tileW, tileH)
+          renderer.render(this.scene, camera)
+          ctx.drawImage(this.canvas, x, y)
+        }
+      }
+      if (gl.isContextLost()) throw new Error('Graphics interrupted during capture.')
+    } finally {
+      camera.aspect = aspect
+      camera.clearViewOffset()
+      renderer.shadowMap.autoUpdate = update
+      renderer.setSize(original.width, original.height, false)
+      if (!gl.isContextLost()) renderer.render(this.scene, camera)
+    }
+  }
+
+  async takePhoto(large = false) {
     // Copy during the render turn so the WebGL buffer need not be preserved.
     this.draw()
     const image = document.createElement('canvas')
-    image.width = this.canvas.width
-    image.height = this.canvas.height
+    const size = this.photoSize(large)
+    image.width = size.width
+    image.height = size.height
     const ctx = image.getContext('2d', { alpha: false })
     if (!ctx) throw new Error('Could not create the photo.')
     // MSAA coverage at grass edges can leave fractional alpha in WebGL.
     // Composite against the same ground as the player, not the postcard paper.
     ctx.fillStyle = getComputedStyle(document.documentElement).backgroundColor
     ctx.fillRect(0, 0, image.width, image.height)
-    ctx.drawImage(this.canvas, 0, 0)
+    if (large) this.renderPrint(ctx)
+    else ctx.drawImage(this.canvas, 0, 0)
     ctx.font = `${Math.max(11, image.width / 135)}px sans-serif`
     ctx.textAlign = 'right'
     ctx.shadowColor = '#000'
     ctx.shadowBlur = 3
     ctx.fillStyle = 'rgba(255,255,255,.85)'
-    ctx.fillText('©swisstopo', image.width - 12, image.height - 12)
+    ctx.fillText(this.trip.line.credit, image.width - 12, image.height - 12)
     // The filmstrip should not keep a decoded full-size bitmap for every shot.
     const preview = document.createElement('canvas')
     preview.width = 192

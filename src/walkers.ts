@@ -21,8 +21,9 @@ const village: Site[] = [
   [-672.54, 1278.3, 303], [-667, 1278.15, 312],
 ]
 
-function trail(samples: Site[], pace: number, start: number, jackets: [number, number]) {
+export function trail(samples: Site[], pace: number, start: number, jackets: [number, number], sun: [number, number] = [9, 5]) {
   const path = new THREE.CatmullRomCurve3(samples.map(p => new THREE.Vector3(...p)))
+  const towardSun = new THREE.Vector2(...sun).normalize().multiplyScalar(.6)
   const length = path.getLength()
   const duration = length / pace + 1
   const group = new THREE.Group()
@@ -101,8 +102,8 @@ function trail(samples: Site[], pace: number, start: number, jackets: [number, n
         piece(jacket, side * .207, hip + .38, .03 - swing * .055, .147, .39, .15, swing * .42)
         piece(jacket, side * .217, hip + .12, .085 - swing * .154, .115, .32, .124, swing * .4 - .48)
       }
-      part.position.set(point.x - .52, point.y + .09 - tangent.y * .45, point.z - .29)
-      part.rotation.set(-tangent.y, Math.atan2(9, 5), 0, 'YXZ')
+      part.position.set(point.x - towardSun.x, point.y + .09 - tangent.y * .45, point.z - towardSun.y)
+      part.rotation.set(-tangent.y, Math.atan2(towardSun.x, towardSun.y), 0, 'YXZ')
       part.scale.set(.23, 1, .82)
       part.updateMatrix()
       shadows.setMatrixAt(i, part.matrix)

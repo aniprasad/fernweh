@@ -1,23 +1,11 @@
 import * as THREE from 'three'
+import { sceneryFiles } from './assets'
 import { soaringBirds } from './birds'
 import { forest } from './forest'
 import { meadow } from './meadow'
 import { village } from './village'
 
-const base = `${import.meta.env.BASE_URL}wengen/`
-
-async function binary(name: string) {
-  const response = await fetch(base + name)
-  if (!response.ok) throw new Error(`${name}: ${response.status} ${response.statusText}`)
-  return response.arrayBuffer()
-}
-
-async function photo(name: string, anisotropy = 1) {
-  const texture = await new THREE.TextureLoader().loadAsync(base + name)
-  texture.flipY = false
-  texture.anisotropy = anisotropy
-  return texture
-}
+const { binary, photo } = sceneryFiles('wengen')
 
 // Use the same direction for the photographed sun, baked relief and moving cars.
 const daylight = `
@@ -52,14 +40,20 @@ const atmosphere = `${daylight}
     vec3 delta = world - cameraPosition;
     float d = length(delta);
     vec3 ray = delta / max(.01, d);
-    float low = exp(-max(0., mix(cameraPosition.y, world.y, .61) - 850.) * .0012);
+    // Exact exponential air-density integral along the ray: cool luminous mist pools
+    // in the valley trough while high sunlit ridges stay crisp and layered.
+    float h0 = max(0., cameraPosition.y - 780.);
+    float h1 = max(0., world.y - 780.);
+    float dh = (h1 - h0) * .0016;
+    float low = abs(dh) > .01 ? (exp(-h0 * .0016) - exp(-h1 * .0016)) / dh : exp(-.5 * (h0 + h1) * .0016);
     float sun = max(0., dot(ray, sunDirection));
-    float haze = 1. - exp(-d * (.000064 + .000192 * low) * (1. + .52 * sun * sun));
+    float haze = 1. - exp(-d * (.000041 + .000215 * low) * (1. + .38 * sun * sun));
     vec3 sky = horizon(ray);
-    vec3 air = mix(vec3(.405,.562,.753), sky, .13 + .77 * smoothstep(1500., 19000., d) + .28 * sun);
-    float white = smoothstep(.53, .99, rgb.r);
-    vec3 result = mix(rgb, air, haze * (1. - .68 * white));
-    return mix(result, sky, smoothstep(14900., 19300., d));
+    vec3 air = mix(vec3(.365, .545, .795), sky, .08 + .64 * smoothstep(3200., 20500., d) + .22 * sun * sun);
+    float lum = dot(rgb, vec3(.25, .62, .13));
+    float bright = smoothstep(.46, .96, lum);
+    vec3 result = mix(rgb, air, haze * (1. - .56 * bright));
+    return mix(result, sky, smoothstep(16600., 19200., d));
   }
 `
 
@@ -98,6 +92,7 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
   const locations = {
     wengen: { value: maps.valley },
     ridge: { value: maps.valley },
+    summits: { value: maps.valley },
     showStations: { value: false },
   }
   const car = { value: new THREE.Vector3() }
@@ -118,23 +113,27 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
       }`,
     fragmentShader: `
       ${atmosphere}
-      uniform sampler2D slope, valley, peaks, limestone, alpine, wengen, ridge, contact;
+      uniform sampler2D slope, valley, peaks, limestone, alpine, wengen, ridge, contact, summits;
       uniform bool showStations;
       uniform vec3 car, passing;
       varying vec3 facing;
 
       // Take derivatives before deciding which survey crops a pixel needs.
-      vec3 ortho(float d) {
+      vec3 ortho(float d, out vec3 macroRgb) {
         vec2 dx = dFdx(world.xz), dy = dFdy(world.xz);
         vec2 region = (world.xz - vec2(300.,100.)) / 8000. + .5;
         vec3 rgb = textureGrad(valley, region, dx / 8000., dy / 8000.).rgb;
+        macroRgb = textureLod(valley, region, 5.0).rgb;
         if (d < 625.) {
           vec3 closeUp = textureGrad(slope, world.xz / 1280. + .5, dx / 1280., dy / 1280.).rgb;
           rgb = mix(closeUp, rgb, smoothstep(440., 625., d));
         }
         if (d > 3100.) {
-          vec3 farView = textureGrad(peaks, world.xz / 35840. + .5, dx / 35840., dy / 35840.).rgb;
-          rgb = mix(rgb, farView, smoothstep(3100., 3670., d));
+          vec2 farUv = world.xz / 35840. + .5;
+          vec3 farView = textureGrad(peaks, farUv, dx / 35840., dy / 35840.).rgb;
+          float farMix = smoothstep(3100., 3670., d);
+          rgb = mix(rgb, farView, farMix);
+          macroRgb = mix(macroRgb, textureLod(peaks, farUv, 4.0).rgb, farMix);
         }
         if (showStations && d < 1700.) {
           vec2 lower = world.xz - vec2(-705., 325.);
@@ -158,21 +157,97 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
         return rgb;
       }
 
-      // Aerial imagery is nearly edge-on at the cliff faces. Project strata
-      // on two vertical planes with a little geological tilt, not from above.
-      vec3 geology(vec3 n, out float seams) {
-        float axis = n.x*n.x / max(.001, dot(n.xz,n.xz));
-        float y = -world.y + dot(world.xz, vec2(.081,-.105));
-        y += 5.2 * sin(dot(world.xz,vec2(.012,.021))) + 1.7 * sin(.085*world.x + .064*world.z);
-        vec2 u = vec2(world.x + .20*world.z, y);
-        vec2 v = vec2(world.z - .15*world.x, y);
-        float strata = mix(texture2D(alpine, u/184.).r, texture2D(alpine, v/204.).r, axis);
-        float fault = mix(texture2D(limestone, u/46.).r, texture2D(limestone, v/54.).r, axis);
-        float crag = texture2D(alpine, vec2(world.x+world.z, y) / 685.).b;
-        float cracks = mix(texture2D(alpine, u/22.).r, texture2D(alpine, v/25.).r, axis);
-        seams = (strata-.5)*.67 + (fault-.66)*.64 + (crag-.5)*.49 + (cracks-.5)*.38;
-        vec3 stone = mix(vec3(.325,.33,.336), vec3(.565,.522,.464), crag);
-        return stone * clamp(1. + 1.58*seams, .21, 1.55);
+      // Use fixed bearings from the deck, not the camera, to keep the
+      // measured texture locked to each face through the entire ride.
+      vec3 crest(vec3 rgb, float snow) {
+        if (!showStations) return rgb;
+        vec3 dx = dFdx(world), dy = dFdy(world);
+        if (world.y < 2220.) return rgb;
+        vec3 ray = world - vec3(786.,2231.,-413.);
+        vec2 angle = degrees(vec2(atan(ray.x, -ray.z), atan(ray.y, length(ray.xz))));
+        if (angle.x < 0.) angle.x += 360.;
+        vec2 origin, extent, offset;
+        vec2 uv;
+        float stepSize;
+        if (world.x >= 4300.) {
+          origin = world.xz - vec2(4300.,1100.);
+          extent = vec2(3000.,5000.);
+          offset = vec2(0.);
+          uv = vec2(angle.x - 106., 18. - angle.y);
+          stepSize = .020;
+        } else if (world.z >= 6100.) {
+          origin = world.xz - vec2(1300.,6100.);
+          extent = vec2(3000.);
+          offset = vec2(1280.,1024.);
+          uv = vec2(angle.x - 154., 15. - angle.y);
+          stepSize = .025;
+        } else {
+          origin = world.xz - vec2(-700.,100.);
+          extent = vec2(3000.,2000.);
+          offset = vec2(0.,1024.);
+          uv = vec2(angle.x - 138., 14. - angle.y);
+          stepSize = .025;
+        }
+        vec2 edge = min(origin, extent - origin);
+        float weight = smoothstep(18., 165., min(edge.x,edge.y)) * smoothstep(2220.,2370.,world.y);
+        uv /= stepSize;
+        vec2 inset = min(uv, vec2(offset.y > 0. ? 1280. : 2560., 1024.) - uv);
+        weight *= smoothstep(3.,46.,min(inset.x,inset.y));
+        if (weight <= 0.) return rgb;
+        vec3 direction = normalize(ray);
+        float footprint = max(length(cross(direction, dx)), length(cross(direction, dy)));
+        float lod = clamp(log2(max(.01, footprint) / (length(ray) * radians(stepSize))),0.,5.);
+        vec3 survey = textureLod(summits, (uv + offset) / vec2(2560.,2048.), lod).rgb;
+        // R: aerial tone, G: directional rock relief, B: ledges and snow traces.
+        float relief = (survey.g - .5) * .65 + (survey.b - .5) * .69;
+        vec2 rock = vec2(world.x*.72 - world.z*.69, -world.y + .23*world.x);
+        float beds = textureLod(alpine, rock / vec2(580.,345.), lod+1.1).r - .5;
+        float flecks = textureLod(alpine, mat2(.68,-.73,.73,.68)*rock/165., lod+2.0).b - .5;
+        relief += (beds * .34 + flecks * .23) * (1. - snow*.84);
+        float value = dot(rgb, vec3(.25,.62,.13));
+        float tone = mix(value, .155 + .87 * survey.r, .50) + relief * (.70 - .24*snow);
+        return rgb * mix(1., clamp(tone / max(value, .07), .40, 1.82), weight);
+      }
+
+      // Project inclined limestone beds and angular joints onto vertical
+      // faces instead of stretching the aerial photo over the cliff.
+      vec3 geology(vec3 n, vec3 macroRgb, float camDist, out float ledge) {
+        vec2 an = abs(n.xz);
+        float axis = smoothstep(.26, .74, an.x / max(1e-4, an.x + an.y));
+        float dipY = -world.y + dot(world.xz, vec2(.135, -.175));
+        vec2 u = vec2(world.x, dipY);
+        vec2 v = vec2(world.z, dipY);
+        // Planar inclined bedding (~12 deg) + angular diagonal cleavage blocks from limestone.
+        mat2 bedRot = mat2(.21, .978, -.978, .21);
+        mat2 blkRot = mat2(.966, -.259, .259, .966);
+        mat2 finRot = mat2(.616, .788, -.788, .616);
+        vec2 bu = bedRot * u, bv = bedRot * v;
+        float bed = mix(texture2D(limestone, bu / vec2(44., 98.)).r,
+                        texture2D(limestone, bv / vec2(49., 109.) + vec2(.31, .47)).r, axis);
+        float block = mix(texture2D(limestone, (blkRot * u) / vec2(62., 50.) + vec2(.19, .63)).r,
+                          texture2D(limestone, (blkRot * v) / vec2(68., 55.) + vec2(.57, .23)).r, axis);
+        float nearRock = 1. - smoothstep(140., 1250., camDist);
+        float fineL = mix(texture2D(limestone, (finRot * u) / 18. + vec2(.41, .73)).r,
+                          texture2D(limestone, (finRot * v) / 21. + vec2(.79, .17)).r, axis);
+        float nearGrit = 1. - smoothstep(90., 620., camDist);
+        float grit = mix(texture2D(alpine, u / 9.5 + vec2(.13, .37)).g,
+                         texture2D(alpine, v / 11. + vec2(.61, .29)).g, axis);
+        float crag = texture2D(alpine, vec2(world.x + .65 * world.z, dipY) / 720.).b;
+
+        float sBed = bed - .66;
+        float sBlk = block - .66;
+        float sFin = (fineL - .66) * nearRock;
+        float seams = sBed * .52 + sBlk * .44 + sFin * .34 + (grit - .5) * nearGrit * .22 + (crag - .5) * .26;
+        ledge = sBed * .85 + sBlk * .35;
+
+        vec3 coolSlate = vec3(.335, .354, .380);
+        vec3 warmLime  = vec3(.535, .504, .458);
+        vec3 darkJoint = vec3(.238, .252, .272);
+        vec3 stone = mix(coolSlate, warmLime, smoothstep(.24, .78, crag));
+        stone = mix(darkJoint, stone, smoothstep(-.32, .08, sBed * .60 + sBlk * .55));
+        float macroLum = clamp(dot(macroRgb, vec3(.25, .62, .13)), .15, .58);
+        stone *= mix(.85, 1.18, smoothstep(.15, .45, macroLum));
+        return stone * clamp(1. + .78 * seams, .60, 1.28);
       }
 
       // Project the cabin onto the surveyed slope, feathering the edge with
@@ -187,16 +262,37 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
 
       void main() {
         float d = length(world.xz);
-        vec3 rgb = ortho(d);
+        float camDist = distance(world, cameraPosition);
+        vec3 viewDir = (cameraPosition - world) / max(.01, camDist);
+        vec3 macroRgb;
+        vec3 rgb = ortho(d, macroRgb);
         vec3 n = normalize(facing);
         vec3 light = terrainLight(world);
         float visibility = smoothstep(.1, .93, light.g);
-        float incidence = mix(dot(n,sunDirection), light.r*2.-1., smoothstep(360.,1750.,d));
+        float macroInc = mix(dot(n, sunDirection), light.r * 2. - 1., smoothstep(360., 2100., d));
         vec3 contactMap = texture2D(contact, world.xz / 3072. + .5).rgb;
-        float local = 1. - smoothstep(1360., 1535., max(abs(world.x),abs(world.z)));
-        incidence = mix(incidence, contactMap.g*2.-1., local * .72);
+        float local = 1. - smoothstep(1360., 1535., max(abs(world.x), abs(world.z)));
+        macroInc = mix(macroInc, contactMap.g * 2. - 1., local * .72);
         float occlusion = mix(1., contactMap.r, local);
-        float ao = (.82 + .18*occlusion) * (.56 + .44*light.b);
+        float ao = (.82 + .18 * occlusion) * (.56 + .44 * light.b);
+
+        float ledge;
+        vec3 stone = geology(n, macroRgb, camDist, ledge);
+        float grey = dot(rgb, vec3(.24, .64, .12));
+        float snow = smoothstep(2220., 2890., world.y) * smoothstep(.43, .79, grey);
+        float greenExcess = rgb.g - .49 * rgb.r - .51 * rgb.b;
+        float meadow = smoothstep(.006, .074, greenExcess);
+        // Luminance-normalized vegetation keeps shadowed green forest floors from turning to rock.
+        float veg = smoothstep(.032, .165, greenExcess / max(grey, .045));
+        float slopeY = mix(n.y, min(n.y, contactMap.b), local * .85);
+        float steepness = 1. - slopeY;
+        float alpineZone = smoothstep(1860., 2160., world.y);
+        float bareSlope = 1. - veg * (1. - .46 * alpineZone);
+        float rockStart = mix(.255, .155, bareSlope);
+        float rockFull  = mix(.470, .325, bareSlope);
+        float rock = smoothstep(rockStart, rockFull, steepness - .05 * ledge) * (1. - .78 * snow);
+
+        float incidence = macroInc + ledge * rock * .17;
         float sun = max(0., incidence) * visibility * occlusion;
         if (d < 1900.) sun *= 1. - .87 * max(cabinShade(car), cabinShade(passing));
         // Filter the same clouds seen in the sky for broad pools of light on
@@ -209,27 +305,42 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
           ao *= 1. - .055*shadow;
         }
 
-        float seams;
-        vec3 stone = geology(n, seams);
-        float grey = dot(rgb,vec3(.24,.64,.12));
-        float snow = smoothstep(2220.,2890.,world.y) * smoothstep(.43,.79,grey);
-        float meadow = smoothstep(.006,.074, rgb.g - .49*rgb.r - .51*rgb.b);
-        float steep = 1. - mix(n.y,contactMap.b, local*.68) - .32*seams;
-        float rock = smoothstep(.22,.615,steep) * (1. - .81*snow);
-        vec2 rug = vec2(world.x + world.y*.27, world.z - world.y*.185);
-        float blades = texture2D(alpine, rug/18.).g - .5;
-        float grass = texture2D(alpine, (world.xz * mat2(.8,.6,-.6,.8))/6.75).g - .5;
-        float scree = texture2D(alpine, world.xz/88.).b - .5;
-        float high = smoothstep(1650.,2050.,world.y) * (1.-snow);
-        rgb = mix(rgb, vec3(.239,.258,.183), high * (1.-smoothstep(.036,.185,grey)) * .45);
-        rgb *= 1. + (blades*.68 + grass*.51 + scree*.33) * (.42 + .58*meadow);
-        rgb *= mix(vec3(1.06,1.10,1.1), vec3(1.16,1.18,.986), meadow);
-        rgb = mix(rgb, stone, rock * .96);
-        rgb = mix(rgb, vec3(.90,.93,.986) * (1. + seams*.25), snow * .36);
-        vec3 shade = vec3(.715,.79,.92);
-        vec3 lit = rgb * (shade + vec3(.735,.58,.362)*sun) * ao;
-        lit += vec3(.017,.028,.039) * (1. - smoothstep(.08,.45,grey));
-        lit = mix(lit, vec3(1.) - .16 * exp(-max(vec3(0.),lit-.84)*6.25), step(vec3(.84),lit));
+        float nearTurf = 1. - smoothstep(24., 220., camDist);
+        float midTurf  = 1. - smoothstep(380., 2600., camDist);
+        vec2 rug = vec2(world.x + world.y * .24, world.z - world.y * .16);
+        float fineTuft = (texture2D(alpine, (world.xz * mat2(.8, .6, -.6, .8)) / 2.4).g - .5) * nearTurf;
+        float microTuft = (texture2D(alpine, (world.xz * mat2(.6, -.8, .8, .6)) / 6.8).g - .5) * nearTurf;
+        float medBlade = (texture2D(alpine, rug / 17.).g - .5) * midTurf;
+        float macroPatch = texture2D(alpine, world.xz / 84.).b - .5;
+        float high = smoothstep(1650., 2050., world.y) * (1. - snow);
+        rgb = mix(rgb, vec3(.239, .258, .183), high * (1. - smoothstep(.036, .185, grey)) * .42);
+        rgb *= 1. + (fineTuft * .24 + microTuft * .18 + medBlade * .20 + macroPatch * .18) * (.22 + .78 * veg);
+
+        // Subtle earthy scree collar eases bare turf-to-cliff breaks without grey pebble patches.
+        float screeZone = smoothstep(.11, .28, steepness) * (1. - rock) * bareSlope * (1. - snow) * alpineZone;
+        float screeGrain = texture2D(alpine, world.xz / 9.).g * .55 + texture2D(alpine, world.xz / 32.).b * .45;
+        vec3 screeCol = mix(vec3(.31, .32, .27), vec3(.47, .45, .39), screeGrain);
+        rgb = mix(rgb, screeCol, screeZone * .30);
+
+        float farRidge = smoothstep(2800., 7500., d);
+        vec3 grassTint = mix(vec3(1.13, 1.15, .98), vec3(1.04, 1.07, .97), farRidge);
+        rgb *= mix(vec3(1.04, 1.07, 1.08), grassTint, meadow);
+        rgb = mix(rgb, stone, rock * .97);
+        float snowDust = smoothstep(2450., 3250., world.y) * rock * smoothstep(.18, .48, grey)
+                       * smoothstep(.05, .35, n.y + ledge * .3);
+        float snowMask = clamp(snow * .46 + snowDust * .28, 0., .65);
+        rgb = mix(rgb, vec3(.91, .94, .99) * (1. + ledge * .14), snowMask);
+        rgb = crest(rgb, snow);
+
+        float skyUp = clamp(n.y * .5 + .5, 0., 1.);
+        vec3 shade = mix(vec3(.54, .65, .83), vec3(.68, .77, .91), skyUp);
+        vec3 snowShade = mix(vec3(.58, .72, .94), vec3(.73, .82, .95), skyUp);
+        vec3 amb = mix(shade, snowShade, snow * .65);
+        float bounce = max(0., dot(n, normalize(vec3(-sunDirection.x, -.25, -sunDirection.z)))) * (1. - skyUp * .5);
+        float grassSheen = pow(max(0., 1. - abs(dot(n, viewDir))), 2.5) * meadow * sun * (1. - rock) * nearTurf * .09;
+        vec3 lit = rgb * (amb + vec3(.86, .69, .44) * sun + vec3(.08, .085, .075) * bounce + vec3(.16, .18, .06) * grassSheen) * ao;
+        lit += vec3(.019, .031, .045) * (1. - smoothstep(.08, .44, grey));
+        lit = mix(lit, vec3(1.) - .16 * exp(-max(vec3(0.), lit - .84) * 6.25), step(vec3(.84), lit));
 
         // Staubbach Falls at LV95 2635749 / 1159922.
         if (world.x > -1984. && world.x < -1860. && abs(world.z-2178.) < 70.) {
@@ -245,12 +356,13 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
   return {
     terrain, car, passing,
     async loadCloseups() {
-      const [wengen, ridge, tufts] = await Promise.all([
-        photo('village.webp', 2), photo('ridge.webp', 4), binary('meadow.bin'),
+      const [wengen, ridge, tufts, summits] = await Promise.all([
+        photo('village.webp', 2), photo('ridge.webp', 4), binary('meadow.bin'), photo('summits.webp', 2),
       ])
       locations.wengen.value = wengen
       locations.ridge.value = ridge
-      return meadow(tufts, time)
+      locations.summits.value = summits
+      return meadow(tufts, time, ridge)
     },
     showStations: locations.showStations,
   }
@@ -298,7 +410,7 @@ export async function addScenery(scene: THREE.Scene, progress: (percent: number)
   const geometry = [binary('terrain.bin'), binary('village.bin'), binary('trees.bin')]
   const textures = [
     photo('slope.webp', 2), photo('valley.webp', 2), photo('peaks.webp', 2),
-    photo('spruce.webp', 2), photo('sky.webp'), photo('limestone.webp'),
+    photo('spruce.webp', 2), photo('sky.webp'), photo('limestone.webp', 2),
     photo('reflection.webp'), photo('chalets.webp', 2), photo('alpine.webp'),
     photo('relief.webp'), photo('contact.webp'),
   ]
@@ -317,7 +429,7 @@ export async function addScenery(scene: THREE.Scene, progress: (percent: number)
     heights, { slope, valley, peaks, limestone, alpine, relief, contact, skyMap: sky }, time)
   scene.add(skyDome(sky, time), terrain, flock.birds,
     village(houses, chalets, atmosphere, relief),
-    forest(trees, spruce, valley, atmosphere, relief, time))
+    forest(trees, spruce, valley, atmosphere, relief, time, contact))
   reflection.flipY = true
   reflection.mapping = THREE.EquirectangularReflectionMapping
   reflection.colorSpace = THREE.SRGBColorSpace

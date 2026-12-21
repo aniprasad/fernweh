@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Journey } from '../src/journey.ts'
+import { printSize } from '../src/postcard.ts'
 
-function walk(trip) {
+function walk(trip, seconds = 30) {
   trip.interact()
   assert.ok(trip.guided)
-  for (let i = 0; i < 60 * 30 && trip.guided; i++) trip.move(1 / 60, 0, 0, false)
+  for (let i = 0; i < 60 * seconds && trip.guided; i++) trip.move(1 / 60, 0, 0, false)
   assert.ok(!trip.guided, 'the passenger reached the end of the path')
 }
 
@@ -122,4 +123,115 @@ test('photo locations follow boarding, both legs and the lookout on the station 
   trip.advance(100)
   assert.equal(trip.photoPlace, 'Männlichen → Wengen')
   assert.equal(new Journey('quick').photoPlace, 'Wengen → Männlichen')
+})
+
+test('the optional telescope is reached on foot and never blocks the return trip', () => {
+  const trip = new Journey('round')
+  trip.walkToTelescope()
+  assert.equal(trip.guided, false)
+  walk(trip)
+  trip.interact()
+  trip.advance(310)
+  trip.walkToTelescope()
+  assert.equal(trip.guided, false)
+  walk(trip)
+  trip.walkToTelescope()
+  assert.equal(trip.guided, true)
+  trip.move(.1, 0, 1, false)
+  assert.equal(trip.guided, false)
+  assert.equal(trip.usingTelescope, false)
+  trip.walkToTelescope()
+  trip.look(-.1, .03)
+  for (let i = 0; i < 90 && trip.guided; i++) trip.move(.05, 0, 0, false, true)
+  assert.equal(trip.usingTelescope, true)
+  assert.ok(trip.x < -35 && trip.z < -4)
+  trip.interact()
+  assert.equal(trip.usingTelescope, false)
+  walk(trip)
+  assert.equal(trip.action, 'Ride to Wengen')
+})
+
+test('print rendering fills a UHD frame without stretching portrait or ultrawide compositions', () => {
+  assert.deepEqual(printSize(1280, 720), { width: 3840, height: 2160 })
+  assert.deepEqual(printSize(720, 1280), { width: 2160, height: 3840 })
+  for (const [w, h] of [[1280, 800], [393, 852], [911, 911], [901, 912], [3440, 1440]]) {
+    const { width, height } = printSize(w, h)
+    assert.ok(Math.max(width, height) <= 3840 && width * height <= 3840 * 2160)
+    assert.ok(Math.abs(width - w / h * height) < 1.5)
+  }
+})
+
+test('East River docks at the island terrace, returns to the plaza and meets the other tram halfway', () => {
+  const trip = new Journey('round', 'nyc')
+  assert.equal(trip.photoPlace, 'Manhattan')
+  for (const [name,action] of [['Roosevelt Island','Walk to terrace'], ['Manhattan','Walk to plaza']]) {
+    walk(trip, 85)
+    assert.equal(trip.action, `Ride to ${name}`)
+    trip.interact()
+    trip.advance(92.4)
+    assert.ok(Math.abs(trip.fraction - .5) < 1e-8)
+    trip.advance(89)
+    assert.equal(trip.phase, 'moving')
+    trip.advance(4)
+    assert.equal(trip.origin, name)
+    assert.equal(trip.action, action)
+    walk(trip)
+    assert.ok(trip.x >= -21 && trip.x < -12)
+    trip.walkToTelescope()
+    assert.equal(trip.guided, false)
+    if (name === 'Roosevelt Island') {
+      assert.equal(trip.photoPlace, 'Roosevelt Island terrace')
+      assert.ok(Math.cos(trip.yaw) > .75, 'look back at Manhattan')
+      trip.walkToRiver()
+      for (let i = 0; i < 66 && trip.guided; i++) trip.move(1,0,0,false)
+      assert.equal(trip.photoPlace, 'East River promenade')
+      assert.equal(trip.canVisitRiver, false)
+      assert.ok(trip.z < -100)
+      trip.yaw = 0
+      trip.move(4,1,0,false)
+      trip.move(8,0,-1,false)
+      assert.ok(trip.z < -96, 'the outer corners have a rail, not a shortcut')
+    }
+  }
+  assert.equal(trip.laps, 1)
+})
+
+test('the New York quick crossing puts the passing tram over the river after 30 seconds', () => {
+  const trip = new Journey('quick','nyc')
+  assert.equal(trip.photoPlace, 'Manhattan → Roosevelt Island')
+  assert.equal(trip.fraction, .5)
+  trip.advance(30)
+  assert.equal(trip.fraction, trip.oppositeFraction)
+  assert.ok(trip.fraction * 957 > 576 && trip.fraction * 957 < 860)
+  trip.advance(30)
+  assert.equal(trip.phase, 'complete')
+  assert.ok(Math.abs(trip.fraction - 5/6) < 1e-8)
+  assert.ok(Math.abs(trip.oppositeFraction - .5) < 1e-8)
+})
+
+test('manual island exploration respects the pier entrance, rails and guided return', () => {
+  const trip = new Journey('round', 'nyc')
+  trip.walkToRiver()
+  assert.equal(trip.guided, false)
+  walk(trip)
+  trip.interact()
+  trip.advance(185)
+  walk(trip)
+  trip.yaw = 0
+  const move = (right, forward, seconds) => {
+    for (let i = 0; i < seconds * 20; i++) trip.move(.05, right, forward, false)
+  }
+  move(1, 0, 2)
+  move(0, 1, 4)
+  assert.equal(trip.photoPlace, 'Roosevelt Island terrace', 'the rail blocks the edge beside the opening')
+  move(-1, 0, 2)
+  move(0, 1, 8)
+  assert.equal(trip.photoPlace, 'East River promenade')
+  move(-1, 0, 3)
+  assert.ok(trip.x > -21)
+  trip.walkToRiver()
+  move(0, -1, 1)
+  assert.equal(trip.guided, false)
+  walk(trip, 40)
+  assert.equal(trip.action, 'Ride to Manhattan')
 })

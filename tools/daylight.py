@@ -75,6 +75,94 @@ def refine_span(points, ground):
     return points
 
 
+def project_face(height, tone, x0, z0, bearing, top, step, width):
+    """Unwrap the vertical face from the telescope, not straight down from the air."""
+    eye_x, eye_z, eye_y = 786, -413, 2231
+    # Bound all ray marches to this source tile. A first crossing gives
+    # the visible ledge, even where the ridge folds back on itself.
+    distance = np.arange(10., 11200., 1.5, dtype=np.float32)[:, None]
+    slopes = np.tan(np.deg2rad(top - (np.arange(1024)+.5)*step))
+    data = np.zeros((1024, width, 3), np.float32)
+    for part in np.array_split(np.arange(width), width//64):
+        a = np.deg2rad(bearing + (part+.5) * step)
+        xx = ((eye_x-x0-1) + np.sin(a)*distance) * .5
+        zz = ((eye_z-z0-1) - np.cos(a)*distance) * .5
+        levels = ndimage.map_coordinates(height, [zz, xx], order=1, cval=-1e6)
+        profile = (levels - eye_y) / distance
+        horizon = np.maximum.accumulate(profile, axis=0)
+        for k, i in enumerate(part):
+            index = np.searchsorted(horizon[:, k], slopes)
+            valid = index < len(distance)
+            j = index[valid]
+            if not j.size:
+                continue
+            factor = (slopes[valid] - profile[j-1, k]) / np.maximum(1e-9, profile[j, k]-profile[j-1, k])
+            x = xx[j-1, k] + factor * (xx[j, k] - xx[j-1, k])
+            z = zz[j-1, k] + factor * (zz[j, k] - zz[j-1, k])
+            for channel in range(3):
+                data[valid, i, channel] = ndimage.map_coordinates(tone[:, :, channel], [z, x], order=1)
+    # Dilate only outside the skyline, so linear sampling cannot fetch black
+    # along the edge or from unseen valleys as the cabin moves.
+    missing = np.all(data == 0, axis=2)
+    nearest = ndimage.distance_transform_edt(missing, return_distances=False, return_indices=True)
+    data[missing] = data[nearest[0][missing], nearest[1][missing]]
+    return Image.fromarray(np.rint(data*255).astype(np.uint8))
+
+
+def summit_detail(points, height, ortho, x0, z0, projection):
+    """Keep the actual two-metre skyline as seen through the lookout lens."""
+    rows, cols = height.shape
+    if not np.isfinite(height).all() or height.min() < 0:
+        raise ValueError("Missing mountain survey data")
+    x = x0 + 1 + 2*np.arange(cols)
+    z = z0 + 1 + 2*np.arange(rows)[:, None]
+    dx, dz = x - 786, z + 413
+    distance = np.hypot(dx, dz)
+    slope = (height-2231) / distance
+    angles = np.rint(np.arctan2(dx, dz) * 2400).astype(np.int32)
+    angles -= angles.min()
+    skyline = np.full(angles.max()+1, -np.inf)
+    np.maximum.at(skyline, angles, slope)
+    edge = np.minimum(np.minimum(x-x0, x0+2*cols-x), np.minimum(z-z0, z0+2*rows-z))
+    select = (edge > 80) & (height > 2270)
+    rim = select & (slope == skyline[angles])
+
+    # The same surface supplies small shadows and details on faces too
+    # steep to read well from an orthophoto alone.
+    south, east = np.gradient(height, 2.)
+    normal = 1 / np.sqrt(1 + south*south + east*east)
+    facing = normal * (11 - 9*east - 5*south) / np.sqrt(227)
+    contrast = facing - ndimage.gaussian_filter(facing, 13)
+    recess = height - ndimage.gaussian_filter(height, 5)
+    # A vertical cliff can rise tens of metres between two raster cells.
+    # Suppress that sampling artefact rather than drawing long streaks.
+    confidence = np.clip((normal-.06)*2.9, 0, 1)
+    field = .5 + np.clip(.48*contrast + .021*recess*normal, -.42, .42)*confidence
+    grey = np.asarray(Image.fromarray(ortho).convert("L"), np.float32)/255
+    coarse = ndimage.gaussian_filter(grey, 4)
+    detail = np.clip(.5 + (grey - coarse) * confidence, 0, 1)
+    grey = coarse + (grey - coarse) * confidence
+    tone = np.stack([grey, field, detail], axis=2)
+    image = project_face(height, tone, x0, z0, *projection)
+
+    inside = ((points[:, 0] >= x0) & (points[:, 0] < x0+2*cols)
+              & (points[:, 1] >= z0) & (points[:, 1] < z0+2*rows))
+    px, pz, ph = points[inside].T
+    samples = [(pz-z0-1)/2, (px-x0-1)/2]
+    weight = ndimage.map_coordinates(edge, samples, order=1).clip(0, 80)/80
+    weight *= np.clip((ph-2210)/60, 0, 1)
+    points[inside, 2] += weight*(ndimage.map_coordinates(height, samples, order=1, mode="nearest")-ph)
+
+    # Add rock ribs and breaks of slope at a bounded cost away from the crest.
+    strength = np.where(select & (slope > skyline[angles]-.19), abs(recess), 0.)
+    ribs = (strength > 4.) & (strength == ndimage.maximum_filter(strength, 19))
+    j, i = np.where(rim | ribs)
+    extra = np.column_stack((x[i], z[j, 0], height[j, i]))
+    occupied = set(zip(px, pz))
+    keep = [(a, b) not in occupied for a, b in extra[:, :2]]
+    return np.vstack((points, extra[keep])), image
+
+
 def sunlight(height, step):
     # Sweep a horizon from the east. At each metre west the ray rises 11/9 m
     # toward the sun and samples 5/9 m to the south (same vector as the scene).

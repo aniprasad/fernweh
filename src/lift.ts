@@ -12,9 +12,31 @@ const support = new THREE.Vector3(488, 2041, -301)
 const terminus = new THREE.Vector3(770, 2229.5, -452)
 const firstSpan = Math.hypot(support.x - station.x, support.z - station.z)
 const run = firstSpan + Math.hypot(terminus.x - support.x, terminus.z - support.z)
+// Distance from Tramway Plaza, floor elevation, local street elevation,
+// and estimated sag of the span ending here. Heights are in metres.
+const river = [
+  [0, 25.6, 20, 0], [136, 46, 17.7, 2.6], [488, 73.2, 6.2, 8.8],
+  [883, 31, 3, 10.6], [957, 7.2, 5.5, .85],
+]
+const riverRun = river[river.length - 1][0]
+export const supports = {
+  wengen: [firstSpan / run],
+  nyc: river.slice(1, -1).map(([z]) => z / riverRun),
+}
 const heading = Math.atan2(support.x - station.x, support.z - station.z)
 const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
 const trackRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0))
+
+function riverTrack(point: THREE.Vector3, fraction: number, lane: number) {
+  const z = fraction * riverRun
+  let span = 1
+  while (span < river.length - 1 && z > river[span][0]) span++
+  const [start, low] = river[span - 1]
+  const [end, high, , sag] = river[span]
+  const t = (z - start) / (end - start)
+  point.set(lane, low + (high-low)*t - 4*sag*t*(1-t), z)
+  return Math.atan2(high - low - 4*sag*(1-2*t), end - start)
+}
 
 export function track(point: THREE.Vector3, fraction: number, lane: number) {
   const along = fraction * run
@@ -40,17 +62,19 @@ export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolea
   // The full journey uses the south platform. Keep the original lane and
   // left-hand passing shot on the one-minute ride.
   const lane = trip.quick === passenger ? 1 : -1
-  const fraction = passenger ? trip.fraction : 1 - trip.fraction
-  const pitchOnTrack = track(car.position, fraction, lane * trackOffset)
+  const fraction = passenger ? trip.fraction : trip.oppositeFraction
+  const city = trip.route === 'nyc'
+  const pitchOnTrack = (city ? riverTrack : track)(car.position, fraction, lane * trackOffset)
   const amplitude = sway ? trip.speed : 0
   const seconds = trip.seconds
   const roll = amplitude * (.0038 * Math.sin(seconds * 1.14 + lane) + .0017 * Math.sin(seconds * .54))
   const pitch = amplitude * .0019 * Math.cos(seconds * .89)
-  car.rotation.set(pitch, heading, roll, 'YXZ')
+  car.rotation.set(pitch, city ? 0 : heading, roll, 'YXZ')
   // Pivot about the suspension, keeping the roller assembly on the cable.
   car.position.y += hangerHeight
   car.translateY(-hangerHeight)
-  bogie.quaternion.copy(car.quaternion).invert().multiply(trackRotation)
+  bogie.quaternion.copy(car.quaternion).invert()
+  if (!city) bogie.quaternion.multiply(trackRotation)
   bogie.rotateX(-pitchOnTrack)
 }
 
@@ -128,20 +152,84 @@ function pylon() {
   return structure
 }
 
-export function createLift() {
+function tramTowers() {
+  const beam = new THREE.Object3D()
+  const pieces: THREE.Matrix4[] = []
+  const colors: THREE.Color[] = []
+  const steel = 0x798481, brace = 0x536462
+  type End = [number, number, number]
+  function member(a: End, b: End, width: number, color = steel, depth = width) {
+    const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b)
+    beam.position.lerpVectors(start, end, .5)
+    beam.lookAt(end)
+    beam.scale.set(width, depth, start.distanceTo(end))
+    beam.updateMatrix()
+    pieces.push(beam.matrix.clone())
+    colors.push(new THREE.Color(color))
+  }
+  for (const [z, floor, ground] of river.slice(1,-1)) {
+    const high = floor + hangerHeight - .34
+    const bays = Math.ceil((high - ground) / 5)
+    function corner(level: number, side: number): End {
+      const t = level / bays
+      return [(side < 2 ? -1 : 1) * (2.32 - t * .92), THREE.MathUtils.lerp(ground + .8, high - 2.4, t),
+        z + (side % 3 ? -1 : 1) * (3.45 - t * 1.83)]
+    }
+    for (let side = 0; side < 4; side++) {
+      const adjacent = (side + 1) % 4
+      const foot = corner(0, side)
+      member([foot[0], ground - 3, foot[2]], foot, 1.54, 0xc8bca4)
+      for (let i = 0; i < bays; i++) {
+        const a = corner(i, side), b = corner(i, adjacent)
+        const c = corner(i + 1, side), d = corner(i + 1, adjacent)
+        member(a, b, .19, brace)
+        member(a, c, .42)
+        member(a, d, .134, brace)
+        member(b, c, .134, brace)
+      }
+      const cap = corner(bays, side)
+      member(cap, [cap[0], high, cap[2]], .41)
+      member(cap, [Math.sign(cap[0])*3.08, high - .55, cap[2]], .26)
+    }
+    for (const side of [-1,1]) {
+      const x = side * trackOffset
+      const kz = z+1.62*side
+      member([-3.22,high-.55,kz],[3.22,high-.55,kz], .45)
+      member([x,high,z],[0,high,z], .54)
+      member([side*1.45,high-3.6,z],[side*3.13,high,z], .37)
+      member([side*2.8,high-.52,z-1.9],[side*2.8,high-.52,z+1.9], .81, brace, .12)
+      for (const dz of [-1.55,0,1.55]) {
+        member([side*3.11,high-.46,z+dz],[side*3.11,high+.64,z+dz], .06, 0xdf9834)
+      }
+      member([side*3.11,high+.64,z-1.55],[side*3.11,high+.64,z+1.55],.08,0xe9b054)
+    }
+  }
+  const towers = new THREE.InstancedMesh(new THREE.BoxGeometry(),
+    new THREE.MeshStandardMaterial({ roughness: .64, metalness: .38 }), pieces.length)
+  pieces.forEach((matrix, i) => {
+    towers.setMatrixAt(i, matrix)
+    towers.setColorAt(i, colors[i])
+  })
+  towers.castShadow = towers.receiveShadow = true
+  return towers
+}
+
+export function createLift(city: boolean) {
   const lift = new THREE.Group()
-  lift.add(pylon())
+  lift.add(city ? tramTowers() : pylon())
   const steel = new THREE.MeshStandardMaterial({ color: 0x343835, roughness: .56, metalness: .55 })
+  const sample = city ? riverTrack : track
+  const segments = city ? 320 : 96
   for (const lane of [-trackOffset, trackOffset]) {
     for (const offset of [-cableSpacing, 0, cableSpacing]) {
-      const points = Array.from({ length: 97 }, (_, i) => {
+      const points = Array.from({ length: segments + 1 }, (_, i) => {
         const point = new THREE.Vector3()
-        track(point, i / 96, lane + offset)
+        sample(point, i / segments, lane + offset)
         point.y += hangerHeight - (offset === 0 ? .15 : 0)
         return point
       })
       const curve = new THREE.CatmullRomCurve3(points)
-      lift.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 144, offset === 0 ? .022 : .038, 6), steel))
+      lift.add(new THREE.Mesh(new THREE.TubeGeometry(curve, city ? 320 : 144, offset === 0 ? .022 : .038, 6), steel))
     }
   }
   return lift

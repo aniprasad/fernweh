@@ -1,7 +1,16 @@
 import type { Journey } from './journey';
+import { supports } from './lift';
 
 const PASS_HALF_WINDOW = 8;
 const TRANSIENT_DURATION = 0.25;
+const FOUNTAIN_X = -16.5;
+const FOUNTAIN_Z = 7.6;
+// Prevailing ridge wind at Männlichen (aligned with the summit Swiss flag).
+const WIND_FROM_X = -0.381;
+const WIND_FROM_Z = 0.925;
+const MAX_TOWER_STEP = 0.005;
+const TOWER_COOLDOWN = 4;
+const ROCKER_DELAYS = [0.03, 0.175, 0.33, 0.475] as const;
 
 // [baseFreqHz, Q, baseGain]
 const HARMONIC_MODES: readonly (readonly [number, number, number])[] = [
@@ -282,16 +291,35 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   sfxBus.connect(muteGain);
 
   const airSource = startLoopSource(ctx, createLoopedNoiseBuffer(ctx, 9.7, 2, "pink", 0x10293847));
-  const rumbleSource = startLoopSource(
-    ctx,
-    createLoopedNoiseBuffer(ctx, 7.3, 2, "brown", 0x74839201, 0.8),
-  );
+  const rumbleBuffer = createLoopedNoiseBuffer(ctx, 7.3, 2, "brown", 0x74839201, 0.8);
+  const rumbleSource = startLoopSource(ctx, rumbleBuffer);
   const swishSource = startLoopSource(ctx, createLoopedNoiseBuffer(ctx, 5.9, 1, "pink", 0x336699cc));
   const transientBuffer = createTransientBuffer(ctx, 0x9e3779b9);
   const outdoor = addBand(ctx, airSource, ambienceGate, "lowpass", 1300, .35, 0);
   const platform = addBand(ctx, rumbleSource, ambienceGate, "bandpass", 330, 1.4, 0);
   const doorMotor = addBand(ctx, swishSource, ambienceGate, "bandpass", 740, 2, 0);
   let nextCall = 0;
+
+  // Wengen village fountain at (-16.5, 7.6): localized stereo stream & trough pour.
+  const fountainPanner = ctx.createStereoPanner();
+  const fountainGain = ctx.createGain();
+  fountainGain.gain.value = 0;
+  const fountainTone = makeFilter(ctx, "lowpass", 2200, 0.7);
+  fountainTone.connect(fountainPanner).connect(fountainGain).connect(ambienceGate);
+  const fountainSplash = addBand(ctx, swishSource, fountainTone, "bandpass", 1680, 0.85, 0.22);
+  const fountainPour = addBand(ctx, swishSource, fountainTone, "bandpass", 720, 1.55, 0.28);
+  addBand(ctx, swishSource, fountainTone, "lowpass", 310, 0.85, 0.16);
+
+  // Spatial Männlichen summit ridge wind responsive to shelter & listener heading.
+  const summitPanner = ctx.createStereoPanner();
+  summitPanner.connect(ambienceGate);
+  const summitWind = addBand(ctx, swishSource, summitPanner, "bandpass", 460, 0.85, 0);
+  const summitAir = addBand(ctx, swishSource, summitPanner, "lowpass", 240, 0.7, 0);
+  const traffic = ctx.createStereoPanner();
+  traffic.connect(ambienceGate);
+  const tires = addBand(ctx, swishSource, traffic, "bandpass", 930, .67, 0);
+  const engines = addBand(ctx, rumbleSource, traffic, "bandpass", 116, 1.65, 0);
+  const river = addBand(ctx, airSource, ambienceGate, "bandpass", 630, .55, 0);
 
   // Layer 1: Enclosed cabin mountain air & subtle high-altitude seal draft
   const airLowpass = makeFilter(ctx, "lowpass", 320, 0.6);
@@ -363,15 +391,107 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const ceiling = maxFreq(ctx);
       const t = trip.clock;
       const progress = trip.fraction;
-      const outside = trip.phase === 'station' ? smoothstep(4, 13, -trip.x) : 0;
-      const wind = progress > .5 ? .185 : .08;
+      const rightX = Math.cos(trip.yaw);
+      const rightZ = -Math.sin(trip.yaw);
+      const fwdX = -Math.sin(trip.yaw);
+      const fwdZ = -Math.cos(trip.yaw);
+
+      const city = trip.route === 'nyc';
+      const atSummit = !city && trip.phase === 'station' && progress > .5;
+      const rx = -trip.x;
+      const hallLeak = atSummit ? smoothstep(2.4, 8.2, rx) : 0;
+      const breezeway = atSummit ? smoothstep(7.6, 11.4, rx) : 0;
+      const deckOpen = atSummit ? smoothstep(13.0, 26.5, rx) : 0;
+      const edgeExpose = atSummit
+        ? smoothstep(28.0, 35.5, rx) * .12 + smoothstep(1.5, 5.0, -trip.z) * .08 * deckOpen
+        : 0;
+      const summitExposure = clamp(.14 * hallLeak + .48 * breezeway + .30 * deckOpen + edgeExpose, 0, 1);
+
+      const outside = trip.phase === 'station'
+        ? (atSummit ? summitExposure : smoothstep(4, 13, rx))
+        : 0;
       const slides = Math.sin(trip.doors * Math.PI);
       motion.gain.setTargetAtTime(Math.sqrt(trip.speed), now, .1);
-      outdoor.gain.gain.setTargetAtTime(outside * wind * (1 + .21 * Math.sin(.67 * t)), now, .3);
+
+      if (!city && progress > .5) {
+        const windRight = WIND_FROM_X * rightX + WIND_FROM_Z * rightZ;
+        const windFace = WIND_FROM_X * fwdX + WIND_FROM_Z * fwdZ;
+        const gust = .84 + .18 * Math.sin(.53 * t + .6) + .11 * Math.sin(1.17 * t + 2.4) + .06 * Math.sin(2.09 * t + 4.1);
+        outdoor.filter.frequency.setTargetAtTime(
+          clamp(380 + summitExposure * 920 + Math.max(0, windFace) * 190 * summitExposure + (gust - .84) * 420, 260, ceiling),
+          now, .2,
+        );
+        outdoor.gain.gain.setTargetAtTime(summitExposure * .145 * gust * (.92 + .12 * windFace), now, .28);
+        summitPanner.pan.setTargetAtTime(
+          clamp(windRight * .58 * smoothstep(.12, .72, summitExposure), -.62, .62),
+          now, .06,
+        );
+        summitWind.filter.frequency.setTargetAtTime(
+          clamp(340 + summitExposure * 310 + windFace * 115 * summitExposure + (gust - .84) * 280, 220, ceiling),
+          now, .16,
+        );
+        summitWind.gain.gain.setTargetAtTime(
+          summitExposure * .095 * gust * (.86 + .24 * (.5 + .5 * windFace)),
+          now, .24,
+        );
+        summitAir.filter.frequency.setTargetAtTime(
+          clamp(170 + summitExposure * 120 + windFace * 45 * summitExposure, 120, ceiling),
+          now, .18,
+        );
+        summitAir.gain.gain.setTargetAtTime(summitExposure * .075 * gust, now, .24);
+      } else {
+        outdoor.filter.frequency.setTargetAtTime(1250, now, .25);
+        outdoor.gain.gain.setTargetAtTime(outside * .08 * (1 + .21 * Math.sin(.67 * t)), now, .3);
+        summitPanner.pan.setTargetAtTime(0, now, .15);
+        summitWind.gain.gain.setTargetAtTime(0, now, .2);
+        summitAir.gain.gain.setTargetAtTime(0, now, .2);
+      }
+
+      // The avenue traffic recedes behind the cabin. On the river the
+      // moving bridge deck is to the south, regardless of travel direction.
+      const channel = smoothstep(.54, .68, progress) * (1 - smoothstep(.86, .95, progress));
+      const road = city ? (.65 + .35 * outside) * (1 - .68 * smoothstep(.30, .83, progress)) : 0;
+      const pass = (.5 + .5 * Math.sin(t * .82 + Math.sin(t * .67) * 2)) ** 4;
+      traffic.pan.setTargetAtTime(clamp(-.54 * rightX + .21 * rightZ * Math.sin(t * .67), -.8, .8), now, .15);
+      tires.filter.frequency.setTargetAtTime(510 + 650 * outside + 380 * pass, now, .15);
+      tires.gain.gain.setTargetAtTime(road * (.066 + .054 * pass), now, .17);
+      engines.filter.frequency.setTargetAtTime(84 + 44 * pass, now, .27);
+      engines.gain.gain.setTargetAtTime(road * (.095 + .048 * pass), now, .24);
+      river.gain.gain.setTargetAtTime(city ? .061 * (channel + outside * progress) : 0, now, .33);
+
+      const atWengen = !city && !trip.quick ? 1 - smoothstep(0, .02, progress) : 0;
+      if (atWengen > .001) {
+        const fdx = FOUNTAIN_X - trip.x;
+        const fdz = FOUNTAIN_Z - trip.z;
+        const fDist = Math.hypot(fdx, fdz);
+        const plazaOpen = 1 - smoothstep(-11.5, -7.5, trip.x);
+        const hallCut = 1 - smoothstep(-7.5, -2.5, trip.x);
+        const distGain = (1 / (1 + (fDist / 4.2) ** 2)) * (1 - smoothstep(14, 21, fDist));
+        const ripple = 1 + .08 * Math.sin(t * 1.37) + .05 * Math.sin(t * 2.79 + 1.1);
+        const fLevel = atWengen * distGain * (.12 + .88 * plazaOpen) * hallCut;
+        const fPan = fDist > .05
+          ? clamp(((fdx * rightX + fdz * rightZ) / fDist) * .82 * smoothstep(.5, 2.2, fDist), -.85, .85)
+          : 0;
+        const bright = 1 - smoothstep(3, 13, fDist);
+        fountainPanner.pan.setTargetAtTime(fPan, now, .04);
+        fountainTone.frequency.setTargetAtTime(clamp(620 + (1180 + 2400 * bright) * plazaOpen, 500, ceiling), now, .14);
+        fountainSplash.filter.frequency.setTargetAtTime(
+          clamp(1550 + 260 * Math.sin(t * 1.13 + .4) + 120 * Math.sin(t * 2.41 + 1.9), 900, ceiling),
+          now, .12,
+        );
+        fountainPour.filter.frequency.setTargetAtTime(
+          clamp(710 + 70 * Math.sin(t * .89 + 2.3) + 35 * Math.sin(t * 1.87), 420, ceiling),
+          now, .12,
+        );
+        fountainGain.gain.setTargetAtTime(fLevel * .24 * ripple, now, .12);
+      } else {
+        fountainGain.gain.setTargetAtTime(0, now, .15);
+      }
+
       platform.gain.gain.setTargetAtTime((1 - outside) * (1 - trip.speed) * .15, now, .15);
       doorMotor.gain.gain.setTargetAtTime(.19 * slides, now, .025);
       doorMotor.filter.frequency.setTargetAtTime(450 + slides * 360, now, .04);
-      if (outside > .55 && progress < .5 && now > nextCall) {
+      if (!city && outside > .55 && progress < .5 && now > nextCall) {
         nextCall = now + 6 + fxRand() * 10;
         const pitch = 1750 + fxRand() * 600;
         for (const delay of [0, .19, .43]) {
@@ -442,6 +562,44 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       });
     },
 
+    triggerTowerCrossing(now: number, ascending: boolean): void {
+      const t0 = now + 0.005;
+      const scale = ascending ? 1 : 0.95;
+      const bus = ctx.createGain();
+      bus.connect(motion);
+
+      const saddle = ctx.createBufferSource();
+      saddle.buffer = rumbleBuffer;
+      const saddleGain = ctx.createGain();
+      applyEnvelope(saddleGain.gain, t0, 0.09, 0.24, 0.86);
+      saddle.connect(makeFilter(ctx, "lowpass", 145 * scale, 1.3)).connect(saddleGain).connect(bus);
+      saddle.start(t0, fxRand() * 5, 0.92);
+
+      ROCKER_DELAYS.forEach((delay, index) => {
+        const hitTime = t0 + delay + (fxRand() - 0.5) * 0.012;
+        const j = fxRand();
+        playTap(ctx, bus, hitTime, {
+          type: "sine", f0: (112 + j * 14) * scale, f1: 54 * scale, glide: 0.046,
+          attack: 0.005, peak: 0.052 + j * 0.01, decay: 0.088, stop: 0.098,
+        });
+        playBurst(ctx, transientBuffer, bus, hitTime, fxRand() * 0.14, {
+          freq: (420 + j * 110) * scale, q: 2.5, attack: 0.004, peak: 0.09 + j * 0.02, decay: 0.068, duration: 0.078,
+        });
+        if (index === 1 || index === 2) {
+          playTap(ctx, bus, hitTime + 0.004, {
+            type: "sine", f0: (840 + j * 70) * scale, f1: 790 * scale, glide: 0.1,
+            attack: 0.006, peak: 0.0075, decay: 0.14, stop: 0.16,
+          });
+        }
+      });
+
+      const settle = playTap(ctx, bus, t0 + 0.62, {
+        type: "sine", f0: 78 * scale, f1: 44 * scale, glide: 0.08,
+        attack: 0.016, peak: 0.044, decay: 0.25, stop: 0.29,
+      });
+      settle.onended = () => bus.disconnect();
+    },
+
     triggerFootstep(now: number, index: number, decking: boolean): void {
       const t0 = now + 0.004;
       const isRight = (index & 1) === 1;
@@ -498,6 +656,9 @@ export class RideAudio {
   private muted = false;
   private lastPlaying: boolean | null = null;
   private phase?: Journey['phase'];
+  private lastTrip: Journey | null = null;
+  private lastFraction: number | null = null;
+  private lastTowerTime = -Infinity;
   private lastUpdateTime = -1;
   private wasWalking = false;
   private nextStepTime = 0;
@@ -523,6 +684,9 @@ export class RideAudio {
         this.graph = createSoundGraph(ctx, this.muted, this.fxRand);
         this.ctx = ctx;
         this.lastPlaying = null;
+        this.lastTrip = null;
+        this.lastFraction = null;
+        this.lastTowerTime = -Infinity;
         this.lastUpdateTime = -1;
         this.wasWalking = false;
         this.lastStepTime = -1;
@@ -563,6 +727,7 @@ export class RideAudio {
   public update(trip: Journey, playing: boolean, pan: number): void {
     if (!this.ctx || !this.graph || this.ctx.state !== "running") {
       this.wasWalking = false;
+      this.lastFraction = null;
       return;
     }
 
@@ -574,12 +739,21 @@ export class RideAudio {
       this.graph.setPlaying(isPlaying, now);
     }
 
+    const tripChanged = this.lastTrip !== trip;
+    if (tripChanged) {
+      this.lastTrip = trip;
+      this.lastFraction = trip.fraction;
+      this.lastTowerTime = -Infinity;
+      this.phase = trip.phase;
+    }
+
     if (!isPlaying) {
       this.wasWalking = false;
+      this.lastFraction = trip.fraction;
       return;
     }
 
-    if (!playingChanged && this.phase === trip.phase && now - this.lastUpdateTime < 1 / 60) {
+    if (!playingChanged && !tripChanged && this.phase === trip.phase && now - this.lastUpdateTime < 1 / 60) {
       return;
     }
     this.lastUpdateTime = now;
@@ -590,6 +764,27 @@ export class RideAudio {
         || (this.phase === 'opening' && trip.phase === 'station')) this.graph.latch();
       this.phase = trip.phase;
     }
+
+    const fraction = trip.fraction;
+    if (
+      !tripChanged &&
+      this.lastFraction !== null &&
+      (!trip.quick || trip.route === 'nyc') &&
+      trip.phase === 'moving' &&
+      trip.speed > 0.15
+    ) {
+      const prev = this.lastFraction;
+      if (Math.abs(fraction - prev) <= MAX_TOWER_STEP && trip.clock - this.lastTowerTime > TOWER_COOLDOWN) {
+        const crossed = supports[trip.route].some(tower =>
+          (prev < tower && fraction >= tower) || (prev > tower && fraction <= tower));
+        if (crossed) {
+          this.lastTowerTime = trip.clock;
+          this.graph.triggerTowerCrossing(now, fraction > prev);
+        }
+      }
+    }
+    this.lastFraction = fraction;
+
     const clampedPan = Number.isFinite(pan) ? clamp(pan, -1, 1) : 0;
     this.graph.updateMix(trip, clampedPan, now);
 

@@ -3,8 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 type Point = [number, number, number]
 
-// A roughly 80 cm wingspan, with separate primary feathers at the tips.
-function flightShape() {
+function flightShape(gull: boolean) {
   const vertices: number[] = []
   const triangles: number[] = []
   function strip(ribs: [number, number, number, number][]) {
@@ -18,6 +17,10 @@ function flightShape() {
     strip([[0, .022, -.2, .2], [side * .034, 0, -.192, .15], [side * .05, -.009, -.08, .087],
       [side * .19, .025, -.082, .1], [side * .29, .014, -.065, .084]])
     strip([[0, -.037, -.094, .16], [side * .045, 0, -.106, .1]])
+    if (gull) {
+      strip([[side*.26,.018,-.072,.083], [side*.42,.007,-.09,.029], [side*.56,-.022,-.14,-.123]])
+      continue
+    }
     for (let i = 0; i < 5; i++) {
       const z = -.077 + i * .032
       strip([[side * .267, .018, z, z + .041],
@@ -30,10 +33,15 @@ function flightShape() {
   return shape
 }
 
-export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string) {
-  // World-space thermals over the valley, the lower span and the cliff
-  // beside the lookout. Neither path nor animation follows the camera.
-  const thermals = [
+export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string, gull = false) {
+  // The gulls fly above ferry masts and beneath the bridge deck.
+  const thermals = gull ? [
+    [-98, 19, 642, 36, 24, .27, 1.7],
+    [-75, 23, 661, 30, 27, .31, -.32],
+    [69, 17, 716, 42, 26, .18, .42],
+    [-38, 18, 788, 36, 25, .24, .69],
+    [-51, 16, 798, 29, 18, .25, 1.34],
+  ] : [
     [-784, 1322, 389, 32, 27, .237, 1.3],
     [-95, 1649, 47, 28, 20, .31, 2.12],
     [-105, 1657, 61, 32, 26, .249, .43],
@@ -46,10 +54,12 @@ export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string) {
     vertexShader: `
       uniform float time;
       varying vec3 world;
+      varying float wing;
       void main() {
         float seed = float(gl_InstanceID) * 13.7;
         float beat = smoothstep(.77,.97,sin(time*1.12+seed));
         vec3 p = position;
+        wing = abs(p.x);
         float span = max(0., abs(p.x) - .05);
         float flap = .065*sin(time*2.3 + seed) + .81*beat*sin(time*24. + seed - span*2.);
         p.x += sign(p.x)*span*(cos(flap)-1.);
@@ -60,12 +70,15 @@ export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string) {
       }`,
     fragmentShader: `
       ${atmosphere}
+      varying float wing;
       void main() {
-        gl_FragColor = vec4(aerial(vec3(.08,.098,.12)), 1.);
+        vec3 plumage = vec3(.08,.098,.12);
+        ${gull ? 'plumage = mix(vec3(.84,.83,.78),plumage,smoothstep(.36,.40,wing));' : ''}
+        gl_FragColor = vec4(aerial(plumage), 1.);
       }`,
   })
-  const birds = new THREE.InstancedMesh(flightShape(), wings, thermals.length)
-  birds.name = 'Alpine choughs'
+  const birds = new THREE.InstancedMesh(flightShape(gull), wings, thermals.length)
+  birds.name = gull ? 'East River gulls' : 'Alpine choughs'
   birds.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   birds.frustumCulled = false
   const bird = new THREE.Object3D()

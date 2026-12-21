@@ -12,10 +12,10 @@ const TIERS: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>> = [
 ]
 
 const SPECIES_ALBEDO: ReadonlyArray<readonly [number, number, number]> = [
-  [0.162, 0.230, 0.160], // dark mature Norway spruce
-  [0.184, 0.248, 0.164], // warm montane spruce
-  [0.146, 0.218, 0.176], // cool alpine silver fir
-  [0.218, 0.268, 0.166], // muted olive-spruce / alpine larch
+  [0.180, 0.262, 0.175], // mature Norway spruce
+  [0.212, 0.296, 0.180], // sunlit montane spruce
+  [0.162, 0.252, 0.198], // cool alpine silver fir
+  [0.252, 0.312, 0.178], // warm alpine larch stand accent
 ]
 
 function makeRng(seed: number): () => number {
@@ -94,49 +94,49 @@ function createWhorlAtlas(): THREE.DataTexture {
 
   for (let v = 0; v < 4; v++) {
     lum.fill(0); nxb.fill(0); nzb.fill(0); alp.fill(0); valid.fill(0)
-    const mid = tile * 0.5, maxR = 98, nPrimary = 8 + (v % 3)
+    const mid = tile * 0.5, maxR = 98, nPrimary = 7 + (v % 3)
 
-    for (let k = 0; k < 20; k++) {
-      const a = (k / 20) * TAU + (rng() - 0.5) * 0.28
-      paintSpray(mid + Math.cos(a) * 2, mid + Math.sin(a) * 2, a, 28 + rng() * 26, 10.5 + rng() * 4.5, 0.38 + rng() * 0.14, 0.28, 0.95)
+    for (let k = 0; k < 18; k++) {
+      const a = (k / 18) * TAU + (rng() - 0.5) * 0.36
+      paintSpray(mid + Math.cos(a) * 2, mid + Math.sin(a) * 2, a, 24 + rng() * 24, 10 + rng() * 4.5, 0.36 + rng() * 0.14, 0.26, 0.94)
     }
     for (let k = 0; k < nPrimary; k++) {
-      const a = ((k + 0.5) / nPrimary) * TAU + (rng() - 0.5) * 0.28
-      const bLen = maxR * (0.58 + rng() * 0.26)
+      const a = ((k + 0.5) / nPrimary) * TAU + (rng() - 0.5) * 0.38
+      const bLen = maxR * (0.48 + rng() * 0.36)
       for (let s = 0; s < 4; s++) {
         const u = (s + 0.35) / 4, px = mid + Math.cos(a) * bLen * u, py = mid + Math.sin(a) * bLen * u
-        paintSpray(px, py, a + (rng() - 0.5) * 0.26, bLen * 0.39, (14.5 - 5.2 * u) * (0.86 + rng() * 0.28), 0.38 + 0.20 * u, u, 0.90)
+        paintSpray(px, py, a + (rng() - 0.5) * 0.30, bLen * 0.40, (14 - 5.2 * u) * (0.82 + rng() * 0.34), 0.40 + 0.22 * u, u, 0.89)
         if (s === 1 || s === 2) {
-          for (const sd of [-1, 1]) paintSpray(px, py, a + sd * (0.58 + rng() * 0.28), 16 + rng() * 12, 8.5 - 2.5 * u, 0.40 + 0.18 * u, u, 0.84)
+          for (const sd of [-1, 1]) paintSpray(px, py, a + sd * (0.55 + rng() * 0.32), 15 + rng() * 13, 8.2 - 2.4 * u, 0.44 + 0.20 * u, u, 0.83)
         }
       }
     }
     const rot = rng() * TAU
     for (let k = 0; k < nPrimary; k++) {
-      const a0 = rot + (k / nPrimary) * TAU + (rng() - 0.5) * 0.24
-      const curve = (rng() - 0.5) * 0.24, bLen = maxR * (0.76 + rng() * 0.23)
+      const a0 = rot + (k / nPrimary) * TAU + (rng() - 0.5) * 0.34
+      const curve = (rng() - 0.5) * 0.32, bLen = maxR * (0.60 + rng() * 0.39)
       for (let s = 0; s < 6; s++) {
         const uMid = (s + 0.5) / 6, ang = a0 + curve * uMid, r0 = 5 + (bLen - 5) * (s / 6)
         const px = mid + Math.cos(ang) * r0, py = mid + Math.sin(ang) * r0
-        const bL = 0.50 + 0.26 * Math.pow(uMid, 0.8)
+        const bL = 0.50 + 0.32 * Math.pow(uMid, 0.85)
         if (s >= 1) {
           for (const sd of [-1, 1]) {
-            if (rng() < 0.10) continue
-            const sa = ang + sd * (0.58 + rng() * 0.34)
-            const sl = (20 + 24 * (1 - uMid * 0.55)) * (0.74 + rng() * 0.42)
+            if (rng() < 0.14) continue
+            const sa = ang + sd * (0.56 + rng() * 0.36)
+            const sl = (19 + 25 * (1 - uMid * 0.52)) * (0.70 + rng() * 0.46)
             const tr = Math.hypot(px + Math.cos(sa) * sl - mid, py + Math.sin(sa) * sl - mid)
             const cl = tr > maxR ? sl * (maxR / tr) : sl
             if (cl > 8) {
-              paintSpray(px, py, sa, cl, (10.8 - 3.6 * uMid) * (0.86 + rng() * 0.26), bL * (0.90 + rng() * 0.14), Math.min(1, uMid + 0.15), 0.92)
+              paintSpray(px, py, sa, cl, (10.5 - 3.6 * uMid) * (0.84 + rng() * 0.30), bL * (0.92 + rng() * 0.14), Math.min(1, uMid + 0.15), 0.92)
               if (cl > 18 && s < 5) {
                 const mx = px + Math.cos(sa) * cl * 0.48, my = py + Math.sin(sa) * cl * 0.48
                 const tl = Math.min(14, maxR - Math.hypot(mx - mid, my - mid))
-                if (tl > 6) paintSpray(mx, my, sa + sd * (0.42 + rng() * 0.25), tl, 6.2, bL * 0.94, Math.min(1, uMid + 0.22), 0.88)
+                if (tl > 6) paintSpray(mx, my, sa + sd * (0.42 + rng() * 0.25), tl, 6.2, bL * 0.96, Math.min(1, uMid + 0.22), 0.88)
               }
             }
           }
         }
-        paintSpray(px, py, ang, (bLen - 5) * 0.27, (15 - 6.2 * uMid) * (0.88 + rng() * 0.24), Math.min(0.84, bL * 1.06), uMid, 0.96)
+        paintSpray(px, py, ang, (bLen - 5) * 0.27, (14.5 - 6.0 * uMid) * (0.86 + rng() * 0.26), Math.min(0.88, bL * 1.08), uMid, 0.96)
       }
     }
 
@@ -191,7 +191,7 @@ function createWhorlAtlas(): THREE.DataTexture {
 
 function createCardGeometry(): THREE.InstancedBufferGeometry {
   const geo = new THREE.InstancedBufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, 0, 0, 0.5, 0, 0, -0.295, 1, 0, 0.295, 1, 0]), 3))
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, 0, 0, 0.5, 0, 0, -0.33, 1, 0, 0.33, 1, 0]), 3))
   geo.setIndex([0, 1, 2, 2, 1, 3])
   return geo
 }
@@ -221,6 +221,7 @@ export function forest(
   atmosphere: string,
   relief: THREE.Texture,
   time: THREE.IUniform<number>,
+  contact: THREE.Texture,
 ): THREE.Object3D {
   const raw = new Int16Array(buffer)
   if (!raw.length || raw.length % 4) throw new Error('Invalid Wengen forest data.')
@@ -271,31 +272,32 @@ export function forest(
     const x = raw[i * 4] * 0.1, y = raw[i * 4 + 1] * 0.1, z = raw[i * 4 + 2] * 0.1, h = raw[i * 4 + 3] * 0.1
     const s0 = hash2(x, z, 1), s1 = hash2(x, z, 2), s2 = hash2(x, z, 3), s3 = hash2(x, z, 4)
     const patch = standPatch(x, z)
-    const larchBias = y > 1650 ? 0.04 : y < 1380 ? 0.02 : 0
-    const spRoll = (s0 * 0.72 + patch * 0.28) % 1
-    const species = spRoll < 0.46 - larchBias * 0.5 ? 0 : spRoll < 0.74 - larchBias * 0.5 ? 1 : spRoll < 0.91 - larchBias ? 2 : 3
+    const larchBias = y > 1540 ? 0.055 : y < 1380 ? 0.025 : 0.015
+    const spRoll = (s0 * 0.62 + patch * 0.38) % 1
+    const species = spRoll < 0.44 - larchBias * 0.5 ? 0 : spRoll < 0.72 - larchBias * 0.5 ? 1 : spRoll < 0.90 - larchBias ? 2 : 3
 
     const age = Math.max(0, Math.min(1, (h - 9) / 28))
     const alpine = Math.max(0, Math.min(1, (y - 1680) / 340))
-    const spW = species === 1 ? 1.08 : species === 2 ? 1.04 : species === 3 ? 0.92 : 0.98
-    const crownDiam = 0.74 * Math.pow(h, 0.78) * spW * (1 + 0.13 * alpine) * (0.85 + s1 * 0.30)
+    const spW = species === 1 ? 1.15 : species === 2 ? 1.07 : species === 3 ? 0.96 : 1.00
+    const crownDiam = 0.78 * Math.pow(h, 0.78) * spW * (1 + 0.10 * alpine) * (0.76 + s1 * 0.50)
     const crownR = crownDiam * 0.5
 
     const [br, bg, bb] = SPECIES_ALBEDO[species]
-    const shift = (patch - 0.5) * 0.024, ageS = (0.5 - age) * 0.018, gain = 0.88 + s2 * 0.22
+    const shift = (patch - 0.5) * 0.032, ageS = (0.5 - age) * 0.022, gain = 0.80 + s2 * 0.36
     const tr = (br + shift * 1.1 + ageS * 0.9 + alpine * 0.014) * gain
-    const tg = (bg + shift + ageS * 1.1 + alpine * 0.008) * gain
-    const tb = (bb - shift * 0.4 + ageS * 0.2 + alpine * 0.006) * gain
+    const tg = (bg + shift * 1.0 + ageS * 1.1 + alpine * 0.008) * gain
+    const tb = (bb - shift * 0.4 + ageS * 0.25 + alpine * 0.008) * gain
     const baseYaw = s3 * TAU
-    const lean = (hash2(x, z, 5) - 0.5) * 0.045 * h
+    const lean = (hash2(x, z, 5) - 0.5) * 0.064 * h
 
     const cardCount = band === 0 ? 3 : 2
     for (let c = 0; c < cardCount; c++) {
       const c4 = cPtr * 4, c3 = cPtr * 3
       const col = (species + (c === 1 && s1 > 0.55 ? 1 : 0) + (c === 2 ? 2 : 0)) & 3
-      cardTree[c4] = x; cardTree[c4 + 1] = y; cardTree[c4 + 2] = z; cardTree[c4 + 3] = h
-      cardMeta[c4] = crownDiam * 1.18
-      cardMeta[c4 + 1] = baseYaw + (c / cardCount) * Math.PI + (hash2(x, z, 20 + c) - 0.5) * 0.16
+      // Seat roots 0.3m into steep slopes while preserving exact LiDAR treetop height y + h.
+      cardTree[c4] = x; cardTree[c4 + 1] = y - 0.3; cardTree[c4 + 2] = z; cardTree[c4 + 3] = h + 0.3
+      cardMeta[c4] = crownDiam * (1.16 + (hash2(x, z, 15 + c) - 0.5) * 0.16)
+      cardMeta[c4 + 1] = baseYaw + (c / cardCount) * Math.PI + (hash2(x, z, 20 + c) - 0.5) * 0.24
       cardMeta[c4 + 2] = col + (hash2(x, z, 30 + c) > 0.5 ? 4 : 0)
       cardMeta[c4 + 3] = lean * (c === 0 ? 1 : -0.6)
       cardTint[c3] = tr; cardTint[c3 + 1] = tg; cardTint[c3 + 2] = tb
@@ -305,17 +307,17 @@ export function forest(
     const tiers = TIERS[band]
     for (let t = 0; t < tiers.length; t++) {
       const [rimFrac, droopFrac, radFrac] = tiers[t]
-      const rimH = Math.max(0.08, Math.min(0.84, rimFrac + (hash2(x, z, 40 + t) - 0.5) * 0.055))
+      const rimH = Math.max(0.08, Math.min(0.84, rimFrac + (hash2(x, z, 40 + t) - 0.5) * 0.08))
       const w4 = wPtr * 4
       whorlBase[w4] = x; whorlBase[w4 + 1] = y + h * rimH; whorlBase[w4 + 2] = z
-      whorlBase[w4 + 3] = crownR * radFrac * (0.92 + hash2(x, z, 50 + t) * 0.16) * 1.24
-      whorlShape[w4] = h * droopFrac * (0.88 + hash2(x, z, 60 + t) * 0.24)
-      whorlShape[w4 + 1] = baseYaw + t * GOLDEN + (hash2(x, z, 70 + t) - 0.5) * 0.35
+      whorlBase[w4 + 3] = crownR * radFrac * (0.86 + hash2(x, z, 50 + t) * 0.28) * 1.28
+      whorlShape[w4] = h * droopFrac * (0.84 + hash2(x, z, 60 + t) * 0.32)
+      whorlShape[w4 + 1] = baseYaw + t * GOLDEN + (hash2(x, z, 70 + t) - 0.5) * 0.44
       whorlShape[w4 + 2] = (species + t + Math.floor(s1 * 4)) & 3
       whorlShape[w4 + 3] = rimH
       whorlCrown[w4] = y; whorlCrown[w4 + 1] = h; whorlCrown[w4 + 2] = tr; whorlCrown[w4 + 3] = tg
       whorlExtra[w4] = tb; whorlExtra[w4 + 1] = crownR
-      whorlExtra[w4 + 2] = 0.90 + 0.12 * (t / Math.max(1, tiers.length - 1))
+      whorlExtra[w4 + 2] = 0.86 + 0.18 * (t / Math.max(1, tiers.length - 1))
       whorlExtra[w4 + 3] = s2
       wPtr++
     }
@@ -333,16 +335,29 @@ export function forest(
     }
   `
   const sharedShade = /* glsl */ `
-    vec3 shadeFoliage(vec3 albedo, vec3 N, float hNorm, float rNorm, float vis, float sideDim) {
-      float ao = mix(0.44, 0.96, smoothstep(0.0, 0.85, hNorm)) * mix(0.68, 1.0, smoothstep(0.0, 0.65, rNorm));
-      // Strictly directional morning sun on the sun-facing flank only; NW side stays in deep diffuse shade
-      float sunFace = smoothstep(0.06, 0.88, dot(N, sunDirection));
-      float sunCrest = sunFace * smoothstep(0.38, 0.96, hNorm) * 0.20;
+    uniform sampler2D contactMap;
+    float treeSun(vec3 point, float hNorm) {
+      float vis = sunVisibility(point);
+      float local = 1.0 - smoothstep(1360.0, 1535.0, max(abs(point.x), abs(point.z)));
+      vec2 cm = texture2D(contactMap, point.xz / 3072.0 + 0.5).rg;
+      // Gently align shadowed forest hollows with slope lighting without darkening sunlit forest edges.
+      float slopeSun = smoothstep(-0.26, 0.24, cm.g * 2.0 - 1.0);
+      float siteVis = mix(0.45 + 0.55 * cm.r * (0.55 + 0.45 * slopeSun), 0.62 + 0.38 * cm.r, smoothstep(0.30, 0.90, hNorm));
+      return vis * mix(1.0, siteVis, local * 0.62);
+    }
+    vec3 shadeFoliage(vec3 albedo, vec3 N, vec3 viewDir, float hNorm, float rNorm, float vis, float sideDim) {
+      float ao = mix(0.46, 1.0, smoothstep(0.0, 0.84, hNorm)) * mix(0.68, 1.0, smoothstep(0.0, 0.68, rNorm));
+      float ndl = dot(N, sunDirection);
+      float sunFace = smoothstep(-0.12, 0.86, ndl);
+      float sunCrest = smoothstep(-0.04, 0.78, ndl) * smoothstep(0.38, 0.96, hNorm) * 0.34;
+      float backlit = pow(max(0.0, dot(viewDir, sunDirection)), 3.0)
+                    * (0.12 + 0.22 * rNorm) * smoothstep(0.20, 0.88, hNorm);
       float skyUp = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-      vec3 ambient = mix(vec3(0.23, 0.28, 0.28), vec3(0.42, 0.52, 0.62), skyUp) * (0.36 + 0.64 * ao);
-      vec3 direct = vec3(1.06, 1.03, 0.90) * (sunFace * (0.66 + 0.42 * ao) + sunCrest);
-      vec3 rgb = albedo * (ambient + direct * vis) * sideDim;
-      return rgb + vec3(0.006, 0.010, 0.016) * (1.0 - vis * sunFace) * skyUp;
+      vec3 ambient = mix(vec3(0.32, 0.41, 0.49), vec3(0.54, 0.66, 0.82), skyUp) * (0.44 + 0.56 * ao);
+      vec3 direct = vec3(1.12, 1.05, 0.86) * (sunFace * (0.70 + 0.42 * ao) + sunCrest);
+      vec3 scatter = vec3(0.28, 0.36, 0.14) * backlit;
+      vec3 rgb = albedo * (ambient + (direct + scatter) * vis) * sideDim;
+      return rgb + vec3(0.009, 0.016, 0.026) * (1.0 - vis * sunFace) * skyUp;
     }
   `
 
@@ -354,7 +369,7 @@ export function forest(
 
   const cards = new THREE.Mesh(cardGeo, new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { spruce: { value: spruce }, valley: { value: valley }, relief: { value: relief }, time },
+    uniforms: { spruce: { value: spruce }, valley: { value: valley }, relief: { value: relief }, contactMap: { value: contact }, time },
     vertexShader: /* glsl */ `
       ${wind}
       attribute vec4 aTree, aCard;
@@ -375,8 +390,10 @@ export function forest(
         vAxis = axis;
         vColFlip = aCard.z;
         vec3 g = texture2D(valley, (aTree.xz - vec2(300.0, 100.0)) / 8000.0 + 0.5).rgb;
-        float w = clamp((g.g - g.b) / max(dot(g, vec3(0.25, 0.62, 0.13)), 0.08), -0.2, 0.35);
-        vTint = aTint * vec3(1.0 + w * 0.08, 1.0 + w * 0.10, 1.0 - w * 0.08);
+        float gLum = dot(g, vec3(0.25, 0.62, 0.13));
+        float w = clamp((g.g - g.b) / max(gLum, 0.08), -0.2, 0.35);
+        float siteGain = mix(0.86, 1.12, smoothstep(0.06, 0.28, gLum));
+        vTint = aTint * siteGain * vec3(1.0 + w * 0.09, 1.0 + w * 0.10, 1.0 - w * 0.08);
         gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
       }
     `,
@@ -392,22 +409,25 @@ export function forest(
         float uLocal = 0.5 + mix(vCardXY.x, -vCardXY.x, step(3.5, vColFlip));
         vec4 tex = texture2D(spruce, vec2((colIdx + clamp(uLocal, 0.01, 0.99)) * 0.25, 1.0 - vCardXY.y));
         float dist = distance(world, cameraPosition);
-        if (tex.a < mix(0.45, 0.38, smoothstep(140.0, 680.0, dist))) discard;
+        if (tex.a < mix(0.44, 0.37, smoothstep(140.0, 680.0, dist))) discard;
 
         float hNorm = clamp(vCardXY.y, 0.0, 1.0);
         float rNorm = clamp(abs(vCardXY.x) / max(mix(0.44, 0.10, hNorm), 0.08), 0.0, 1.0);
         float lum = dot(tex.rgb, vec3(0.25, 0.62, 0.13));
-        float detail = mix(clamp(lum * 4.8, 0.42, 1.12), 0.80, smoothstep(260.0, 920.0, dist));
+        float nearDet = clamp(lum * 4.9, 0.46, 1.15);
+        float farDet = clamp(lum * 4.4, 0.62, 1.06);
+        float detail = mix(nearDet, farDet, smoothstep(300.0, 1050.0, dist));
         float bark = smoothstep(0.02, 0.13, tex.r - tex.g) * (1.0 - smoothstep(0.04, 0.26, hNorm));
-        vec3 fol = mix(vTint, vTint * (tex.rgb / max(lum, 0.04)), 0.38) * detail;
-        vec3 albedo = mix(fol, vec3(0.20, 0.15, 0.115) * clamp(lum * 4.5, 0.35, 1.0), bark);
+        vec3 shoot = mix(vec3(0.90, 0.96, 1.05), vec3(1.05, 1.03, 0.94), smoothstep(0.25, 0.92, hNorm));
+        vec3 fol = mix(vTint, vTint * (tex.rgb / max(lum, 0.04)), 0.38) * shoot * detail;
+        vec3 albedo = mix(fol, vec3(0.21, 0.16, 0.12) * clamp(lum * 4.5, 0.36, 1.0), bark);
 
-        // Conical outward normal oriented toward camera hemisphere avoids bright trunk stripes
         vec2 perp = (gl_FrontFacing ? 1.0 : -1.0) * vec2(-vAxis.y, vAxis.x);
         vec2 rad = vAxis * (vCardXY.x * 2.15) + perp * max(0.0, 0.72 - abs(vCardXY.x) * 1.45);
-        float lift = clamp((detail - 0.80) * 0.35, -0.18, 0.18) * (1.0 - smoothstep(200.0, 780.0, dist));
-        vec3 N = normalize(vec3(rad.x, 0.28 + 0.18 * hNorm + lift, rad.y));
-        gl_FragColor = vec4(aerial(shadeFoliage(albedo, N, hNorm, rNorm, sunVisibility(world), 1.0)), 1.0);
+        float lift = clamp((detail - 0.82) * 0.36, -0.20, 0.20) * (1.0 - smoothstep(220.0, 820.0, dist));
+        vec3 N = normalize(vec3(rad.x, 0.30 + 0.22 * hNorm + lift, rad.y));
+        vec3 viewDir = (world - cameraPosition) / max(0.01, dist);
+        gl_FragColor = vec4(aerial(shadeFoliage(albedo, N, viewDir, hNorm, rNorm, treeSun(world, hNorm), 1.0)), 1.0);
       }
     `,
   }))
@@ -423,7 +443,7 @@ export function forest(
 
   const whorls = new THREE.Mesh(whorlGeo, new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { whorl: { value: createWhorlAtlas() }, valley: { value: valley }, relief: { value: relief }, time },
+    uniforms: { whorl: { value: createWhorlAtlas() }, valley: { value: valley }, relief: { value: relief }, contactMap: { value: contact }, time },
     vertexShader: /* glsl */ `
       ${wind}
       attribute vec4 aBase, aShape, aCrown, aExtra;
@@ -441,11 +461,13 @@ export function forest(
         vYawCS = vec2(c, s);
         vHNorm = clamp((world.y - aCrown.x) / max(aCrown.y, 1.0), 0.0, 1.0);
         vec2 macro = (rot * aBase.w) / max(aExtra.y, 0.5);
-        vCrownDir = vec3(macro.x, 0.34 + 0.20 * vHNorm, macro.y);
+        vCrownDir = vec3(macro.x, 0.36 + 0.24 * vHNorm, macro.y);
         vTierGain = aExtra.z;
         vec3 g = texture2D(valley, (aBase.xz - vec2(300.0, 100.0)) / 8000.0 + 0.5).rgb;
-        float w = clamp((g.g - g.b) / max(dot(g, vec3(0.25, 0.62, 0.13)), 0.08), -0.2, 0.35);
-        vTint = vec3(aCrown.z, aCrown.w, aExtra.x) * vec3(1.0 + w * 0.08, 1.0 + w * 0.10, 1.0 - w * 0.08);
+        float gLum = dot(g, vec3(0.25, 0.62, 0.13));
+        float w = clamp((g.g - g.b) / max(gLum, 0.08), -0.2, 0.35);
+        float siteGain = mix(0.86, 1.12, smoothstep(0.06, 0.28, gLum));
+        vTint = vec3(aCrown.z, aCrown.w, aExtra.x) * siteGain * vec3(1.0 + w * 0.09, 1.0 + w * 0.10, 1.0 - w * 0.08);
         gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
       }
     `,
@@ -459,16 +481,19 @@ export function forest(
       void main() {
         vec4 tex = texture2D(whorl, vAtlasUv);
         float dist = distance(world, cameraPosition);
-        if (tex.a < mix(0.43, 0.36, smoothstep(130.0, 650.0, dist))) discard;
+        if (tex.a < mix(0.42, 0.36, smoothstep(130.0, 650.0, dist))) discard;
 
         float rNorm = clamp(length(vLocalXZ) * 1.18, 0.0, 1.0);
-        float detail = mix(clamp(tex.r * 1.38 * vTierGain, 0.40, 1.10), 0.80, smoothstep(260.0, 920.0, dist));
+        float nearDet = clamp(tex.r * 1.42 * vTierGain, 0.42, 1.14);
+        float farDet = clamp(tex.r * 1.30 * vTierGain, 0.60, 1.04);
+        float detail = mix(nearDet, farDet, smoothstep(300.0, 1050.0, dist));
         vec2 nl = tex.gb * 2.0 - 1.0;
         vec3 nb = normalize(vec3(nl.x * vYawCS.x - nl.y * vYawCS.y, sqrt(max(0.18, 1.0 - dot(nl, nl))), nl.x * vYawCS.y + nl.y * vYawCS.x));
-        float nw = mix(0.55, 0.16, smoothstep(200.0, 820.0, dist));
+        float nw = mix(0.55, 0.18, smoothstep(220.0, 880.0, dist));
         vec3 N = normalize(mix(normalize(vCrownDir), nb, nw));
-        vec3 micro = mix(vec3(0.90, 0.96, 1.05), vec3(1.03, 1.02, 0.95), smoothstep(0.45, 1.0, detail));
-        vec3 rgb = shadeFoliage(vTint * micro * detail, N, vHNorm, rNorm, sunVisibility(world), gl_FrontFacing ? 1.0 : 0.78);
+        vec3 micro = mix(vec3(0.89, 0.96, 1.05), vec3(1.05, 1.03, 0.94), smoothstep(0.45, 1.0, detail));
+        vec3 viewDir = (world - cameraPosition) / max(0.01, dist);
+        vec3 rgb = shadeFoliage(vTint * micro * detail, N, viewDir, vHNorm, rNorm, treeSun(world, vHNorm), gl_FrontFacing ? 1.0 : 0.78);
         gl_FragColor = vec4(aerial(rgb), 1.0);
       }
     `,

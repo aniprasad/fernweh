@@ -25,8 +25,7 @@ export interface LiveryTextureSet {
 }
 
 let cachedShared: SharedTextureSet | null = null;
-let cachedInterior: InteriorTextureSet | null = null;
-const cachedLivery = new Map<1 | 2, LiveryTextureSet>();
+const interiors = new Map<boolean, InteriorTextureSet>();
 
 function createRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -450,7 +449,7 @@ function buildRoutePlaqueTexture(): THREE.CanvasTexture {
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
 
-function buildIntercomPanelTexture(): THREE.CanvasTexture {
+function buildIntercomPanelTexture(city: boolean): THREE.CanvasTexture {
   const w = 256;
   const h = 512;
   const [canvas, ctx] = makeCanvas(w / 2, h / 2);
@@ -472,10 +471,10 @@ function buildIntercomPanelTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#1f2328';
   ctx.font = '700 22px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('SPRECHSTELLE', w * 0.5, 56);
+  ctx.fillText(city ? 'INTERCOM' : 'SPRECHSTELLE', w * 0.5, 56);
   ctx.font = '600 16px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.fillStyle = '#424850';
-  ctx.fillText('INTERCOM · NOTRUF', w * 0.5, 80);
+  ctx.fillText(city ? 'CALL OPERATOR' : 'INTERCOM · NOTRUF', w * 0.5, 80);
 
   // Speaker grille slots
   ctx.fillStyle = '#1c1f24';
@@ -518,12 +517,12 @@ function buildIntercomPanelTexture(): THREE.CanvasTexture {
 
   ctx.fillStyle = '#262b30';
   ctx.font = '600 15px "Helvetica Neue", Helvetica, Arial, sans-serif';
-  ctx.fillText('DRÜCKEN / PRESS', w * 0.5, 456);
+  ctx.fillText(city ? 'PUSH TO TALK' : 'DRÜCKEN / PRESS', w * 0.5, 456);
 
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
 
-function buildDoorSafetyDecal(): THREE.CanvasTexture {
+function buildDoorSafetyDecal(city: boolean): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeCanvas(size / 2, size / 2);
   ctx.scale(0.5, 0.5);
@@ -558,7 +557,7 @@ function buildDoorSafetyDecal(): THREE.CanvasTexture {
   ctx.fillStyle = '#1f2328';
   ctx.font = '700 22px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('NICHT ANLEHNEN', size * 0.5, 186);
+  ctx.fillText(city ? 'STAND CLEAR' : 'NICHT ANLEHNEN', size * 0.5, 186);
   ctx.font = '600 17px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.fillStyle = '#3b4046';
   ctx.fillText('DO NOT LEAN', size * 0.5, 214);
@@ -685,27 +684,73 @@ export function getSharedTextures(): SharedTextureSet {
   return cachedShared;
 }
 
-export function getInteriorTextures(): InteriorTextureSet {
-  if (!cachedInterior) {
-    cachedInterior = {
-      ...buildFloorTextures(),
-      routePlaqueColor: buildRoutePlaqueTexture(),
-      intercomPanelColor: buildIntercomPanelTexture(),
-      doorSafetyDecal: buildDoorSafetyDecal(),
-    };
+function tramPlaque() {
+  const [canvas, ctx] = makeCanvas(384, 576);
+  ctx.fillStyle = '#102637';
+  ctx.fillRect(0, 0, 384, 576);
+  ctx.fillStyle = '#f4b641';
+  ctx.fillRect(0, 0, 384, 14);
+  ctx.font = 'bold 22px Arial';
+  ctx.fillText('NEW YORK CITY', 30, 60);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 38px Arial';
+  ctx.fillText('East River', 28, 115);
+  ctx.fillText('Tramway', 28, 157);
+  ctx.fillStyle = '#dc3d2f';
+  ctx.fillRect(51, 219, 10, 156);
+  for (const [i, stop] of ['Manhattan', 'Roosevelt Island'].entries()) {
+    const y = 219 + i * 156;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(56, y, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.font = 'bold 29px Arial';
+    ctx.fillText(stop, 88, y + 10);
+    ctx.font = '22px Arial';
+    ctx.fillText(i ? 'Main Street' : 'Second Avenue', 88, y + 44);
   }
-  return cachedInterior;
+  ctx.fillStyle = '#f4b641';
+  ctx.font = 'bold 23px Arial';
+  ctx.fillText('STAND CLEAR OF DOORS', 30, 504);
+  ctx.font = '21px Arial';
+  ctx.fillText('Hold handrail while in motion', 30, 544);
+  return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
 
-export function getLiveryTextures(carNumber: 1 | 2): LiveryTextureSet {
-  let set = cachedLivery.get(carNumber);
-  if (!set) {
-    set = {
+export function getInteriorTextures(city: boolean): InteriorTextureSet {
+  const existing = interiors.get(city);
+  if (existing) return existing;
+  const textures = {
+    ...buildFloorTextures(),
+    routePlaqueColor: city ? tramPlaque() : buildRoutePlaqueTexture(),
+    intercomPanelColor: buildIntercomPanelTexture(city),
+    doorSafetyDecal: buildDoorSafetyDecal(city),
+  };
+  interiors.set(city, textures);
+  return textures;
+}
+
+export function getLiveryTextures(carNumber: 1 | 2, city: boolean): LiveryTextureSet {
+  if (!city) {
+    return {
       exteriorSideLivery: buildExteriorSideLivery(carNumber),
       exteriorBoardingSideLivery: buildExteriorBoardingSideLivery(carNumber),
       exteriorNoseLivery: buildExteriorNoseLivery(carNumber),
     };
-    cachedLivery.set(carNumber, set);
   }
-  return set;
+  function lettering(width: number, label: string, split = false) {
+    const [canvas, ctx] = makeCanvas(width, 128);
+    ctx.fillStyle = '#f6f4e7';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 56px Arial';
+    ctx.fillText(label, split ? width * .25 : width * .455, 85, width * (split ? .37 : .78));
+    ctx.font = 'bold 65px Arial';
+    ctx.fillText(`0${carNumber}`, width * (split ? .75 : .929), 86, width * (split ? .28 : .11));
+    ctx.fillStyle = '#fabd42';
+    ctx.fillRect(10, 113, width - 20, 6);
+    return finalizeTexture(canvas, { srgb: true, clamp: true });
+  }
+  return {
+    exteriorSideLivery: lettering(1200, 'ROOSEVELT ISLAND TRAMWAY'),
+    exteriorBoardingSideLivery: lettering(430, 'TRAM', true),
+    exteriorNoseLivery: lettering(394, 'NEW YORK'),
+  };
 }

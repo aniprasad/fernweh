@@ -1,11 +1,24 @@
 export type Mode = 'quick' | 'round'
-export type Station = 'Wengen' | 'Männlichen'
+export const routes = {
+  wengen: {
+    title: 'First Lift', number: '01', region: 'Bernese Oberland', country: 'Switzerland',
+    from: 'Wengen', to: 'Männlichen', minutes: 5, start: 8 * 3600 + 15 * 60,
+    approach: -24, overlook: -34.5, finish: 'Above Wengen',
+    credit: '©swisstopo',
+  },
+  nyc: {
+    title: 'East River', number: '02', region: 'New York City', country: 'United States',
+    from: 'Manhattan', to: 'Roosevelt Island', minutes: 3, start: 17 * 3600 + 40 * 60,
+    approach: -18, overlook: -19, finish: 'Above the East River',
+    credit: 'NYC Open Data',
+  },
+} as const
+export type Route = keyof typeof routes
+export type Station = (typeof routes)[Route]['from' | 'to']
 type Phase = 'station' | 'closing' | 'moving' | 'opening' | 'complete'
 type Point = [x: number, z: number]
 
 export const quickDuration = 60
-export const legDuration = 300
-const morningStart = 8 * 3600 + 15 * 60
 const ramp = 12
 const doorSeconds = 2.4
 const cabinEdge = -1.52
@@ -18,8 +31,8 @@ const smooth = (t: number) => t * t * (3 - 2 * t)
 function width(station: Station, x: number) {
   if (x >= cabinEdge) return 2.48
   if (x > platformEdge) return .56
-  if (station === 'Wengen') {
-    if (x <= -11.5) return 4.6
+  if (station !== 'Männlichen') {
+    if (x <= -11.5) return station === 'Wengen' ? 4.6 : 3.65
     return x < -6.7 ? 1.15 : 2.6
   }
   if (x <= -26) return 5.3
@@ -30,8 +43,10 @@ function width(station: Station, x: number) {
 export class Journey {
   readonly quick: boolean
   readonly duration: number
+  readonly route: Route
+  readonly line: (typeof routes)[Route]
   phase: Phase
-  origin: Station = 'Wengen'
+  origin: Station
   seconds = 0
   clock = 0
   x: number
@@ -44,20 +59,32 @@ export class Journey {
   private doorTime = 0
   private visit: 'boarding' | 'arrived' | 'exploring' = 'boarding'
   private path: Point[] = []
-  private guideView?: 'board' | 'exit'
+  private guideView?: 'board' | 'exit' | 'scope' | 'river'
+  private telescopeRequested = false
 
-  constructor(mode: Mode) {
+  constructor(mode: Mode, route: Route = 'wengen') {
+    this.route = route
+    this.line = routes[route]
+    this.origin = this.line.from
     this.quick = mode === 'quick'
-    this.duration = this.quick ? quickDuration : legDuration
+    this.duration = this.quick ? quickDuration : this.line.minutes * 60
     this.phase = this.quick ? 'moving' : 'station'
-    this.x = this.quick ? .14 : -24
-    this.z = this.quick ? -1.83 : 0
-    this.yaw = this.quick ? .37 : -Math.PI / 2
-    this.pitch = this.quick ? -.18 : .015
+    if (this.quick) {
+      const city = route === 'nyc'
+      this.x = city ? -1.36 : .14
+      this.z = city ? -1.65 : -1.83
+      this.yaw = city ? 1.15 : .37
+      this.pitch = city ? -.145 : -.18
+    } else {
+      this.x = this.line.approach
+      this.z = 0
+      this.yaw = -Math.PI / 2
+      this.pitch = .015
+    }
   }
 
   get destination(): Station {
-    return this.origin === 'Wengen' ? 'Männlichen' : 'Wengen'
+    return this.origin === this.line.from ? this.line.to : this.line.from
   }
 
   get doors() {
@@ -75,7 +102,10 @@ export class Journey {
   }
 
   get fraction() {
-    if (this.quick) return .5 + (this.seconds - quickDuration / 2) / legDuration
+    if (this.quick) {
+      const centre = this.route === 'nyc' ? 2 / 3 : .5
+      return centre + (this.seconds - quickDuration / 2) / (this.line.minutes * 60)
+    }
     // Integral of a smooth speed ramp at each terminal. Mirroring about
     // midspan keeps the meeting of the two cabins at precisely half time.
     const t = Math.min(this.seconds, this.duration - this.seconds)
@@ -83,7 +113,13 @@ export class Journey {
     const distance = t < ramp ? ramp * u ** 3 * (1 - u / 2) : t - ramp / 2
     const startHalf = this.seconds <= this.duration / 2
     const f = distance / (this.duration - ramp)
-    return startHalf === (this.origin === 'Wengen') ? f : 1 - f
+    return startHalf === (this.origin === this.line.from) ? f : 1 - f
+  }
+
+  get oppositeFraction() {
+    // The two independent New York trams meet over the water in the
+    // one-minute excerpt; full journeys still dock simultaneously.
+    return (this.quick && this.route === 'nyc' ? 4 / 3 : 1) - this.fraction
   }
 
   get guided() {
@@ -93,7 +129,11 @@ export class Journey {
   get action() {
     if (this.phase !== 'station') return ''
     if (this.guided) return 'Stop walking'
-    if (this.visit !== 'boarding') return this.origin === 'Wengen' ? 'Walk to village' : 'Walk to lookout'
+    if (this.usingTelescope) return 'Leave telescope'
+    if (this.visit !== 'boarding') {
+      if (this.route === 'nyc') return this.origin === 'Manhattan' ? 'Walk to plaza' : 'Walk to terrace'
+      return this.origin === 'Wengen' ? 'Walk to village' : 'Walk to lookout'
+    }
     return this.x >= cabinEdge ? `Ride to ${this.destination}` : 'Walk to cabin'
   }
 
@@ -101,12 +141,43 @@ export class Journey {
     return this.phase === 'station' && this.origin === 'Männlichen' && this.x <= -26
   }
 
+  get canVisitRiver() {
+    return this.phase === 'station' && this.origin === 'Roosevelt Island' && this.x <= -11.5 && this.z > -96
+  }
+
+  walkToRiver() {
+    if (!this.canVisitRiver || this.guided) return
+    this.guideView = 'river'
+    this.path = [[-19, this.z], [-19, -108]]
+  }
+
+  get usingTelescope() {
+    return this.telescopeRequested && !this.guided
+  }
+
+  walkToTelescope() {
+    if (!this.atLookout || this.guided || this.usingTelescope) return
+    this.telescopeRequested = true
+    this.guideView = 'scope'
+    this.path = [[-35.93, -4.3]]
+  }
+
+  leaveTelescope() {
+    if (this.telescopeRequested) {
+      this.telescopeRequested = false
+      this.path = []
+      this.cancelGuidedView()
+    }
+  }
+
   get stationSeconds() {
-    return (morningStart + this.clock) % 86400
+    return (this.line.start + this.clock) % 86400
   }
 
   get photoPlace() {
     if (this.atLookout) return 'Männlichen lookout'
+    if (this.phase === 'station' && this.origin === 'Roosevelt Island' && this.z < -4.4) return 'East River promenade'
+    if (this.phase === 'station' && this.origin === 'Roosevelt Island' && this.x <= -12) return 'Roosevelt Island terrace'
     if (this.phase === 'station' || this.phase === 'closing') return this.origin
     if (this.phase === 'opening') return this.destination
     return `${this.origin} → ${this.destination}`
@@ -118,6 +189,10 @@ export class Journey {
 
   interact() {
     if (this.phase !== 'station') return
+    if (this.telescopeRequested) {
+      this.leaveTelescope()
+      return
+    }
     if (this.guided) {
       this.path = []
       this.guideView = undefined
@@ -131,10 +206,13 @@ export class Journey {
     // Reach the aisle before traversing the narrow parts of either station.
     this.guideView = this.visit === 'boarding' ? 'board' : 'exit'
     this.path = [[this.x, 0]]
+    if (this.origin === 'Roosevelt Island' && this.z < -3.65) {
+      this.path = [[-19, this.z], [-19, 0]]
+    }
     if (this.visit === 'boarding') {
-      this.path.push([.08, 0], [.08, -1.79])
+      this.path.push([.08, 0], [.08, this.route === 'nyc' ? -2.23 : -1.79])
     } else {
-      this.path.push([this.origin === 'Wengen' ? -24 : -34.5, 0])
+      this.path.push([this.origin === this.line.from ? this.line.approach : this.line.overlook, 0])
     }
   }
 
@@ -175,6 +253,7 @@ export class Journey {
     const docked = this.phase === 'station'
     const manual = Math.hypot(sideways, forward)
     if (manual) {
+      this.leaveTelescope()
       this.cancelGuidedView()
       this.path = []
     }
@@ -182,9 +261,10 @@ export class Journey {
     // Any manual look, walk or camera use cancels the turn for this departure.
     if (this.guideView === 'board' && this.phase === 'moving' && !paused && !reducedMotion) {
       const t = smooth(Math.min(1, this.seconds / 10))
-      const yaw = 2.21 * (1 - t) - .21 * t
+      const departure = this.route === 'nyc' ? .36 : -.21
+      const yaw = 2.21 * (1 - t) + departure * t
       this.yaw += limit(Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)), dt * 1.6)
-      this.pitch = -.05 - .155 * t
+      this.pitch = -.05 - (this.route === 'nyc' ? .035 : .155) * t
       if (t === 1 && Math.cos(yaw - this.yaw) > .999) this.cancelGuidedView()
     }
     if (this.guided && !paused) {
@@ -199,7 +279,13 @@ export class Journey {
         this.x += dx * step / distance
         this.z += dz * step / distance
         if (this.guideView) {
-          const facing = this.guideView === 'board' ? Math.atan2(-dx, -dz) : Math.PI / 2
+          const facePath = this.guideView === 'board' || this.guideView === 'river' ||
+            (this.guideView === 'scope' && distance > .9)
+          let facing = facePath ? Math.atan2(-dx, -dz) : Math.PI / 2
+          if (this.guideView === 'river' && this.path.length === 1) facing = .12
+          if (this.origin === 'Roosevelt Island' && this.guideView === 'exit') {
+            facing -= smooth(Math.min(1, Math.max(0, (-this.x - 12) / 6))) * 1.04
+          }
           const turn = (atWindow && !reducedMotion ? 2.21 : facing) - this.yaw
           const angle = Math.atan2(Math.sin(turn), Math.cos(turn))
           this.yaw += limit(angle * (1 - Math.exp(-dt * 4)), dt * 1.65)
@@ -208,26 +294,39 @@ export class Journey {
       }
       if (step === distance) {
         this.path.shift()
-        if (!this.guided && (this.guideView === 'exit' || reducedMotion)) this.cancelGuidedView()
+        if (!this.guided && (this.guideView === 'exit' || this.guideView === 'river' ||
+          (reducedMotion && this.guideView === 'board'))) {
+          this.cancelGuidedView()
+        }
       }
     } else if (manual) {
       const step = dt * (this.x < -3 ? 1.85 : 1.36) / manual
       const dx = (sideways * Math.cos(this.yaw) - forward * Math.sin(this.yaw)) * step
       const dz = (-forward * Math.cos(this.yaw) - sideways * Math.sin(this.yaw)) * step
-      const min = !docked ? cabinEdge : this.origin === 'Wengen' ? -27 : -36
-      const x = Math.max(min, Math.min(1.52, this.x + dx))
-      if (Math.abs(this.z) <= width(this.origin, x)) this.x = x
-      this.z = limit(this.z + dz, width(this.origin, this.x))
+      if (docked && this.origin === 'Roosevelt Island' && (this.z < -3.65 || this.z + dz < -3.65)) {
+        // Walk along the continuous terrace opening, narrow pier and
+        // expanded end platform without sliding through the handrails.
+        const z = Math.max(-110.4, this.z + dz)
+        const edge = this.z <= -96.5 ? 6.1 : this.z < -3.65 ? 1.55 : 0
+        if (edge) this.x = -19 + limit(this.x + 19 + dx, edge)
+        else this.x = Math.max(-21, Math.min(-11.5, this.x + dx))
+        if (z <= -96.5 || z >= -3.65 || Math.abs(this.x + 19) <= 1.55) this.z = z
+      } else {
+        const min = !docked ? cabinEdge : this.route === 'nyc' ? -21 : this.origin === 'Wengen' ? -27 : -36
+        const x = Math.max(min, Math.min(1.52, this.x + dx))
+        if (Math.abs(this.z) <= width(this.origin, x)) this.x = x
+        this.z = limit(this.z + dz, width(this.origin, this.x))
+      }
     }
     const distance = Math.hypot(this.x - startX, this.z - startZ)
     this.walking = distance > .0001
     this.distanceWalked += distance
     if (!docked) return
     if (this.visit === 'arrived' && this.x <= platformEdge) {
-      if (this.origin === 'Wengen') this.laps++
+      if (this.origin === this.line.from) this.laps++
       this.visit = 'exploring'
     }
-    if (this.visit === 'exploring' && (this.x >= cabinEdge || this.x <= (this.origin === 'Wengen' ? -12 : -26))) {
+    if (this.visit === 'exploring' && (this.x >= cabinEdge || this.x <= (this.origin === 'Männlichen' ? -26 : -12))) {
       this.visit = 'boarding'
     }
   }

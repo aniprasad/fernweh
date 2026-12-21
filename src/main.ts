@@ -1,6 +1,6 @@
 import { RideAudio } from './audio'
-import type { Mode } from './journey'
-import { Ride } from './ride'
+import { routes, type Mode, type Route } from './journey'
+import { createRenderer, Ride } from './ride'
 import { drawPostcard, type Print } from './postcard'
 import fontLicense from '@fontsource-variable/inter/LICENSE?url&inline'
 
@@ -25,14 +25,20 @@ const timeline = document.querySelector<HTMLElement>('.timeline')!
 const hint = get('hint')
 const action = get<HTMLButtonElement>('action')
 const actionName = action.querySelector('span')!
+const telescope = get<HTMLButtonElement>('telescope')
+const riverWalk = get<HTMLButtonElement>('river-walk')
+const summit = get('summit-pin')
+const resolution = get<HTMLButtonElement>('resolution')
 const playback = get('playback')
 const home = get<HTMLButtonElement>('home')
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+let renderer: ReturnType<typeof createRenderer>
 let ride: Ride
 let lastTime = 0
 let animation = 0
 let paused = false
 let camera = false
+let printQuality = false
 let muted = false
 let selected = 0
 let messageTimer = 0
@@ -53,7 +59,7 @@ function failure(error: unknown) {
   body.dataset.state = 'loading'
   body.className = ''
   if (ride) audio.update(ride.trip, false, 0)
-  get('load-message').textContent = 'The ride could not load. Check your connection and WebGL 2 support, then reload.'
+  get('load-message').textContent = 'The ride could not load. Check your connection and WebGL 2 support, then try again.'
   document.querySelector('progress')!.hidden = true
   get('retry').hidden = false
 }
@@ -96,12 +102,63 @@ function zoom(value: number) {
   get<HTMLButtonElement>('plus').disabled = ride.zoom === 3
 }
 
+function showResolution() {
+  const { width, height } = ride.photoSize(printQuality)
+  resolution.setAttribute('aria-pressed', String(printQuality))
+  resolution.querySelector('span')!.textContent = printQuality ? 'Print' : 'Screen'
+  resolution.querySelector('span:last-child')!.textContent = `${width} × ${height}`
+}
+
+function toggleResolution() {
+  printQuality = !printQuality
+  showResolution()
+}
+
+function showPeak() {
+  const marker = ride.peakMarker
+  summit.hidden = !marker
+  if (!marker) return
+  const name = summit.querySelector('strong')!
+  if (name.textContent !== marker.peak.name) {
+    name.textContent = marker.peak.name
+    summit.querySelector('span')!.textContent = marker.peak.detail
+  }
+  summit.style.left = `${marker.left}%`
+  summit.style.top = `${marker.top}%`
+}
+
+function findPeak(direction: number) {
+  ride.nextPeak(direction)
+  viewChanged = true
+}
+
 function viewfinder(enabled: boolean) {
   camera = enabled
-  if (camera) ride.trip.cancelGuidedView()
+  const scope = enabled && ride.trip.usingTelescope
+  if (!scope) ride.trip.leaveTelescope()
+  if (enabled && !scope) ride.trip.cancelGuidedView()
   body.classList.remove('immersive')
   body.classList.toggle('photograph', camera)
+  body.classList.toggle('scoping', scope)
+  icon('camera-off', 'close', scope ? 'Leave telescope' : 'Close camera', 'Esc')
+  if (scope) get('notice').textContent = ''
+  if (enabled) showResolution()
+  summit.hidden = true
   zoom(1)
+}
+
+function visitTelescope() {
+  if (ride.trip.usingTelescope) viewfinder(false)
+  else if (!camera && !paused && ride.trip.atLookout) {
+    ride.trip.walkToTelescope()
+    if (ride.trip.guided) body.classList.remove('immersive')
+  }
+}
+
+function visitWaterfront() {
+  if (paused || camera || !ride.trip.canVisitRiver) return
+  ride.trip.walkToRiver()
+  body.classList.remove('immersive')
 }
 
 async function showPrint(index: number) {
@@ -111,6 +168,8 @@ async function showPrint(index: number) {
   previous.tabIndex = -1
   selected = (index + prints.length) % prints.length
   const photo = prints[selected]
+  photos.dataset.route = photo.route
+  get('photo-title').textContent = routes[photo.route].title
   const { frame } = photo
   frame.tabIndex = 0
   frame.setAttribute('aria-current', 'true')
@@ -119,7 +178,7 @@ async function showPrint(index: number) {
   get('caption').textContent = `Photo ${selected + 1}: ${photo.place} · ${photo.elevation} · ${photo.time}`
   const download = get<HTMLAnchorElement>('download')
   download.href = photo.url
-  download.download = `Fernweh - First Lift ${selected + 1}.png`
+  download.download = `Fernweh - ${routes[photo.route].title} ${selected + 1}.png`
   get('count').textContent = `${selected + 1} / ${prints.length}`
   get<HTMLButtonElement>('previous').disabled = get<HTMLButtonElement>('next').disabled = prints.length < 2
   postcard.disabled = true
@@ -142,13 +201,14 @@ async function showPrint(index: number) {
 
 function savePostcard() {
   const number = selected + 1
+  const title = routes[prints[selected].route].title
   print.toBlob(blob => {
     if (!blob) {
       photoNote.textContent = 'Could not save the postcard. Try saving the photo instead.'
       return
     }
     const save = document.createElement('a')
-    save.download = `Fernweh - First Lift postcard ${number}.png`
+    save.download = `Fernweh - ${title} postcard ${number}.png`
     save.href = URL.createObjectURL(blob)
     save.click()
     window.setTimeout(() => URL.revokeObjectURL(save.href), 10000)
@@ -159,10 +219,12 @@ async function snap() {
   const shutter = get<HTMLButtonElement>('shutter')
   if (shutter.disabled) return
   shutter.disabled = true
+  const large = printQuality
   try {
-    const picture = ride.takePhoto()
+    const picture = ride.takePhoto(large)
     const trip = ride.trip
-    const place = trip.photoPlace
+    const target = ride.peakMarker?.peak
+    const place = target ? `${target.name} from ${trip.origin}` : trip.photoPlace
     const elevation = `${ride.altitude.toLocaleString('en-US')} m`
     const time = new Date(trip.stationSeconds * 1000).toISOString().slice(11, 19)
     audio.shutter()
@@ -178,7 +240,7 @@ async function snap() {
     preview.src = thumbnail
     preview.alt = ''
     frame.append(preview)
-    prints.push({ url: URL.createObjectURL(file), place, elevation, time, frame })
+    prints.push({ url: URL.createObjectURL(file), route: trip.route, place, elevation, time, frame })
     filmstrip.append(frame)
     filmstrip.hidden = prints.length < 2
     const album = get('album')
@@ -189,7 +251,7 @@ async function snap() {
     if (prints.length === 1) notice('Open the thumbnail to save your photo.')
   } catch (error) {
     console.error(error)
-    notice('Photo capture failed. Please try again.')
+    notice(large ? 'Print capture failed. Switch to Screen and try again.' : 'Photo capture failed. Please try again.')
   } finally {
     shutter.disabled = false
   }
@@ -217,6 +279,9 @@ function updateDisplay() {
   if (altitudeLabel.textContent !== altitude) altitudeLabel.textContent = altitude
   action.hidden = !station
   playback.hidden = station
+  telescope.hidden = !trip.atLookout || trip.guided || paused
+  riverWalk.hidden = !trip.canVisitRiver || trip.guided || paused
+  if (trip.usingTelescope) showPeak()
   if (station) {
     const text = paused ? 'Resume' : trip.action
     if (actionName.textContent !== text) actionName.textContent = text
@@ -246,13 +311,15 @@ function frame(now: number) {
       return
     }
     const laps = trip.laps
+    const inScope = trip.usingTelescope
     ride.move(dt, keys, paused)
+    if (trip.usingTelescope !== inScope) viewfinder(trip.usingTelescope)
     ride.draw()
     viewChanged = false
     audio.update(trip, !paused, ride.pan)
     updateDisplay()
     if (!camera && !body.classList.contains('immersive')) {
-      if (trip.laps > laps) notice('Round trip complete. Welcome back to Wengen.')
+      if (trip.laps > laps) notice(`Round trip complete. Welcome back to ${trip.line.from}.`)
       else if (phase !== 'station' && trip.phase === 'station') notice(`${trip.origin} · Doors open`)
     }
   }
@@ -262,7 +329,7 @@ function frame(now: number) {
 async function start(mode: Mode) {
   if (body.dataset.state !== 'ready' && body.dataset.state !== 'finished') return
   body.dataset.state = 'loading'
-  get('load-message').textContent = mode === 'round' ? 'Preparing Wengen station' : 'Preparing Quick Ride'
+  get('load-message').textContent = mode === 'round' ? `Preparing ${ride.trip.line.from} station` : 'Preparing Quick Ride'
   document.querySelector('progress')!.removeAttribute('value')
   sound(!muted, true)
   try {
@@ -302,10 +369,22 @@ async function fullscreen() {
 }
 
 function bindControls() {
+  for (const destination of ['wengen', 'nyc'] as const) {
+    get(destination).onclick = () => {
+      if (body.dataset.state === 'ready' && destination !== ride.route) {
+        loadRoute(destination).catch(failure)
+      }
+    }
+  }
   get('start').onclick = () => start('round')
   get('quick').onclick = get('replay').onclick = () => start('quick')
   get('return').onclick = () => leave('ready')
   action.onclick = interact
+  telescope.onclick = visitTelescope
+  riverWalk.onclick = visitWaterfront
+  resolution.onclick = toggleResolution
+  get('prev-peak').onclick = () => findPeak(-1)
+  get('next-peak').onclick = () => findPeak(1)
   home.onclick = () => {
     controls.close()
     leave('ready')
@@ -361,7 +440,7 @@ function bindControls() {
     }
   }
   canvas.onwheel = event => {
-    if (camera && !event.ctrlKey) {
+    if (camera && !ride.trip.usingTelescope && !event.ctrlKey) {
       event.preventDefault()
       zoom(ride.zoom - Math.sign(event.deltaY) * .2)
     }
@@ -382,6 +461,11 @@ function bindControls() {
       }
       return
     }
+    if (riding() && ride.trip.usingTelescope && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      event.preventDefault()
+      if (!event.repeat) findPeak(key === 'ArrowLeft' ? -1 : 1)
+      return
+    }
     if (riding() && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown'].includes(key)) {
       event.preventDefault()
       keys.add(key)
@@ -395,8 +479,12 @@ function bindControls() {
       if (key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
         void start(body.dataset.state === 'finished' ? 'quick' : 'round')
       }
-    } else if (key === 'KeyC') viewfinder(!camera)
+    } else if (key === 'KeyT') visitTelescope()
+    else if (key === 'KeyR') visitWaterfront()
+    else if (key === 'KeyC') viewfinder(!camera)
+    else if (key === 'KeyE' && ride.trip.usingTelescope) viewfinder(false)
     else if (key === 'KeyE') interact()
+    else if (key === 'KeyQ' && camera) toggleResolution()
     else if (key === 'KeyP') togglePause()
     else if (key === 'KeyH') body.classList.toggle('immersive')
     else if (key === 'Escape') {
@@ -406,23 +494,68 @@ function bindControls() {
     } else if (camera && key === 'Space') {
       event.preventDefault()
       void snap()
-    } else if (camera && (key === 'Equal' || key === 'NumpadAdd')) zoom(ride.zoom + .5)
-    else if (camera && (key === 'Minus' || key === 'NumpadSubtract')) zoom(ride.zoom - .5)
+    } else if (camera && !ride.trip.usingTelescope) {
+      if (key === 'Equal' || key === 'NumpadAdd') zoom(ride.zoom + .5)
+      else if (key === 'Minus' || key === 'NumpadSubtract') zoom(ride.zoom - .5)
+    }
   }
   const resize = new ResizeObserver(() => {
     if (!canvas.clientWidth || !canvas.clientHeight || body.dataset.state === 'loading') return
     if (!ride.resize()) return
     if (body.dataset.state === 'ready') ride.cover()
     else ride.draw()
+    if (camera) showResolution()
+    if (ride.trip.usingTelescope) showPeak()
   })
   resize.observe(canvas)
 }
 
+async function loadRoute(route: Route) {
+  const line = routes[route]
+  const previous = ride?.route
+  body.dataset.state = 'loading'
+  body.dataset.route = route
+  get('load-message').textContent = `Preparing ${line.title}`
+  const bar = document.querySelector('progress')!
+  bar.hidden = false
+  bar.value = 0
+  get('retry').hidden = true
+  // A failed switch can be recovered without reloading the tab and
+  // discarding the user's pictures from the previous journey.
+  const retry = get('retry')
+  retry.textContent = previous && previous !== route ? `Return to ${routes[previous].title}` : 'Try again'
+  retry.onclick = () => loadRoute(previous ?? route).catch(failure)
+  renderer ??= createRenderer(canvas)
+  ride?.releaseGraphics()
+  const next = new Ride(renderer, route)
+  ride = next
+  await next.load(fraction => {
+    if (ride === next) bar.value = fraction
+  })
+  for (const id of ['wengen', 'nyc']) get(id).setAttribute('aria-pressed', String(id === route))
+  get('title').textContent = line.title
+  get('number').textContent = line.number
+  get('from').textContent = line.from
+  get('to').textContent = line.to
+  get('location').textContent = `${line.region}, ${line.country}`
+  get('end-title').textContent = line.finish
+  get('pace').textContent = `Round trip · ${line.minutes} min each way, plus time to explore`
+  get('credit').textContent = line.credit
+  document.title = `Fernweh — ${line.title}, ${line.from} to ${line.to}`
+  canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk, E to use the suggested action.`)
+  ride.resize()
+  ride.cover()
+  const url = new URL(location.href)
+  if (route === 'nyc') url.searchParams.set('route', route)
+  else url.searchParams.delete('route')
+  history.replaceState(null, '', url)
+  body.dataset.state = 'ready'
+}
+
 async function init() {
   get<HTMLLinkElement>('font-license').href = fontLicense
-  get('retry').onclick = () => location.reload()
-  ride = new Ride(canvas)
   canvas.addEventListener('webglcontextlost', () => {
+    ride?.releaseGraphics()
     if (body.dataset.state === 'loading') return
     if (riding()) togglePause(true)
     keys.clear()
@@ -433,12 +566,8 @@ async function init() {
       notice(riding() ? 'View restored. Press P to resume.' : 'View restored.')
     }).catch(failure)
   })
-  const bar = document.querySelector('progress')!
-  await ride.load(fraction => { bar.value = fraction })
-  ride.resize()
-  ride.cover()
-  body.dataset.state = 'ready'
   bindControls()
+  await loadRoute(new URL(location.href).searchParams.get('route') === 'nyc' ? 'nyc' : 'wengen')
 }
 
 init().catch(failure)

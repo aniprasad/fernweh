@@ -16,7 +16,7 @@ import numpy as np
 import requests
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage, interpolate, spatial
-from .daylight import alpine_meadow, bake_light, refine_ridges, refine_span
+from .daylight import alpine_meadow, bake_light, refine_ridges, refine_span, summit_detail
 from .facades import build_atlas
 from .foliage import spruces
 
@@ -49,19 +49,43 @@ def swiss_file(product, edition, tile, suffix):
     return download(f"https://data.geo.admin.ch/ch.swisstopo.{product}/{stem}/{stem}_{suffix}")
 
 
-def mosaic(product, edition, east, north, count):
+def mosaic(product, edition, east, north, count, rows=None, editions=None):
     color = product == "swissimage-dop10"
-    data = np.empty((500 * count, 500 * count, 3), np.uint8) if color else np.empty((500 * count, 500 * count), np.float32)
+    rows = rows or count
+    shape = (500 * rows, 500 * count)
+    data = np.empty((*shape, 3), np.uint8) if color else np.empty(shape, np.float32)
 
     def tile(cell):
         i, j = cell
         suffix = "2_2056.tif" if color else "2_2056_5728.tif"
-        path = swiss_file(product, edition, f"{east+i}-{north+count-1-j}", suffix)
+        key = f"{east+i}-{north+rows-1-j}"
+        path = swiss_file(product, (editions or {}).get(key, edition), key, suffix)
         with Image.open(path) as image:
             data[j*500:(j+1)*500, i*500:(i+1)*500] = image
 
-    each_tile(tile, np.ndindex(count, count))
+    each_tile(tile, np.ndindex(count, rows))
     return data
+
+
+def summit_survey(points):
+    # Tschuggen, Jungfrau, then the contiguous Eiger / Mönch north faces.
+    # The canton boundary cuts across two different survey editions.
+    dem_years = dict.fromkeys(["2641-1153", "2641-1154"], "2024")
+    photo_years = dict.fromkeys(["2644-1156", "2640-1153", "2640-1154",
+                                "2641-1153", "2641-1154", "2641-1155"], "2023")
+    atlas = Image.new("RGB", (2560, 2048))
+    windows = [
+        (2637, 1160, 2, 0, 1024, (138, 14, .025, 1280)),
+        (2639, 1153, 3, 1280, 1024, (154, 15, .025, 1280)),
+        (2642, 1156, 5, 0, 0, (106, 18, .020, 2560)),
+    ]
+    for e, n, rows, left, top, projection in windows:
+        height = mosaic("swissalti3d", "2025", e, n, 3, rows, dem_years)
+        ortho = mosaic("swissimage-dop10", "2024", e, n, 3, rows, photo_years)
+        points, image = summit_detail(points, height, ortho, e*1000 - E, N - (n+rows)*1000, projection)
+        atlas.paste(image, (left, top))
+    atlas.save(OUT / "summits.webp", quality=91, method=5)
+    return points
 
 
 def photo(level, step, size, east=0, south=0):
@@ -206,12 +230,16 @@ def save_mesh(x, z, height, ground, regional):
         near = np.max(np.abs(site[:, :2]-[dx,dz]), axis=1) <= 48
         spacing = spatial.cKDTree(points[outside, :2]).query(site[:, :2])[0]
         points = np.vstack((points[outside], site[near | (spacing > 3)]))
-    points = refine_span(refine_ridges(points, regional), ground)
-    triangles = spatial.Delaunay(points[:, [1, 0]]).simplices
+    points = summit_survey(refine_ridges(points, regional))
+    return write_mesh(refine_span(points, ground))
+
+
+def write_mesh(points):
     if len(np.unique(points[:, :2], axis=0)) != len(points) or not np.isfinite(points).all():
         raise ValueError("Invalid or duplicated terrain samples")
     if (points[:, 2] < 0).any() or (points[:, 2] > 6553.5).any():
         raise ValueError("Altitude outside the unsigned decimetre range")
+    triangles = spatial.Delaunay(points[:, [1, 0]]).simplices
     # Draw nearer ridges first, so the GPU can reject hidden slopes before shading them.
     radius = np.hypot(*points[triangles[:, 0], :2].T)
     triangles = triangles[np.argsort(radius // 128, kind="stable")]
@@ -289,6 +317,10 @@ def forest(ground, built, mesh):
     density *= np.clip((2040 - ground[j, i])/170, 0, 1)
     keep = rng.random(len(i)) < density
     trees = np.stack([x, ground[j, i]-1.2, z, height[j, i]+2.8], axis=1)[keep]
+    seat_trees(trees, mesh)
+
+
+def seat_trees(trees, mesh):
     # Triangulate in the same axis order as save_mesh. Swapping the axes
     # flips diagonals on regular tiles, enough to float trees on a cliff.
     terrain = interpolate.LinearNDInterpolator(mesh[:, [1, 0]], mesh[:, 2])

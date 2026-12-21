@@ -1,12 +1,19 @@
 # Fernweh
 
-A first-person travel experience for desktop browsers. **01 — First Lift** follows the Wengen–Männlichen cableway in Switzerland's Bernese Oberland on a summer morning.
+A first-person travel experience for desktop browsers. Choose a place on the title screen:
 
-**Start journey** puts you outside Wengen station. Walk through the gates into the open cabin, then choose **Ride to Männlichen**. The doors close and the climb takes five minutes. You can change windows, look down at the village, or pause for a photo. At the upper station, walk to the panorama deck and stay as long as you like. Board again to return to Wengen. Both stations wait for you, and you can repeat the trip without reloading.
+- **01 — First Lift · Swiss Alps.** Climb from Wengen to the Männlichen panorama deck in the Bernese Oberland on a summer morning. Five minutes each way.
+- **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace in the late afternoon. Three minutes each way.
 
-**Quick Ride** is the original one-minute stretch in midair. The other cabin passes at the halfway point in both modes.
+**Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. Both stations wait for you. **Quick Ride** is a one-minute stretch in midair on the selected line. The other cabin passes at the halfway point in both modes.
+
+Use **? → Return to menu** to change places without losing your album. The optional `?route=nyc` URL opens New York directly.
+
+On the island terrace, press **R** or choose **Walk to river** for an optional one-minute stroll to the end of the pier. Look downriver for ferries and gulls, or back across the water at Manhattan. Press **E** to head back to the tram. The promenade is an imagined connection to the real riverbank.
 
 Look for the yellow-billed Alpine chough on Wengen's railing, walkers on the hillside paths, and birds circling over the valley. Wind moves the spruce crowns, meadow grasses and clouds. Pausing the ride also pauses the scenery; the system's reduced-motion setting stills these ambient movements.
+
+At the Männlichen lookout, select **Telescope** or press **T** to walk to the instrument. Drag to pan or use the left and right arrows to move between eight summits. The pin marks the visible crest; the readout shows the summit elevation and approximate horizontal distance. Take a photo with **Space**. Press **Esc** or walk away to return to the deck.
 
 ## Run locally
 
@@ -19,7 +26,7 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-Three.js draws the moving world locally. The full site is about 25 MB, including scenery, textures, and fonts. The stations, nearby meadow and close-up imagery load only when you start the full journey. Web Audio synthesizes the cabin, rollers, doors, station chime, outdoor ambience, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+Three.js draws the moving world locally. First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 5 MB of geographic data, loaded only when selected. Both places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
@@ -31,22 +38,41 @@ Three.js draws the moving world locally. The full site is about 25 MB, including
 | Pause or resume the cableway | P, or the playback button. You can still move and take pictures. |
 | Raise or lower the camera | C |
 | Zoom in the viewfinder | Scroll, or use the plus and minus buttons |
+| Change photo resolution | Q or the Screen / Print selector |
+| Use the summit telescope / change peak / leave | T / left or right arrow / Esc |
+| Walk to the East River from the island terrace | R |
 | Take a photo | Space, or the shutter button |
 | Toggle the display / sound / full screen | H / M / F |
 | Show controls or return to the menu | ? or the keyboard icon |
 
-Open the thumbnail to see your album. Pick any frame in the filmstrip or use the left and right arrow keys. **Save photo** keeps the original PNG without game controls. **Save postcard** adds a paper border, a Fernweh postmark, the location, elevation and the time on the in-game station clock. The album persists between rides in the same tab; reloading or closing the tab clears it. Nothing is uploaded.
+**Screen** uses the current drawing buffer. **Print** renders the same view in four tiles, up to 3840 × 2160 at 16:9. Other shapes keep their original aspect ratio within the same pixel budget and a 3840-pixel long edge. Print capture takes longer and uses more memory; choose Screen on smaller devices.
+
+Open the thumbnail to see your album. Pick any frame in the filmstrip or use the left and right arrow keys. **Save photo** keeps the original PNG without game controls or peak labels. **Save postcard** adds a paper border, a Fernweh postmark, the location, elevation and the time on the in-game station clock. The album persists between rides in the same tab; reloading or closing the tab clears it. Nothing is uploaded.
 
 ## Scenery and credits
+
+### Swiss Alps
 
 The route follows Swiss Federal Office of Transport [cableway 71.057](https://api3.geo.admin.ch/rest/services/ech/MapServer/ch.bav.seilbahnen-bundeskonzession?lang=en). Coordinates are in metres relative to Swiss LV95 east 2637700, north 1162100. Terrain, building shapes and vegetation positions derive from geographic data. The walkable village approach, stations, lookout, cable sag, cabin details, speed, lighting and sounds are interpretations, not exact reproductions. The deck is near the upper station, not the separate hike to the summit. Nearby lifts are scenery, not additional playable routes.
 
 **©swisstopo** — Federal Office of Topography. Processed [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d), [Swiss 3D terrain](https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1/layer.json), [SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10), [swissBUILDINGS3D 2.0](https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-2-0) and [swissSURFACE3D Raster](https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster). Retain [source attribution](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) when redistributing the scenery.
 
+The sightlines use [swisstopo gazetteer names and coordinates](https://api3.geo.admin.ch/rest/services/ech/SearchServer?searchText=Eiger&type=locations&origins=gazetteer&sr=2056) matched to the simplified skyline. Extra 2 m survey and aerial data cover the Eiger, Mönch, Jungfrau and Tschuggen. Summit labels describe the actual peaks, not the elevation of an individual mesh vertex.
+
+### New York
+
+The tram follows the terminal coordinates in the [Roosevelt Island Operating Corporation transit feed](https://data.trilliumtransit.com/gtfs/rooseveltisland-ny-us/rooseveltisland-ny-us.zip). [POMA](https://www.poma.net/en/work/airtram-roosevelt-island/) describes the crossing as about 960 m in three minutes. The line profile, tram bodies, synchronized passing, bridge, terminals, terrace, traffic and river activity are artistic interpretations. This is not a timetable, navigation tool, or official representation of the operator.
+
+**NYC Open Data** — NYC Office of Technology and Innovation [building footprints and heights](https://data.cityofnewyork.us/d/5zhs-2jue), [hydrography](https://data.cityofnewyork.us/d/pjs3-c3z5), [roadbeds](https://data.cityofnewyork.us/d/i36f-5ih7), [street centerlines](https://data.cityofnewyork.us/d/inkn-q76z), [open space](https://data.cityofnewyork.us/d/y6ja-fw4f) and NYC Parks [2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh). The game simplifies footprints by distance, interpolates street grades, and generates facades and extra planting locally. These are processed extracts, not live city maps. See the [NYC Open Data terms](https://data.cityofnewyork.us/stories/s/Terms-of-Use/k9k7-3cje).
+
+### Shared materials
+
 **Poly Haven** ([CC0](https://polyhaven.com/license)) — [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest; [Marble Cliff 04](https://polyhaven.com/a/marble_cliff_04) by Amal Kumar; [Cliff Side](https://polyhaven.com/a/cliff_side) by James Ray Cock, Jenelle van Heerden and Dario Barresi; [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock), [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Brown Planks 03](https://polyhaven.com/a/brown_planks_03) by Rob Tuytel; [Oak Wood Planks](https://polyhaven.com/a/oak_wood_planks) by Dimitrios Savva; [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) by Charlotte Baglioni; [Concrete Wall 007](https://polyhaven.com/a/concrete_wall_007) by Charlotte Baglioni, Dario Barresi and Rico Cilliers. Three.js and Inter license notices are included in `dist\third-party-licenses.txt`.
 
 ### Optional scenery rebuild
 
-The ready-to-use files are in `public\wengen`; no Python tools or geodata downloads are needed to play, build, or host the site. To regenerate those files, use Python 3.10+ with NumPy, SciPy, Requests, and Pillow (TIFF and WebP support), then run `python -m tools.bake` from the project root. It downloads and caches source data under `.cache`, simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE and can change over time.
+The ready-to-use files are in `public\wengen` and `public\new-york`; no Python tools or geodata downloads are needed to play, build, or host the site. To regenerate the Swiss scenery use Python 3.10+ with NumPy, SciPy, Requests, and Pillow (TIFF and WebP support), then run `python -m tools.bake` from the project root. It downloads and caches source data under `.cache`, simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE and can change over time.
 
 `terrain.bin` uses a 32-bit vertex count, signed 16-bit horizontal offsets, unsigned 16-bit decimetre elevations and 32-bit triangle indices. Rebuild the terrain and dependent assets together. `tools\daylight.py` calculates sunlight and terrain occlusion off-line; the runtime adds moving cabin shadows, small cloud and waterfall motions, and distance-dependent atmospheric color. Their clock follows the ride, including pause and reduced-motion settings.
+
+Use `python -m tools.newyork` to rebuild only the city files. This uses the shared sky in `public\wengen` and caches public data pages in `.cache\nyc`. Local distances are metres from the Manhattan station, with +Z toward the island and +X uptown. The ground, waterfront, tree roots and traffic lanes share the same elevation surface; regenerate them together. The facade lighting uses a baked afternoon shadow-height map. The river reflects the live scene. The city is a snapshot; reprocessing current records may change individual buildings and roads.
