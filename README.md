@@ -15,9 +15,17 @@ Look for the yellow-billed Alpine chough on Wengen's railing, walkers on the hil
 
 At the Männlichen lookout, select **Telescope** or press **T** to walk to the instrument. Drag to pan or use the left and right arrows to move between eight summits. The pin marks the visible crest; the readout shows the summit elevation and approximate horizontal distance. Take a photo with **Space**. Press **Esc** or walk away to return to the deck.
 
+## Graphics and performance
+
+Use a desktop browser with **WebGL 2 and hardware acceleration** enabled. Even on a hosted site, Three.js renders each frame on your device. A dedicated graphics card isn't required, but without hardware acceleration the ride may stutter or fail to start.
+
+On slower devices, East River can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment.
+
+**Before publishing:** Check the Manhattan departure and Queensboro Bridge approach on a laptop with integrated graphics. A steady 30 FPS is the target, not a verified minimum.
+
 ## Run locally
 
-Use Node.js 22.12+ with npm and a desktop browser with hardware-accelerated WebGL 2.
+Use Node.js 22.12+ with npm.
 
 ```sh
 npm ci
@@ -26,9 +34,7 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-Three.js draws the moving world locally. First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, loaded only when selected. Both places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, river, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
-
-On slower devices the city adjusts the live resolution during the ride. Pausing or opening the camera restores the full display detail. Print resolution is independent of this adjustment.
+First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, loaded only when selected. Both places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, river, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
