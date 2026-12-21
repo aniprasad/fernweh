@@ -2,11 +2,12 @@ import * as THREE from 'three'
 import { createPassengerCar, createPassingCar } from './cabin'
 import { createLift, placeCar } from './lift'
 import { addScenery } from './scenery'
-import { Journey, quickDuration, type Mode, type Route } from './journey'
+import { Journey, type Mode, type Route } from './journey'
 import { createTelescope } from './telescope'
 import { printSize } from './postcard'
 import type { createStations } from './stations'
 import type { eastRiver } from './eastRiver'
+import type { rio } from './rio'
 
 const { clamp } = THREE.MathUtils
 const pixelBudget = 2_600_000
@@ -29,6 +30,7 @@ export class Ride {
   private stations?: Awaited<ReturnType<typeof createStations>>
   private landscape?: Awaited<ReturnType<typeof addScenery>>
   private city?: Awaited<ReturnType<typeof eastRiver>>
+  private coast?: Awaited<ReturnType<typeof rio>>
   private readonly toOther = new THREE.Vector3()
   private readonly cameraRight = new THREE.Vector3()
   private readonly sun = new THREE.DirectionalLight(0xfff1d3, 2.73)
@@ -47,19 +49,26 @@ export class Ride {
     this.canvas = renderer.domElement
     const city = route === 'nyc'
     this.trip = new Journey('quick', route)
-    this.passenger = createPassengerCar(city, this.blueHour)
-    this.other = createPassingCar(city)
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.setScalar(city ? 1024 : 1536)
+    this.sun.shadow.mapSize.setScalar(route === 'wengen' ? 1536 : 1024)
     this.sun.shadow.normalBias = .008
     this.sun.shadow.bias = -.00025
-    this.passenger.car.add(this.camera)
     this.bounce.position.set(-5, 3, -8)
     if (city) {
       this.sunlight.set(-.86,.68,-.42).normalize()
       this.bounce.position.set(7, 4, 8)
+    } else if (route === 'rio') {
+      this.sunlight.set(-.86,.50,-.26).normalize()
+      this.sun.color.setHex(0xffdfa9)
+      this.sun.intensity = 3.05
+      this.hemisphere.color.setHex(0xcce9ff)
+      this.hemisphere.groundColor.setHex(0x88a49a)
+      this.bounce.position.set(2, 3, 7)
     }
-    this.scene.add(this.passenger.car, this.other.car, createLift(city), this.sun, this.sun.target,
+    this.passenger = createPassengerCar(route, this.blueHour, this.sunlight)
+    this.other = createPassingCar(route)
+    this.passenger.car.add(this.camera)
+    this.scene.add(this.passenger.car, this.other.car, createLift(route), this.sun, this.sun.target,
       this.hemisphere, this.bounce)
   }
 
@@ -86,6 +95,9 @@ export class Ride {
     if (this.route === 'nyc') {
       const { eastRiver } = await import('./eastRiver')
       this.city = await eastRiver(this.scene, this.other.car, progress, this.blueHour)
+    } else if (this.route === 'rio') {
+      const { rio } = await import('./rio')
+      this.coast = await rio(this.scene, this.other.car, this.sunlight, progress)
     } else {
       this.landscape = await addScenery(this.scene, progress)
     }
@@ -164,11 +176,11 @@ export class Ride {
   }
 
   // Leave the menu, paused scene and camera at full detail. Only reduce the
-  // live city buffer after sustained slow frames, never after a single stall.
+  // live buffer after sustained slow frames, never after a single stall.
   setMotion(playing: boolean, viewfinder: boolean) {
     this.passenger.setViewfinder(viewfinder)
     const active = playing && !viewfinder
-    if (!this.city || this.motion === active) return
+    if ((!this.city && !this.coast) || this.motion === active) return
     this.motion = active
     this.sampleSeconds = this.sampleFrames = 0
     this.resize()
@@ -180,7 +192,7 @@ export class Ride {
     this.sampleSeconds += Math.min(.2, dt)
     if (this.sampleSeconds < 2) return
     const fps = this.sampleFrames / this.sampleSeconds
-    const floor = this.blueHour.value && fps < 24 ? 650_000 : 1_000_000
+    const floor = (this.blueHour.value || this.route === 'rio') && fps < 24 ? 650_000 : 1_000_000
     const area = this.canvas.width * this.canvas.height
     if (fps < 33 && area > floor * 1.01) {
       this.motionPixels = Math.max(floor, area * .71)
@@ -195,7 +207,7 @@ export class Ride {
   cover(blueHour = this.trip.blueHour) {
     const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
     this.trip = new Journey('quick', this.route, blueHour)
-    this.trip.seconds = quickDuration / 2 + .63
+    this.trip.seconds = this.trip.duration / 2 + .63
     this.trip.x = -1.07
     this.trip.z = -1.4
     this.trip.pitch = -.18 - narrow * .25
@@ -208,6 +220,13 @@ export class Ride {
       this.trip.z = -1.64
       this.trip.yaw = 1.28 - .20 * narrow
       this.trip.pitch = -.14 - .154 * narrow
+    } else if (this.route === 'rio') {
+      this.trip.seconds = 24.8
+      this.trip.clock = this.trip.seconds
+      this.trip.x = .18
+      this.trip.z = -2.29
+      this.trip.yaw = -.42 + .21 * narrow
+      this.trip.pitch = -.175 - .1 * narrow
     }
     this.zoom = 1
     this.draw()
@@ -304,6 +323,7 @@ export class Ride {
     const time = sway ? trip.clock : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
     this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds)
+    this.coast?.update(time)
     this.passenger.setDoorOpening(trip)
     if (this.stations) {
       this.stations.group.visible = !trip.quick
@@ -382,7 +402,7 @@ export class Ride {
     ctx.shadowColor = '#000'
     ctx.shadowBlur = 3
     ctx.fillStyle = 'rgba(255,255,255,.85)'
-    ctx.fillText(this.trip.line.credit, image.width - 12, image.height - 12)
+    ctx.fillText(this.trip.line.credit, image.width - 12, image.height - 12, Math.max(1, image.width - 24))
     // The filmstrip should not keep a decoded full-size bitmap for every shot.
     const preview = document.createElement('canvas')
     preview.width = 192

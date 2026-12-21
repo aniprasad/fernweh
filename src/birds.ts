@@ -33,9 +33,17 @@ function flightShape(gull: boolean) {
   return shape
 }
 
-export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string, gull = false) {
+export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string,
+  species: 'chough' | 'gull' | 'vulture' = 'chough') {
+  const gull = species === 'gull'
+  const rio = species === 'vulture'
   // The gulls fly above ferry masts and beneath the bridge deck.
-  const thermals = gull ? [
+  const thermals = rio ? [
+    [84, 243, -59, 49, 40, .208, .49],
+    [106, 251, -73, 41, 48, .202, -.22],
+    [-103, 259, -78, 48, 41, .184, 2.59],
+    [-143, 264, -72, 63, 54, .16, .29],
+  ] : gull ? [
     [-98, 19, 642, 36, 24, .27, 1.7],
     [-75, 23, 661, 30, 27, .31, -.32],
     [69, 17, 716, 42, 26, .18, .42],
@@ -61,7 +69,8 @@ export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string, g
         vec3 p = position;
         wing = abs(p.x);
         float span = max(0., abs(p.x) - .05);
-        float flap = .065*sin(time*2.3 + seed) + .81*beat*sin(time*24. + seed - span*2.);
+        float flap = ${rio ? '.07*sin(time*1.72+seed) + .52*beat*sin(time*14. + seed - span*2.)'
+                           : '.065*sin(time*2.3 + seed) + .81*beat*sin(time*24. + seed - span*2.)'};
         p.x += sign(p.x)*span*(cos(flap)-1.);
         p.y += span*sin(flap);
         p *= 1. - smoothstep(190.,365.,distance(cameraPosition,instanceMatrix[3].xyz));
@@ -78,10 +87,11 @@ export function soaringBirds(time: THREE.IUniform<number>, atmosphere: string, g
       }`,
   })
   const birds = new THREE.InstancedMesh(flightShape(gull), wings, thermals.length)
-  birds.name = gull ? 'East River gulls' : 'Alpine choughs'
+  birds.name = rio ? 'Urca thermals' : gull ? 'East River gulls' : 'Alpine choughs'
   birds.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   birds.frustumCulled = false
   const bird = new THREE.Object3D()
+  if (rio) bird.scale.setScalar(1.82)
   return {
     birds,
     update(t: number) {

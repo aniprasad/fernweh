@@ -4,12 +4,15 @@ A first-person travel experience for desktop browsers. Choose a place on the tit
 
 - **01 — First Lift · Swiss Alps.** Climb from Wengen to the Männlichen panorama deck in the Bernese Oberland on a summer morning. Five minutes each way.
 - **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace. Three minutes each way.
+- **03 — Sugarloaf · Rio de Janeiro.** Preview 30 seconds of the upper crossing from Morro da Urca to Pão de Açúcar in the late afternoon.
 
-**Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. Both stations wait for you. **Quick Ride** is a one-minute stretch in midair on the selected line. The other cabin passes at the halfway point in both modes.
+In **Switzerland and New York**, **Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. Both stations wait for you. **Quick Ride** is a one-minute stretch in midair on the selected line. The other cabin passes at the halfway point in both modes.
+
+In **Rio** (`?route=rio`), **Ride preview** starts in the cabin. The view turns from Sugarloaf past the descending car to the city and bay. Drag, use the arrow keys, walk or raise the camera to take control. Reduced motion disables the guided turn. Pause, photos, postcards and replay work as usual. The lower line, transfers and station walks are not part of this preview.
 
 In **New York**, choose **Daylight** (17:40, the default) or **Blue hour** (20:42) before starting either ride. At blue hour the last light fades over Manhattan, windows light up and the ferries cut through the reflections of the city. The station clocks and postcards follow the selected departure, not the computer's clock.
 
-On either line, listen for the platform sounds fading as the doors seal. The cabin swings gently as it accelerates and brakes unless reduced motion is enabled. At blue hour, step back from the window to see the handrail and ceiling lights reflected in the glass. Raise the camera with **C** to cut the glare for photos.
+On full journeys, listen for the platform sounds fading as the doors seal. The cabin swings gently as it accelerates and brakes unless reduced motion is enabled. At blue hour, step back from the window to see the handrail and ceiling lights reflected in the glass. Raise the camera with **C** to cut the glare for photos.
 
 Use **? → Return to menu** to change places or departure time without losing your album. `?route=nyc` opens New York in daylight; `?route=nyc&time=blue-hour` opens the evening version. The Swiss ride stays in the morning.
 
@@ -23,7 +26,7 @@ At the Männlichen lookout, select **Telescope** or press **T** to walk to the i
 
 Use a desktop browser with **WebGL 2 and hardware acceleration** enabled. Even on a hosted site, Three.js renders each frame on your device. A dedicated graphics card isn't required, but without hardware acceleration the ride may stutter or fail to start.
 
-On slower devices, East River can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment.
+On slower devices, East River and Sugarloaf can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment.
 
 **Before publishing:** Check the Manhattan departure and Queensboro Bridge approach on a laptop with integrated graphics. A steady 30 FPS is the target, not a verified minimum.
 
@@ -38,7 +41,7 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, loaded only when selected. Both places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, river, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 9 MB, each loaded only when selected. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
@@ -77,13 +80,21 @@ The tram follows the terminal coordinates in the [Roosevelt Island Operating Cor
 
 **NYC Open Data** — NYC Office of Technology and Innovation [building footprints and heights](https://data.cityofnewyork.us/d/5zhs-2jue), [hydrography](https://data.cityofnewyork.us/d/pjs3-c3z5), [roadbeds](https://data.cityofnewyork.us/d/i36f-5ih7), [street centerlines](https://data.cityofnewyork.us/d/inkn-q76z), [open space](https://data.cityofnewyork.us/d/y6ja-fw4f) and NYC Parks [2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh). The game simplifies footprints by distance, interpolates street grades, and generates facades and extra planting locally. These are processed extracts, not live city maps. See the [NYC Open Data terms](https://data.cityofnewyork.us/stories/s/Terms-of-Use/k9k7-3cje).
 
+### Rio de Janeiro
+
+The preview interprets the [upper section of the Sugarloaf cableway](https://bondinho.com.br/en/institucional). Terminal locations are estimated from the municipal building survey. The ride shows the middle 30 seconds of a modeled two-minute crossing, not a sped-up trip. Cabin details, motion, station buildings, boats, planting and lighting are artistic interpretations, not a timetable or an official representation. Coordinates are metres east and south of 22.95° S, 43.16° W, with sea level at zero.
+
+Terrain is based on [Copernicus DEM GLO-30](https://doi.org/10.5270/ESA-c5d3d65), with local corrections for steep rock profiles, the two station pads and urban areas. Contains modified Copernicus Sentinel data 2026. Land cover uses [ESA WorldCover 2021](https://doi.org/10.5281/zenodo.7254221) and [Data.Rio](https://www.data.rio/). The IPP 2013 building survey supplies nearby footprints and heights. Distant neighborhoods use grouped [Google Research Open Buildings v3](https://sites.research.google/gr/open-buildings/) centres and areas with estimated dimensions. The bay, boats, trees, roof details and facades are rendered locally.
+
+Keep the [Rio data credits, licences and liability notices](public/rio/credits.txt) with the scenery and derived media. The static build includes this document under **Controls → Sources, changes and licences**.
+
 ### Shared materials
 
 **Poly Haven** ([CC0](https://polyhaven.com/license)) — [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest; [Marble Cliff 04](https://polyhaven.com/a/marble_cliff_04) by Amal Kumar; [Cliff Side](https://polyhaven.com/a/cliff_side) by James Ray Cock, Jenelle van Heerden and Dario Barresi; [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock), [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Brown Planks 03](https://polyhaven.com/a/brown_planks_03) by Rob Tuytel; [Oak Wood Planks](https://polyhaven.com/a/oak_wood_planks) by Dimitrios Savva; [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) by Charlotte Baglioni; [Concrete Wall 007](https://polyhaven.com/a/concrete_wall_007) by Charlotte Baglioni, Dario Barresi and Rico Cilliers. Three.js and Inter license notices are included in `dist\third-party-licenses.txt`.
 
 ### Optional scenery rebuild
 
-The ready-to-use files are in `public\wengen` and `public\new-york`; no Python tools or geodata downloads are needed to play, build, or host the site. To regenerate the Swiss scenery use Python 3.10+ with NumPy, SciPy, Requests, and Pillow (TIFF and WebP support), then run `python -m tools.bake` from the project root. It downloads and caches source data under `.cache`, simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE and can change over time.
+The ready-to-use files are in `public\wengen`, `public\new-york` and `public\rio`; no Python tools or geodata downloads are needed to play, build, or host the site. To regenerate the Swiss scenery use Python 3.10+ with NumPy, SciPy, Requests, and Pillow (TIFF and WebP support), then run `python -m tools.bake` from the project root. It downloads and caches source data under `.cache`, simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE and can change over time.
 
 `terrain.bin` uses a 32-bit vertex count, signed 16-bit horizontal offsets, unsigned 16-bit decimetre elevations and 32-bit triangle indices. Rebuild the terrain and dependent assets together. `tools\daylight.py` calculates sunlight and terrain occlusion off-line; the runtime adds moving cabin shadows, small cloud and waterfall motions, and distance-dependent atmospheric color. Their clock follows the ride, including pause and reduced-motion settings.
 
@@ -92,3 +103,7 @@ Use `python -m tools.newyork` to rebuild only the city files. This uses the shar
 `stops.webp` packs the plaza, the island park and a strip of East 60th Street below the tram at 12.5 cm per pixel. `lawns.bin` anchors vegetation to the same grid. The 16 profiles in `lanes.bin` cover the avenues, FDR Drive, West Main Street, a turning lane and three parking stretches. The bridge has its own curved lanes. Traffic, pedestrians and boat passages follow the journey clock rather than live schedules. People crossing Second Avenue use the same signal as the cars.
 
 The river reflects the skyline, bridge, trees and ferries. The same long waves set the height of the water and tilt the boats. A locally generated tile of smaller wave slopes (`ripples.png`) breaks up the reflections without needing to animate individual ripples on the CPU.
+
+`python -m tools.rio_land_bake` rebuilds `public\rio\land` using the same Python packages, the public survey and satellite sources listed in the credits, and the shared CC0 cliff texture. The elevation samples are nested at 4, 16 and 88 m spacing; the short spacing interpolates the source data, not a 4 m survey. Regenerate the relief and canopy shadow maps if the sun direction changes.
+
+`python -m tools.rio_city` rebuilds the street map and `public\rio\blocks.bin` from IPP and Open Buildings point tiles `0099` and `009b` (about 145 MB for the two tiles on first run). Each record stores two signed 16-bit offsets in metres followed by four bytes for width and depth in half metres, orientation in 1/256 of a half turn, and height in metres. The bay uses generated wave and wind textures, a reflection map derived from the shared Poly Haven sky, and the local terrain to position boats and shade the water.

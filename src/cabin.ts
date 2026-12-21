@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { cableSpacing as CABLE_HALF_X, hangerHeight as BOGIE_Y } from './lift';
-import type { Journey } from './journey';
+import type { Journey, Route } from './journey';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   getInteriorTextures,
@@ -721,11 +721,11 @@ function getSharedMaterials(): SharedMaterials {
   return cachedSharedMats;
 }
 
-function getLiveryMaterials(carNumber: 1 | 2, city: boolean): LiveryMaterials {
-  const key = `${city}:${carNumber}`;
+function getLiveryMaterials(carNumber: 1 | 2, route: Route): LiveryMaterials {
+  const key = `${route}:${carNumber}`;
   const existing = cachedLiveryMats.get(key);
   if (existing) return existing;
-  const tex = getLiveryTextures(carNumber, city);
+  const tex = getLiveryTextures(carNumber, route);
   const mats: LiveryMaterials = {
     sideLivery: new THREE.MeshStandardMaterial({
       map: tex.exteriorSideLivery,
@@ -760,14 +760,14 @@ function getLiveryMaterials(carNumber: 1 | 2, city: boolean): LiveryMaterials {
 }
 
 // All panes look back into the same cabin, including the moving door leaves.
-function glazing(city: boolean, blueHour: THREE.IUniform<boolean>) {
+function glazing(sun: THREE.Vector3, blueHour: THREE.IUniform<boolean>) {
   const offset = new THREE.Vector2();
   const glare = { value: 1 };
   const pane = (leaf: -1 | 0 | 1 = 0) => new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
-      uDoor: { value: offset }, uLeaf: { value: leaf }, blueHour, glare,
+      uDoor: { value: offset }, uLeaf: { value: leaf }, blueHour, glare, sunDir: { value: sun },
     },
     vertexShader: `
       uniform vec2 uDoor;
@@ -784,7 +784,7 @@ function glazing(city: boolean, blueHour: THREE.IUniform<boolean>) {
         gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `
-      const vec3 sunDir = normalize(vec3(${city ? '-.86, .68, -.42' : '9., 11., 5.'}));
+      uniform vec3 sunDir;
       uniform bool blueHour;
       uniform vec2 uDoor;
       uniform float glare;
@@ -933,19 +933,19 @@ function glazing(city: boolean, blueHour: THREE.IUniform<boolean>) {
   return { pane, offset, glare };
 }
 
-function getPassengerMaterials(city: boolean): PassengerMaterials {
+function getPassengerMaterials(route: Route): PassengerMaterials {
   const shared = getSharedMaterials();
   const frame = shared.anthraciteFrame.clone();
   frame.roughness = .76;
   const sTex = getSharedTextures();
-  const iTex = getInteriorTextures(city);
-  const livery = getLiveryMaterials(1, city);
+  const iTex = getInteriorTextures(route);
+  const livery = getLiveryMaterials(1, route);
   return {
     ...shared,
     ...livery,
     anthraciteFrame: frame,
     dadoComposite: new THREE.MeshStandardMaterial({
-      color: city ? 0x254457 : 0x393e45,
+      color: route === 'rio' ? 0x285957 : route === 'nyc' ? 0x254457 : 0x393e45,
       metalness: 0.12,
       roughness: 0.68,
       envMapIntensity: 0.5,
@@ -1010,16 +1010,16 @@ function getPassengerMaterials(city: boolean): PassengerMaterials {
   };
 }
 
-function getPassingMaterials(city: boolean): PassingMaterials {
+function getPassingMaterials(route: Route): PassingMaterials {
   const shared = getSharedMaterials();
-  const livery = getLiveryMaterials(2, city);
+  const livery = getLiveryMaterials(2, route);
   return {
     ...shared,
     ...livery,
     exteriorDarkGlass: new THREE.MeshPhysicalMaterial({
       color: 0x23313d,
       transparent: true,
-      opacity: city ? 0.58 : 0.72,
+      opacity: route === 'rio' ? .44 : route === 'nyc' ? 0.58 : 0.72,
       roughness: 0.07,
       metalness: 0.08,
       clearcoat: 0.65,
@@ -1344,10 +1344,10 @@ function buildMovingDoorLeaf(
 }
 
 // ── PLAYER CABIN #1 (Unified Close-Up Interior + Hero Parked Exterior + Animated -X Doors) ──
-function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: THREE.IUniform<boolean>) {
+function buildPassengerCabin(mats: PassengerMaterials, route: Route, blueHour: THREE.IUniform<boolean>, sun: THREE.Vector3) {
   const root = new THREE.Group();
-  root.name = city ? 'EastRiverPassenger' : 'WengenCabinPassenger';
-  const glass = glazing(city, blueHour);
+  root.name = route === 'rio' ? 'UrcaPassenger' : route === 'nyc' ? 'EastRiverPassenger' : 'WengenCabinPassenger';
+  const glass = glazing(sun, blueHour);
 
   const frameB = new GeometryBucket();
   const dadoB = new GeometryBucket();
@@ -1839,7 +1839,7 @@ function buildPassengerCabin(mats: PassengerMaterials, city: boolean, blueHour: 
   if (noseLiveryMesh) root.add(noseLiveryMesh);
 
   // 11. Shared Roof Crown, Royal Ride Rooftop Balcony, Mirrored Swan-Neck Hanger (+X bow) & Bogie
-  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, 1, city);
+  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, 1, route !== 'wengen');
   buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, 1);
   const bogie = getBogieInstance(mats);
   root.add(bogie);
@@ -2023,6 +2023,114 @@ function buildPassingCabin(mats: PassingMaterials, city: boolean) {
   }
 
   return { car: root, bogie };
+}
+
+// Rio's passing car has curved panoramic windows and a pale rolled roof.
+// Loft all trim rings over the same outline so the rails follow the glass.
+function buildBondinho(mats: PassingMaterials) {
+  const car = new THREE.Group();
+  car.name = 'Bondinho';
+  const bogie = getBogieInstance(mats);
+  car.add(bogie);
+  const frame = new GeometryBucket(), trim = new GeometryBucket(), shell = new GeometryBucket();
+  const outline: THREE.Vector2[] = [];
+  for (let corner = 0; corner < 4; corner++) {
+    const a = corner * Math.PI / 2;
+    const x = 1.08 * Math.sign(Math.cos(a + Math.PI / 4));
+    const z = 2.18 * Math.sign(Math.sin(a + Math.PI / 4));
+    for (let i = 0; i <= 8; i++) {
+      const theta = a + i * Math.PI / 16;
+      outline.push(new THREE.Vector2(x + .84 * Math.cos(theta), z + .84 * Math.sin(theta)));
+    }
+    if (corner % 2) {
+      for (const v of [-1.54, -.8, 0, .8, 1.54]) outline.push(new THREE.Vector2(Math.sign(x) * 1.92, v * Math.sign(x)));
+    } else outline.push(new THREE.Vector2(0, Math.sign(z) * 3.02));
+  }
+  function wrap(profile: [y: number, scale: number][]) {
+    const pos: number[] = [], index: number[] = [];
+    const n = outline.length;
+    for (const [j, [y, s]] of profile.entries()) {
+      outline.forEach(({ x, y: z }, i) => {
+        pos.push(x * s, y, z * s);
+        if (!j) return;
+        const a = (j - 1) * n + i, b = (j - 1) * n + (i + 1) % n;
+        index.push(a, a + n, b + n, a, b + n, b);
+      });
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    return geo;
+  }
+  const glass: [number, number][] = [[.23,.947],[.67,.985],[1.28,1],[1.79,.993],[2.16,.971],[2.41,.931]];
+  mats.exteriorDarkGlass.side = THREE.DoubleSide;
+  mats.exteriorDarkGlass.color.setHex(0x132e35);
+  const windows = new THREE.Mesh(wrap(glass), mats.exteriorDarkGlass);
+  windows.renderOrder = 2;
+  car.add(windows);
+
+  shell.add(wrap([[-.18,.85],[-.11,.916],[.03,.948],[.24,.95]]));
+  shell.add(wrap([[2.4,.938],[2.53,.928],[2.64,.897],[2.69,.845]]));
+  for (const y of [-.19, 2.65]) {
+    shell.add(extrudeHorizontalRing(1.64, 2.58, .723, null, null, null, y, .05, .015));
+  }
+  frame.add(extrudeHorizontalRing(1.78, 2.81, .79, null, null, null, -.05, .06));
+  frame.add(extrudeHorizontalRing(1.76, 2.77, .77, null, null, null, 2.43, .06));
+  for (const [y,s] of [[.27,.955],[.83,.997],[1.07,1.003],[2.36,.95]]) {
+    frame.add(wrap([[y-.036,s],[y+.036,s]]));
+  }
+  for (const p of outline) {
+    const door = Math.abs(p.y) < 1;
+    if (Math.min(Math.abs(p.x), Math.abs(p.y)) > 0 && Math.abs(p.x) < 1.90 && Math.abs(p.y) < 3) continue;
+    for (let i = 1; i < glass.length; i++) {
+      const [y0,s0] = glass[i-1], [y1,s1] = glass[i];
+      const delta = new THREE.Vector3((s1-s0)*p.x, y1-y0, (s1-s0)*p.y);
+      const r = door ? .039 : .025;
+      const strut = new THREE.CylinderGeometry(r,r,delta.length()+.01,6);
+      strut.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize()));
+      frame.add(strut.translate(p.x*(s0+s1)/2,(y0+y1)/2,p.y*(s0+s1)/2));
+    }
+  }
+  addHorizontalRoundedTubeLoop(trim, 1.71, 2.72, .71, .84, .02);
+  for (const side of [-1,1]) {
+    frame.addBox(1.27, .105, .82, 0, 2.735, side*1.87);
+    for (let j = -4; j <= 4; j++) trim.addBox(.045, .035, .73, j*.13, 2.795, side*1.87);
+    trim.addBox(.054, .045, 4.04, side*1.13, 2.72, 0);
+    const name = new THREE.Mesh(new THREE.PlaneGeometry(2.38,.225), mats.sideLivery);
+    name.position.set(side*1.827,.12,0);
+    name.rotation.y = side * Math.PI / 2;
+    name.renderOrder = 1;
+    car.add(name);
+  }
+  // Four splayed legs transfer the load from the carriage into the long roof.
+  const hanger = new GeometryBucket();
+  const legHeight = TRUNNION_Y - 2.76;
+  for (const side of [-1,1]) {
+    for (const end of [-1,1]) {
+      const foot = new THREE.Vector3(side * .98, 2.76, end * 2.24);
+      const head = new THREE.Vector3(side * .18, TRUNNION_Y, end * .46);
+      const axis = head.clone().sub(foot);
+      const spar = new THREE.BoxGeometry(.096, axis.length(), .143);
+      spar.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), axis.normalize()));
+      const mid = foot.clone().lerp(head,.5);
+      hanger.add(spar.translate(mid.x,mid.y,mid.z));
+      hanger.addBox(.29,.125,.55,foot.x,foot.y,foot.z);
+      trim.addCylinder(.086,.086,.20,10,head.x,head.y,head.z,0,0,Math.PI/2);
+    }
+    hanger.addBox(.05,legHeight,.05,0,TRUNNION_Y-legHeight/2,side*.21);
+    hanger.addBox(.13,.2,1.57,side*.18,TRUNNION_Y,0);
+  }
+  for (let i=0; i<13; i++) hanger.addBox(.04,.036,.43,0,2.96+i*.31,0);
+  const ivory = mats.scarletHull.clone();
+  ivory.color.setHex(0xfff7e1);
+  for (const mesh of [
+    shell.buildMesh(ivory, 'Ivory roof and skirt'),
+    frame.buildMesh(mats.anthraciteFrame, 'Bondinho frame'),
+    trim.buildMesh(mats.satinStainless, 'Wraparound rails'),
+    hanger.buildMesh(mats.hangerSteel, 'Suspension'),
+  ]) if (mesh) car.add(mesh);
+  return { car, bogie };
 }
 
 function buildArticulatedHanger(
@@ -2360,18 +2468,22 @@ function tramFinish(mats: PassengerMaterials | PassingMaterials) {
   };
 }
 
-export function createPassengerCar(city: boolean, blueHour: THREE.IUniform<boolean>) {
-  const materials = getPassengerMaterials(city);
-  const lighting = city ? tramFinish(materials) : undefined;
-  const cabin = buildPassengerCabin(materials, city, blueHour);
+export function createPassengerCar(route: Route, blueHour: THREE.IUniform<boolean>, sun: THREE.Vector3) {
+  const materials = getPassengerMaterials(route);
+  if (route === 'rio') {
+    materials.scarletHull = materials.scarletHull.clone();
+    materials.scarletHull.color.setHex(0xfff7e1);
+  }
+  const lighting = route === 'nyc' ? tramFinish(materials) : undefined;
+  const cabin = buildPassengerCabin(materials, route, blueHour, sun);
   if (lighting) cabin.car.add(lighting.lamp);
   return { ...cabin, lighting };
 }
 
-export function createPassingCar(city: boolean) {
-  const materials = getPassingMaterials(city);
-  const lighting = city ? tramFinish(materials) : undefined;
-  const cabin = buildPassingCabin(materials, city);
+export function createPassingCar(route: Route) {
+  const materials = getPassingMaterials(route);
+  const lighting = route === 'nyc' ? tramFinish(materials) : undefined;
+  const cabin = route === 'rio' ? buildBondinho(materials) : buildPassingCabin(materials, route === 'nyc');
   if (lighting) cabin.car.add(lighting.lamp);
   return { ...cabin, lighting };
 }

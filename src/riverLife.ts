@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { Architecture } from './architecture'
+import { boatyard } from './boatyard'
 import { halos, type Lamp } from './lamps'
 import { bystanders, trail } from './walkers'
 import { waterHeight } from './tidalWater'
@@ -59,47 +60,14 @@ export function quays(buffer: ArrayBuffer, blueHour: THREE.IUniform<boolean>) {
   }
 }
 
-// Each horizontal section can flare, taper or overhang the one below.
-// All the painted sections share a vertex-colour batch per vessel.
-function boatyard() {
-  const positions: number[] = [], colors: number[] = []
-  const tint = new THREE.Color()
-  function face(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, paint: number) {
-    positions.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z)
-    tint.setHex(paint)
-    for (let j = 0; j < 3; j++) colors.push(tint.r,tint.g,tint.b)
-  }
-  function shell(x: number, z: number, beam: number, length: number,
-    outline: [along: number, halfWidth: number][],
-    levels: [y: number, scale: number, shift: number, paint: number][]) {
-    const rim = [...outline, ...[...outline].reverse().map(([along,w]) => [along,-w])]
-    let previous: THREE.Vector3[] = []
-    for (const [y, scale, shift, paint] of levels) {
-      const ring = rim.map(([s,w]) => new THREE.Vector3(x+w*scale*beam*.5, y, z+shift+s*scale*length*.5))
-      if (previous.length) {
-        for (let i = 0; i < rim.length; i++) {
-          const next = (i+1)%rim.length
-          face(previous[i], ring[i], ring[next], paint)
-          face(previous[i], ring[next], previous[next], paint)
-        }
-      }
-      previous = ring
-    }
-    const cap = levels[levels.length-1][3]
-    for (let j = 2; j < rim.length; j++) face(previous[0], previous[j], previous[j-1], cap)
-  }
-  function finish(blueHour: THREE.IUniform<boolean>) {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
-    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
-    geo.computeVertexNormals()
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .18, roughness: .43 })
-    material.onBeforeCompile = shader => {
-      shader.uniforms.blueHour = blueHour
-      shader.vertexShader = 'varying vec3 deck;\n' + shader.vertexShader.replace(
-        '#include <begin_vertex>', '#include <begin_vertex>\n deck = position;')
-      shader.fragmentShader = 'uniform bool blueHour; varying vec3 deck;\n' + shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>', `
+function ferryMaterial(blueHour: THREE.IUniform<boolean>) {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .18, roughness: .43 })
+  material.onBeforeCompile = shader => {
+    shader.uniforms.blueHour = blueHour
+    shader.vertexShader = 'varying vec3 deck;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n deck = position;')
+    shader.fragmentShader = 'uniform bool blueHour; varying vec3 deck;\n' + shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>', `
           #include <emissivemap_fragment>
           if (blueHour) {
             float bay = (abs(deck.x)>3.1 ? deck.z + .256*(deck.y-2.78) : deck.x)/1.58 + .4;
@@ -110,10 +78,8 @@ function boatyard() {
             float pilot = smoothstep(5.21,5.28,deck.y)*(1.-smoothstep(5.98,6.19,deck.y));
             totalEmissiveRadiance += vec3(.086,.144,.198)*pilot*pane;
           }`)
-    }
-    return new THREE.Mesh(geo,material)
   }
-  return { shell, finish }
+  return material
 }
 
 const bow: [number,number][] = [[-1,.84],[-.92,.98],[-.71,1],[.45,1],[.65,.92],[.81,.73],[.93,.42],[1,.08]]
@@ -121,7 +87,7 @@ const saloon: [number,number][] = [[-1,.93],[-.96,1],[.73,1],[.94,.83],[1,.53]]
 
 function ferry(paint: number, blueHour: THREE.IUniform<boolean>, launch = false) {
   const kit = new Architecture()
-  const { shell, finish } = boatyard()
+  const { shell, geometry } = boatyard()
   const white = 0xdadbd1, roof = 0xb9c4c2, navy = 0x193044, rubber = 0x182126
   const window = 0x264451, trim = 0x849492
   for (const x of launch ? [0] : [-3.02,3.02]) {
@@ -208,7 +174,7 @@ function ferry(paint: number, blueHour: THREE.IUniform<boolean>, launch = false)
     kit.beam(white,[0,4.46,-9.21],[0,5.56,-9.21],.052)
   }
   const ship = kit.finish()
-  ship.add(finish(blueHour),halos(lamps,blueHour))
+  ship.add(new THREE.Mesh(geometry(), ferryMaterial(blueHour)), halos(lamps,blueHour))
   return ship
 }
 

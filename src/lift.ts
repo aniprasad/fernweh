@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Journey, Station } from './journey'
+import type { Journey, Route, Station } from './journey'
 
 const trackOffset = 5.4
 export const hangerHeight = 7.2
@@ -20,13 +20,27 @@ const river = [
   [883, 31, 3, 10.6], [957, 7.2, 5.5, .85],
 ]
 const riverRun = river[river.length - 1][0]
+// Rio: approximate boarding floors at the two groups of summit roofs.
+// Metres east and south of 22.95 S, 43.16 W. The upper span has no pylons.
+export const urca = new THREE.Vector3(-356, 216, 119)
+export const sugarloaf = new THREE.Vector3(353, 393, -52)
+export const upperHeading = Math.atan2(sugarloaf.x - urca.x, sugarloaf.z - urca.z)
+const upperRight = new THREE.Vector3(Math.cos(upperHeading), 0, -Math.sin(upperHeading))
+const upperRun = Math.hypot(sugarloaf.x - urca.x, sugarloaf.z - urca.z)
 export const supports = {
   wengen: [firstSpan / run],
   nyc: river.slice(1, -1).map(([z]) => z / riverRun),
+  rio: [],
 }
 const heading = Math.atan2(support.x - station.x, support.z - station.z)
 const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
-const trackRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0))
+
+function upperTrack(point: THREE.Vector3, fraction: number, lane: number) {
+  const sag = 27
+  point.lerpVectors(urca, sugarloaf, fraction).addScaledVector(upperRight, lane)
+  point.y -= 4 * fraction * (1 - fraction) * sag
+  return Math.atan2(sugarloaf.y - urca.y - 4 * sag * (1 - 2 * fraction), upperRun)
+}
 
 function riverTrack(point: THREE.Vector3, fraction: number, lane: number) {
   const z = fraction * riverRun
@@ -59,13 +73,24 @@ export function placeStation(group: THREE.Group, location: Station) {
 
 type Cabin = { car: THREE.Group, bogie: THREE.Group }
 
+function cableLine(sample: typeof track, heading: number, segments: number) {
+  return { sample, heading, segments, rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0)) }
+}
+
+const lines = {
+  wengen: cableLine(track, heading, 96),
+  nyc: cableLine(riverTrack, 0, 320),
+  rio: cableLine(upperTrack, upperHeading, 64),
+}
+
 export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolean, sway: boolean) {
-  // The full journey uses the south platform. Keep the original lane and
-  // left-hand passing shot on the one-minute ride.
-  const lane = trip.quick === passenger ? 1 : -1
+  // The one-minute rides pass on the left; the upper line looks north
+  // through the right-hand window toward the bay.
+  const passengerLane = trip.quick && trip.route !== 'rio' ? 1 : -1
+  const lane = passenger ? passengerLane : -passengerLane
   const fraction = passenger ? trip.fraction : trip.oppositeFraction
-  const city = trip.route === 'nyc'
-  const pitchOnTrack = (city ? riverTrack : track)(car.position, fraction, lane * trackOffset)
+  const line = lines[trip.route]
+  const pitchOnTrack = line.sample(car.position, fraction, lane * trackOffset)
   const amplitude = sway ? trip.speed : 0
   const seconds = trip.seconds
   const roll = amplitude * (.0038 * Math.sin(seconds * 1.14 + lane) + .0017 * Math.sin(seconds * .54))
@@ -78,12 +103,12 @@ export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolea
     const settle = (1 - Math.cos(t * swingRate)) * Math.exp(-.38 * t)
     pitch += pull * (.012 * pull * pull + .019 * settle)
   }
-  car.rotation.set(pitch, city ? 0 : heading, roll, 'YXZ')
+  car.rotation.set(pitch, line.heading, roll, 'YXZ')
   // Pivot about the suspension, keeping the roller assembly on the cable.
   car.position.y += hangerHeight
   car.translateY(-hangerHeight)
   bogie.quaternion.copy(car.quaternion).invert()
-  if (!city) bogie.quaternion.multiply(trackRotation)
+  bogie.quaternion.multiply(line.rotation)
   bogie.rotateX(-pitchOnTrack)
 }
 
@@ -241,12 +266,12 @@ function tramTowers() {
   return towers
 }
 
-export function createLift(city: boolean) {
+export function createLift(route: Route) {
   const lift = new THREE.Group()
-  lift.add(city ? tramTowers() : pylon())
+  if (route === 'nyc') lift.add(tramTowers())
+  if (route === 'wengen') lift.add(pylon())
   const steel = new THREE.MeshStandardMaterial({ color: 0x343835, roughness: .56, metalness: .55 })
-  const sample = city ? riverTrack : track
-  const segments = city ? 320 : 96
+  const { sample, segments } = lines[route]
   for (const lane of [-trackOffset, trackOffset]) {
     for (const offset of [-cableSpacing, 0, cableSpacing]) {
       const points = Array.from({ length: segments + 1 }, (_, i) => {
@@ -256,7 +281,7 @@ export function createLift(city: boolean) {
         return point
       })
       const curve = new THREE.CatmullRomCurve3(points)
-      lift.add(new THREE.Mesh(new THREE.TubeGeometry(curve, city ? 320 : 144, offset === 0 ? .022 : .038, 6), steel))
+      lift.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(144, segments), offset === 0 ? .022 : .038, 6), steel))
     }
   }
   return lift

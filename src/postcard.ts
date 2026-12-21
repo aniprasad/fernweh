@@ -17,10 +17,12 @@ export function printSize(width: number, height: number) {
   return { width: Math.floor(width * scale), height: Math.floor(height * scale) }
 }
 
-function postmark(ctx: CanvasRenderingContext2D, city: boolean) {
+function postmark(ctx: CanvasRenderingContext2D, route: Route) {
   ctx.save()
   ctx.rotate(-.15)
-  ctx.strokeStyle = ctx.fillStyle = city ? '#224e67' : '#bd3627'
+  const city = route === 'nyc'
+  const rio = route === 'rio'
+  ctx.strokeStyle = ctx.fillStyle = rio ? '#096454' : city ? '#224e67' : '#bd3627'
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.lineWidth = 1.8
   for (const radius of [52, 48, 33]) {
@@ -31,7 +33,7 @@ function postmark(ctx: CanvasRenderingContext2D, city: boolean) {
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.font = '700 11px Inter, sans-serif'
-  for (const [label, direction] of [['FERNWEH', 1], [city ? 'EAST RIVER' : 'FIRST LIFT', -1]] as const) {
+  for (const [label, direction] of [['FERNWEH', 1], [rio ? 'SUGARLOAF' : city ? 'EAST RIVER' : 'FIRST LIFT', -1]] as const) {
     for (let i = 0; i < label.length; i++) {
       ctx.save()
       ctx.rotate((i - (label.length - 1) / 2) * .252 * direction)
@@ -45,7 +47,9 @@ function postmark(ctx: CanvasRenderingContext2D, city: boolean) {
     ctx.fill()
   }
   ctx.lineWidth = 2.8
-  if (city) {
+  if (rio) {
+    ctx.stroke(new Path2D('M-25 11Q-16 -3 -9 4L-5 8C2 1 0 -16 10 -16C20 -16 17 4 25 11ZM-17 17H17M-10 22H10M-26 -10L9 -17M-15 -12V-8M-19 -8H-11V-3H-19Z'))
+  } else if (city) {
     ctx.stroke(new Path2D('M-26 9H26M-20 11V-4H-11V-12H-3V9M-7 -18V-12M3 9V-7H11V-2H18V8M-17 16H17M-10 21H10'))
   } else {
     ctx.stroke(new Path2D('M-27 10L-16 -3L-11 1L-2 -11L9 3L16 -5L27 10M-16 10L-9 -1M3 5L11 5M-17 16H16'))
@@ -81,9 +85,9 @@ export function drawPostcard(canvas: HTMLCanvasElement, image: HTMLImageElement,
   ctx.fillText(photo.place, 7, 62, 730)
   ctx.fillStyle = '#526163'
   ctx.font = '500 21px Inter, sans-serif'
-  const city = photo.route === 'nyc'
-  const location = city ? 'New York City, US' : 'Bernese Oberland, CH'
+  const location = photo.route === 'rio' ? 'Rio de Janeiro, BR'
+    : photo.route === 'nyc' ? 'New York City, US' : 'Bernese Oberland, CH'
   ctx.fillText(`${location}    ·    ${photo.elevation}    ·    ${photo.time}`, 8, 103, 730)
   ctx.translate(929, 69)
-  postmark(ctx, city)
+  postmark(ctx, photo.route)
 }

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#19272b">
     <title>Fernweh — First Lift, Wengen to Männlichen</title>
-    <meta name="description" content="Ride from Wengen to Männlichen or cross New York’s East River by tram. Two first-person cable car journeys with walkable stops and a photo album.">
+    <meta name="description" content="Ride through the Swiss Alps, cross New York’s East River or preview Rio’s Sugarloaf cable car in first person. Take photos from your cabin and save postcards.">
     <link rel="icon" type="image/svg+xml" href="./lift.svg">
     <link id="font-license" rel="license" title="Inter font license">
     <link rel="stylesheet" href="./src/style.css">
@@ -44,10 +44,11 @@
           <nav id="destinations" aria-label="Choose a journey">
             <button id="wengen" aria-pressed="true"><span class="flag" aria-hidden="true"></span>Swiss Alps</button>
             <button id="nyc" aria-pressed="false"><span class="ny-mark" aria-hidden="true">NY</span>New York</button>
+            <button id="rio" aria-pressed="false"><span class="rio-mark" aria-hidden="true"></span>Rio</button>
           </nav>
           <div class="location" id="location">Bernese Oberland, Switzerland</div>
           <div class="instruments riding">
-            <svg><use class="alps-only" href="#mountain"/><use class="city-only" href="#gondola"/></svg><span id="place"></span><span id="altitude"></span>
+            <svg><use class="mountains" href="#mountain"/><use class="city-only" href="#gondola"/></svg><span id="place"></span><span id="altitude"></span>
           </div>
           <div class="actions">
             <button class="circle help" title="Controls (?)" aria-label="Controls"><svg><use href="#keyboard"/></svg></button>
@@ -64,13 +65,13 @@
             <button id="blue-hour" aria-pressed="false"><svg aria-hidden="true"><use href="#twilight"/></svg>Blue hour</button>
           </div>
           <div class="buttons">
-            <button class="pill primary" id="start"><svg><use href="#gondola"/></svg>Start journey</button>
+            <button class="pill primary" id="start"><svg><use href="#gondola"/></svg><span id="start-label">Start journey</span></button>
             <button class="pill" id="quick"><svg><use href="#play"/></svg>Quick Ride<span class="length">1 min</span></button>
           </div>
           <p class="pace" id="pace">Round trip · 5 min each way, plus time to explore</p>
         </section>
         <section id="finish">
-          <p class="eyebrow">End of the one-minute ride</p>
+          <p class="eyebrow" id="end-label">End of the one-minute ride</p>
           <h2 id="end-title">Above Wengen</h2>
           <div class="buttons">
             <button class="pill primary" id="replay"><svg><use href="#play"/></svg>Ride again</button>
@@ -119,11 +120,12 @@
     <dialog id="controls" aria-labelledby="control-title">
       <button class="circle close" aria-label="Close controls"><svg><use href="#close"/></svg></button>
       <h2 id="control-title">Controls</h2>
-      <p>Walk through the open doors or follow the suggested action. The cabin waits for you at both stops. Quick Ride starts in midair.</p>
+      <p class="stations-only">Walk through the open doors or follow the suggested action. The cabin waits for you at both stops. Quick Ride starts in midair.</p>
+      <p class="rio-only">This 30-second preview starts in midair on the upper line. Follow the passing car or take over the view at any time by looking around, walking or raising the camera.</p>
       <dl>
         <div><dt>Look around</dt><dd>Drag or arrow keys</dd></div>
         <div><dt>Walk freely</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
-        <div><dt>Follow path / depart</dt><dd><kbd>E</kbd></dd></div>
+        <div class="stations-only"><dt>Follow path / depart</dt><dd><kbd>E</kbd></dd></div>
         <div><dt>Open / close camera</dt><dd><kbd>C</kbd></dd></div>
         <div><dt>Zoom in camera</dt><dd>Scroll or <kbd>+</kbd><kbd>&minus;</kbd></dd></div>
         <div><dt>Screen / print size</dt><dd><kbd>Q</kbd></dd></div>
@@ -138,10 +140,11 @@
       <button id="home" class="pill" hidden>Return to menu</button>
       <small class="alps-only">Terrain, imagery &amp; buildings ©swisstopo. Route: Swiss Federal Office of Transport. Sky, rock &amp; station surfaces: Poly Haven.</small>
       <small class="city-only">City geometry: NYC Open Data, Office of Technology and Innovation and NYC Parks. Route: Roosevelt Island Operating Corporation. Sky and materials: Poly Haven. An independent interpretation.</small>
+      <small class="rio-only">Scenery adapted from Copernicus, ESA WorldCover, Data.Rio, Google Open Buildings and Poly Haven. <a href="./rio/credits.txt" target="_blank" rel="noopener">Sources, changes and licences</a></small>
     </dialog>
     <dialog id="photos" aria-labelledby="album-title">
       <div class="album-bar">
-        <h2 id="album-title"><span class="flag" aria-hidden="true"></span><span class="ny-mark" aria-hidden="true">NY</span><span id="photo-title">First Lift</span><span>Photo album</span></h2>
+        <h2 id="album-title"><span class="flag" aria-hidden="true"></span><span class="ny-mark" aria-hidden="true">NY</span><span class="rio-mark" aria-hidden="true"></span><span id="photo-title">First Lift</span><span>Photo album</span></h2>
         <button id="previous" class="circle" aria-label="Previous photo"><svg><use href="#arrow"/></svg></button>
         <span id="count"></span>
         <button id="next" class="circle" aria-label="Next photo"><svg><use href="#arrow"/></svg></button>

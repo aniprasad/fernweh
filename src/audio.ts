@@ -413,7 +413,8 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const fwdZ = -Math.cos(trip.yaw);
 
       const city = trip.route === 'nyc';
-      const atSummit = !city && trip.phase === 'station' && progress > .5;
+      const alps = trip.route === 'wengen';
+      const atSummit = alps && trip.phase === 'station' && progress > .5;
       const rx = -trip.x;
       const hallLeak = atSummit ? smoothstep(2.4, 8.2, rx) : 0;
       const breezeway = atSummit ? smoothstep(7.6, 11.4, rx) : 0;
@@ -443,7 +444,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const speed = trip.speed;
       motion.gain.setTargetAtTime(Math.sqrt(speed), now, .1);
 
-      if (!city && progress > .5) {
+      if (alps && progress > .5) {
         const windRight = WIND_FROM_X * rightX + WIND_FROM_Z * rightZ;
         const windFace = WIND_FROM_X * fwdX + WIND_FROM_Z * fwdZ;
         const gust = .84 + .18 * Math.sin(.53 * t + .6) + .11 * Math.sin(1.17 * t + 2.4) + .06 * Math.sin(2.09 * t + 4.1);
@@ -491,10 +492,13 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       engines.gain.gain.setTargetAtTime(road * (.095 + .048 * pass), now, .24);
       const surge = (.5+.5*Math.sin(2.18*t+1.64*Math.sin(t*.43))) ** 2;
       river.gain.gain.setTargetAtTime(city ? .038 * (channel + outside * progress) : 0, now, .33);
-      waterline.pan.setTargetAtTime(clamp(-rightZ*.42+.18*rightX*Math.sin(1.17*t),-.66,.66),now,.18);
+      // The surf below Praia Vermelha is off the seaward side of the upper line.
+      const coast = trip.route === 'rio' ? .68 + .28 * Math.sin(t * .76 + .7 * Math.sin(t * .39)) : 0;
+      const waterPan = coast ? -.55 * rightX - .24 * rightZ : -rightZ*.42+.18*rightX*Math.sin(1.17*t);
+      waterline.pan.setTargetAtTime(clamp(waterPan,-.66,.66),now,.18);
       lap.filter.frequency.setTargetAtTime(1020+840*surge,now,.17);
-      lap.gain.gain.setTargetAtTime(pier*(.037+.118*surge),now,.11);
-      wash.gain.gain.setTargetAtTime(pier*(.046+.058*surge),now,.31);
+      lap.gain.gain.setTargetAtTime(pier*(.037+.118*surge)+coast*.034,now,.11);
+      wash.gain.gain.setTargetAtTime(pier*(.046+.058*surge)+coast*.082,now,.31);
       const load = vessel ? Math.min(1,vessel.level)*(.27*channel+.79*pier) : 0;
       const bearing = vessel ? (vessel.dx*rightX+vessel.dz*rightZ)/Math.max(.35,vessel.level) : 0;
       const pitch = 1 + .003*(vessel?.shift ?? 0) + .007*Math.sin(t*2.8);
@@ -504,7 +508,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       propeller.gain.gain.setTargetAtTime(load*.098*(.94+.06*Math.sin(t*19.2)),now,.14);
       diesel.gain.gain.setTargetAtTime(load*.046,now,.19);
 
-      const atWengen = !city && !trip.quick ? 1 - smoothstep(0, .02, progress) : 0;
+      const atWengen = alps && !trip.quick ? 1 - smoothstep(0, .02, progress) : 0;
       if (atWengen > .001) {
         const fdx = FOUNTAIN_X - trip.x;
         const fdz = FOUNTAIN_Z - trip.z;
@@ -540,7 +544,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       doorMotor.filter.frequency.setTargetAtTime(390 + sliding * 450, now, .04);
       doorDrive.gain.gain.setTargetAtTime(.104 * sliding + .19 * seating, now, .025);
       doorDrive.filter.frequency.setTargetAtTime(154 + 78 * sliding - 56 * seating, now, .035);
-      if (!city && outside > .55 && progress < .5 && now > nextCall) {
+      if (alps && outside > .55 && progress < .5 && now > nextCall) {
         nextCall = now + 6 + fxRand() * 10;
         const pitch = 1750 + fxRand() * 600;
         for (const delay of [0, .19, .43]) {
@@ -723,6 +727,7 @@ export class RideAudio {
   private lastUpdateTime = -1;
   private wasWalking = false;
   private nextStepTime = 0;
+  private nextStepDistance = 0;
   private lastStepTime = -1;
   private stepIndex = 0;
   private readonly fxRand = createPrng(0x5a17f3c9);
@@ -806,6 +811,8 @@ export class RideAudio {
       this.lastFraction = trip.fraction;
       this.lastTowerTime = -Infinity;
       this.phase = trip.phase;
+      this.nextStepDistance = 0;
+      this.wasWalking = false;
     }
 
     if (!isPlaying) {
@@ -854,10 +861,12 @@ export class RideAudio {
         this.wasWalking = true;
         this.nextStepTime = Math.max(now + 0.07, this.lastStepTime + 0.36);
       }
-      if (now >= this.nextStepTime) {
+      if (now >= this.nextStepTime && trip.distanceWalked >= this.nextStepDistance) {
         this.graph.triggerFootstep(now, this.stepIndex, trip.origin === 'Männlichen' && trip.x < -9);
         this.lastStepTime = now;
         this.stepIndex += 1;
+        // The slow move between Rio's windows covers only a few strides.
+        this.nextStepDistance = trip.route === 'rio' ? trip.distanceWalked + .56 : 0;
         this.nextStepTime = now + 0.51 + (this.fxRand() - 0.5) * 0.06;
       }
     } else {

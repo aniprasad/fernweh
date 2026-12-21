@@ -1,0 +1,56 @@
+FERNWEH / SUGARLOAF
+Scenery sources and notices
+
+This independent interpretation of the upper cableway is not for navigation.
+Route reference: https://bondinho.com.br/en/institucional
+
+Terrain: Copernicus DEM GLO-30. The surface model has been resampled,
+simplified and locally reshaped at the peaks, stations and coast.
+https://doi.org/10.5270/ESA-c5d3d65
+https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+The elevation data are used at the user's own risk. Neither the licensor,
+the provider nor any entity responsible for the Copernicus programme or
+the delivery of Copernicus data and information may be held liable for
+any aspect of the Copernicus WorldDEM-30 or damages resulting from its use.
+
+Land colour: Contains modified Copernicus Sentinel data 2026.
+Sentinel-2 L2A scene S2C_23KPQ_20260112_1_L2A, 12 January 2026.
+Cropped, colour corrected, de-shadowed and relit for late afternoon.
+https://cds.climate.copernicus.eu/licences/ec-sentinel
+
+Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+Zanaga, D., et al. (2022), ESA WorldCover 10 m 2021 v200.
+https://doi.org/10.5281/zenodo.7254221
+https://esa-worldcover.org/en/data-access
+Adapted to vegetation, rock, sand and coastline masks. CC BY 4.0.
+
+Instituto Pereira Passos (IPP) / Prefeitura da Cidade do Rio de Janeiro.
+Data.Rio, CC BY 4.0. Projected, filtered and simplified for shoreline
+and vegetation masks, estimates of station positions, oriented building
+volumes, street surfaces and baked shadows.
+Limite do Município do Rio de Janeiro:
+https://www.data.rio/datasets/3cd6efde472441aaa6c1ad25075190e1_0
+Uso do Solo 2019: https://www.data.rio/datasets/6735155d43f84664ac154d46ca0967a3_10
+Edificações (2013): https://www.data.rio/datasets/124f1607b57d4292af5c0dfc2ff8572c_0
+Logradouros: https://www.data.rio/datasets/899168c8feab4230a9f795ed07cdde7b_0
+
+Google Research, Open Buildings v3 (2023), CC BY 4.0.
+https://sites.research.google/gr/open-buildings/
+W. Sirko et al. (2021), Continental-scale building detection from high
+resolution satellite imagery. https://arxiv.org/abs/2107.12283
+Filtered and grouped roof centres and areas for the distant skyline.
+Orientation, height and appearance of these blocks are illustrative.
+No Google satellite imagery is included.
+
+Creative Commons Attribution 4.0 International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Poly Haven (CC0): https://polyhaven.com/license
+Kloofendal 48d Partly Cloudy (Pure Sky), Greg Zaal and Jarod Guest:
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+Marble Cliff 04, Amal Kumar: https://polyhaven.com/a/marble_cliff_04
+The panorama and cliff surface were adapted for the sky, reflections
+and rock detail. Foliage, water textures and buildings are generated.

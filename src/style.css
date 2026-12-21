@@ -156,6 +156,7 @@ header {
 }
 #destinations button, #departures button {
   height: 38px;
+  white-space: nowrap;
   padding: 0 16px 0 11px;
   gap: 9px;
   border-radius: 22px;
@@ -172,6 +173,21 @@ header {
   text-align: center;
   border-radius: 50%;
 }
+.rio-mark {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 17px;
+  border-radius: 3px;
+  background: #079464;
+}
+.rio-mark::before {
+  content: '';
+  width: 20px;
+  height: 13px;
+  clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%);
+  background: radial-gradient(circle, #184684 32%, #ffcd4d 34%);
+}
 #destinations button:hover, #departures button:hover { background: #ffffff26; }
 #destinations button[aria-pressed=true], #departures button[aria-pressed=true] { background: #fffdf5; color: #152427; }
 #departures { width: fit-content; margin-top: clamp(17px, 3vh, 32px); padding: 3px; }
@@ -182,9 +198,14 @@ header {
 [data-route=nyc] #welcome .buttons { margin-top: clamp(19px, 3vh, 34px); }
 body:not([data-state=ready]) #destinations, body:not([data-state=finished]) .location,
 body:not([data-route=nyc]) #departures,
-body[data-route=nyc] .alps-only, body:not([data-route=nyc]) .city-only,
-#photos[data-route=nyc] .flag, #photos:not([data-route=nyc]) .ny-mark { display: none; }
+body:not([data-route=wengen]) .alps-only, body:not([data-route=nyc]) .city-only,
+body[data-route=nyc] .mountains, body:not([data-route=rio]) .rio-only,
+body[data-route=rio] .stations-only, body[data-route=rio] #quick,
+#photos:not([data-route=rio]) .rio-mark, #photos:not([data-route=wengen]) .flag,
+#photos:not([data-route=nyc]) .ny-mark { display: none; }
 [data-route=nyc] #overlay { --red: #e03c2c; }
+[data-route=rio] #overlay { --red: #08715e; }
+[data-route=rio] .primary:hover { background: #04816e; }
 .pace { margin-top: 15px; font-size: 14px; letter-spacing: -.013em; color: #fffe; }
 #start svg { width: 25px; height: 25px; }
 #quick svg { width: 16px; height: 16px; }
@@ -374,6 +395,7 @@ dl div { border-top: 1px solid #fff2; min-height: 43px; display: flex; align-ite
 dd { margin: 0; color: #d5dcde; text-align: right; }
 dd kbd { margin-left: 4px; }
 dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block; }
+dialog small a { color: #eef4ef; text-decoration: underline; text-underline-offset: 2px; }
 #photos {
   --gutter: clamp(14px, 2vw, 25px);
   width: min(960px, 95vw, max(650px, 114vh));
@@ -446,7 +468,7 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
 }
 @media (max-width: 620px) {
   #destinations button { font-size: 13px; padding: 0 11px; }
-  #destinations .flag, #destinations .ny-mark { display: none; }
+  #destinations button span { display: none; }
   .route { gap: .42em; font-size: clamp(16px, 5.2vw, 22px); }
   .location { max-width: 43%; }
   #telescope, #river-walk { bottom: 65px; }
@@ -465,6 +487,7 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   #photo-note { order: 1; width: 100%; max-width: none; text-align: center; font-size: 11px; }
 }
 @media (max-width: 490px) {
+  #destinations button { padding-inline: 9px; }
   .location { font-size: 13px; }
   .flag { margin-right: 8px; }
   #welcome, #finish { bottom: max(36px, 6vh); }
@@ -481,7 +504,8 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   .actions .circle { height: 36px; width: 36px; }
   #camera-on { padding: 0 14px; gap: 8px; }
   #album { bottom: max(35vh, 255px); }
-  [data-state=ready][data-route=nyc] #album { top: calc(max(20px, 4.6vh) + 56px); bottom: auto; }
+  [data-state=ready]:is([data-route=nyc], [data-route=rio]) #album { top: calc(max(20px, 4.6vh) + 56px); bottom: auto; }
+  [data-route=rio] .credit { font-size: 10px; }
   [data-state=riding] #album { bottom: max(44px, 6vh); }
 }
 @media (max-height: 490px) {
@@ -509,10 +533,14 @@ dialog small { font-size: 11px; line-height: 1.5; color: #a4b3b4; display: block
   [data-route=nyc] #welcome h1 { font-size: 39px; }
   [data-route=nyc] #welcome .edition { display: none; }
   [data-route=nyc] #welcome { bottom: 23px; }
-  [data-state=ready][data-route=nyc] #album img { width: 49px; height: 36px; }
+  [data-state=ready]:is([data-route=nyc], [data-route=rio]) #album img { width: 49px; height: 36px; }
+}
+@media (max-width: 390px) {
+  #destinations button { padding: 0 7px; font-size: 12px; }
 }
 @media (max-width: 370px) {
-  #destinations button { padding: 0 8px; font-size: 12px; }
+  #destinations button { padding: 0 5px; }
+  [data-state=ready] .actions { gap: 3px; }
   #telescope, #river-walk { left: 0; translate: none; }
   #resolution { padding: 0 9px; font-size: 12px; }
   #resolution span + span { font-size: 11px; }

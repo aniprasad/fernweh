@@ -13,6 +13,12 @@ export const routes = {
     approach: -18, overlook: -19, finish: 'Above the East River',
     credit: 'NYC Open Data',
   },
+  rio: {
+    title: 'Sugarloaf', number: '03', region: 'Rio de Janeiro', country: 'Brazil',
+    from: 'Morro da Urca', to: 'Pão de Açúcar', minutes: 2, start: 16 * 3600 + 34 * 60,
+    previewSeconds: 30, finish: 'Above Guanabara Bay',
+    credit: 'Copernicus · ESA · IPP/Rio · Google Open Buildings',
+  },
 } as const
 export type Route = keyof typeof routes
 export type Station = (typeof routes)[Route]['from' | 'to']
@@ -27,6 +33,7 @@ const cabinEdge = -1.52
 const platformEdge = -2.32
 const limit = (v: number, max: number) => Math.max(-max, Math.min(max, v))
 const smooth = (t: number) => t * t * (3 - 2 * t)
+const ease = (t: number, start: number, end: number) => smooth(Math.min(1, Math.max(0, (t - start) / (end - start))))
 
 // Passenger-centre bounds along the connected floor. Leave clearance for the
 // handrail, door jambs, ticket gates and railings, not just the camera centre.
@@ -62,7 +69,7 @@ export class Journey {
   private doorTime = 0
   private visit: 'boarding' | 'arrived' | 'exploring' = 'boarding'
   private path: Point[] = []
-  private guideView?: 'board' | 'exit' | 'scope' | 'river'
+  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay'
   private telescopeRequested = false
 
   constructor(mode: Mode, route: Route = 'wengen', blueHour = false) {
@@ -70,10 +77,17 @@ export class Journey {
     this.blueHour = route === 'nyc' && blueHour
     this.line = routes[route]
     this.origin = this.line.from
-    this.quick = mode === 'quick'
-    this.duration = this.quick ? quickDuration : this.line.minutes * 60
+    this.quick = mode === 'quick' || 'previewSeconds' in this.line
+    this.duration = 'previewSeconds' in this.line ? this.line.previewSeconds
+      : this.quick ? quickDuration : this.line.minutes * 60
     this.phase = this.quick ? 'moving' : 'station'
-    if (this.quick) {
+    if ('previewSeconds' in this.line) {
+      this.guideView = 'bay'
+      this.x = -.16
+      this.z = 1.51
+      this.yaw = -3.02
+      this.pitch = -.154
+    } else if (this.quick) {
       const city = route === 'nyc'
       this.x = city ? -1.36 : .14
       this.z = city ? -1.65 : -1.83
@@ -127,7 +141,7 @@ export class Journey {
   get fraction() {
     if (this.quick) {
       const centre = this.route === 'nyc' ? 2 / 3 : .5
-      return centre + (this.seconds - quickDuration / 2) / (this.line.minutes * 60)
+      return centre + (this.seconds - this.duration / 2) / (this.line.minutes * 60)
     }
     // Integral of a smooth speed ramp at each terminal. Mirroring about
     // midspan keeps the meeting of the two cabins at precisely half time.
@@ -212,7 +226,7 @@ export class Journey {
   }
 
   interact() {
-    if (this.phase !== 'station') return
+    if (this.phase !== 'station' || !('approach' in this.line)) return
     if (this.telescopeRequested) {
       this.leaveTelescope()
       return
@@ -280,6 +294,24 @@ export class Journey {
       this.leaveTelescope()
       this.cancelGuidedView()
       this.path = []
+    }
+    // Follow the descending car past the side window, then look back at Rio.
+    // The first look, step or camera action gives the passenger full control.
+    if (this.guideView === 'bay' && !paused) {
+      if (reducedMotion) this.cancelGuidedView()
+      else {
+        const approach = ease(this.seconds, 1, 5.5)
+        const turn = ease(this.seconds, 6.5, 22)
+        const side = ease(this.seconds, 6, 13)
+        const back = ease(this.seconds, 15, 25)
+        const bay = ease(this.seconds, 23, 29)
+        this.x = -.16 + .34 * approach + 1.22 * side - 1.58 * back
+        this.z = 1.51 + .77 * approach - .61 * side - 3.96 * back
+        this.yaw = -3.02 - .10 * approach + 2.81 * turn - .21 * bay
+        this.pitch = -.154 + .203 * ease(this.seconds, 0, 7) - .112 * ease(this.seconds, 11, 15.8)
+          - .261 * ease(this.seconds, 15, 19.5) + .175 * ease(this.seconds, 20, 26)
+        if (bay === 1) this.cancelGuidedView()
+      }
     }
     // A guided passenger first sees the doors close, then the floor fall away.
     // Any manual look, walk or camera use cancels the turn for this departure.

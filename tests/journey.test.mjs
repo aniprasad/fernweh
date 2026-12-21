@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { Frustum, Group, Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { Journey } from '../src/journey.ts'
 import { hangerHeight, placeCar } from '../src/lift.ts'
+import { buildCoastField } from '../src/rioBayCoast.ts'
 import { printSize } from '../src/postcard.ts'
 import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
@@ -149,6 +150,75 @@ test('Quick Ride is still the original one-minute middle section, not a sped-up 
   assert.equal(trip.phase, 'complete')
   assert.equal(trip.fraction, .6)
   assert.equal(trip.doors, 0)
+})
+
+test('Rio plays only the upper midspan, passing over the saddle in 30 seconds', () => {
+  const passenger = { car: new Group(), bogie: new Group() }
+  const other = { car: new Group(), bogie: new Group() }
+  for (const mode of ['round', 'quick']) {
+    const trip = new Journey(mode, 'rio', true)
+    assert.equal(trip.photoPlace, 'Morro da Urca → Pão de Açúcar')
+    assert.equal(trip.blueHour, false)
+    assert.equal(trip.action, '')
+    trip.interact()
+    assert.equal(trip.phase, 'moving')
+    assert.equal(trip.doors, 0)
+    const start = trip.stationSeconds
+    placeCar(passenger, trip, true, false)
+    const first = passenger.car.position.clone()
+    trip.advance(15)
+    assert.equal(trip.fraction, trip.oppositeFraction)
+    placeCar(passenger, trip, true, false)
+    placeCar(other, trip, false, false)
+    assert.equal(passenger.car.position.y, other.car.position.y)
+    assert.ok(passenger.car.position.distanceTo(other.car.position) > 4)
+    trip.advance(14.95)
+    assert.equal(trip.phase, 'moving')
+    assert.ok(trip.fraction < 1)
+    placeCar(passenger, trip, true, false)
+    assert.ok(passenger.car.position.y > first.y && passenger.car.position.x > first.x)
+    trip.advance(.05)
+    assert.equal(trip.phase, 'complete')
+    assert.equal(trip.stationSeconds, start + 30)
+  }
+})
+
+test('the Rio turn holds when paused and yields to free look, walking, the camera or reduced motion', () => {
+  const pose = trip => [trip.x, trip.z, trip.yaw, trip.pitch]
+  const tour = new Journey('quick', 'rio')
+  const front = pose(tour)
+  tour.advance(15)
+  tour.move(.04, 0, 0, true)
+  assert.deepEqual(pose(tour), front)
+  tour.move(.04, 0, 0, false)
+  assert.ok(Math.sin(tour.yaw) < -.9, 'look toward the descending car at midspan')
+  tour.advance(13)
+  tour.move(.04, 0, 0, false)
+  assert.ok(Math.cos(tour.yaw) > .7, 'finish looking back at Rio')
+  for (const takeOver of [
+    trip => trip.look(.27, -.14),
+    trip => trip.move(.04, 1, 0, false),
+    trip => trip.cancelGuidedView(),
+    trip => trip.move(.04, 0, 0, false, true),
+  ]) {
+    const trip = new Journey('quick', 'rio')
+    takeOver(trip)
+    const manual = pose(trip)
+    trip.advance(22)
+    trip.move(.04, 0, 0, false)
+    assert.deepEqual(pose(trip), manual)
+  }
+})
+
+test('the bay measures clearance from land and moves a near-shore course into open water', () => {
+  const sun = new Vector3(-.86,.5,-.26).normalize()
+  const coast = buildCoastField((x, z) => Math.hypot(x,z) < 300 ? 24 : 0, sun)
+  assert.equal(coast.shoreDistance(100, 0), 0)
+  const moved = coast.nudgeOffshore(320, 0, 115)
+  assert.ok(moved && Math.hypot(...moved) > 400)
+  assert.ok(coast.shoreDistance(...moved) >= 115)
+  assert.deepEqual(coast.nudgeOffshore(-800, 100, 115), [-800, 100])
+  coast.texture.dispose()
 })
 
 test('looking through the viewfinder takes priority over automatic departure framing', () => {

@@ -224,7 +224,7 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
   lightPaving(stations.surfaces.paving, lighting)
   const { land, car, other } = cityGround(ground, districts, roads, stops, grain, lighting)
   const verges = parkGrass(grass, time, stops, lighting)
-  const gulls = soaringBirds(time, light, true)
+  const gulls = soaringBirds(time, light, 'gull')
   gulls.birds.material.uniforms.blueHour = blueHour
   const ferries = ferryService(blueHour)
   const traffic = avenueTraffic(lanes, shade, blueHour)

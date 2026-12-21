@@ -25,6 +25,7 @@ const timeline = document.querySelector<HTMLElement>('.timeline')!
 const hint = get('hint')
 const action = get<HTMLButtonElement>('action')
 const actionName = action.querySelector('span')!
+const destinations = ['wengen', 'nyc', 'rio'] as const
 const telescope = get<HTMLButtonElement>('telescope')
 const riverWalk = get<HTMLButtonElement>('river-walk')
 const summit = get('summit-pin')
@@ -276,7 +277,7 @@ function updateDisplay() {
   const { trip } = ride
   const station = trip.phase === 'station'
   const here = station ? trip.origin : trip.phase === 'opening' ? trip.destination : `To ${trip.destination}`
-  const label = trip.quick ? 'Quick Ride' : here
+  const label = trip.route === 'rio' ? trip.line.title : trip.quick ? 'Quick Ride' : here
   if (place.textContent !== label) place.textContent = label
   const altitude = `${ride.altitude.toLocaleString('en-US')} m`
   if (altitudeLabel.textContent !== altitude) altitudeLabel.textContent = altitude
@@ -332,7 +333,8 @@ function frame(now: number) {
 async function start(mode: Mode) {
   if (body.dataset.state !== 'ready' && body.dataset.state !== 'finished') return
   body.dataset.state = 'loading'
-  get('load-message').textContent = mode === 'round' ? `Preparing ${ride.trip.line.from} station` : 'Preparing Quick Ride'
+  get('load-message').textContent = ride.route === 'rio' ? 'Preparing Sugarloaf'
+    : mode === 'round' ? `Preparing ${ride.trip.line.from} station` : 'Preparing Quick Ride'
   document.querySelector('progress')!.removeAttribute('value')
   sound(!muted, true)
   try {
@@ -372,7 +374,7 @@ async function fullscreen() {
 }
 
 function bindControls() {
-  for (const destination of ['wengen', 'nyc'] as const) {
+  for (const destination of destinations) {
     get(destination).onclick = () => {
       if (body.dataset.state === 'ready' && destination !== ride.route) {
         loadRoute(destination).catch(failure)
@@ -533,7 +535,7 @@ function showDeparture() {
   const line = ride.trip.line
   document.title = `Fernweh — ${line.title}${evening ? ' at blue hour' : ''}, ${line.from} to ${line.to}`
   const url = new URL(location.href)
-  if (city) url.searchParams.set('route', 'nyc')
+  if (ride.route !== 'wengen') url.searchParams.set('route', ride.route)
   else url.searchParams.delete('route')
   if (evening) url.searchParams.set('time', 'blue-hour')
   else url.searchParams.delete('time')
@@ -562,16 +564,20 @@ async function loadRoute(route: Route) {
   await next.load(fraction => {
     if (ride === next) bar.value = fraction
   })
-  for (const id of ['wengen', 'nyc']) get(id).setAttribute('aria-pressed', String(id === route))
+  for (const id of destinations) get(id).setAttribute('aria-pressed', String(id === route))
   get('title').textContent = line.title
   get('number').textContent = line.number
   get('from').textContent = line.from
   get('to').textContent = line.to
   get('location').textContent = `${line.region}, ${line.country}`
   get('end-title').textContent = line.finish
-  get('pace').textContent = `Round trip · ${line.minutes} min each way, plus time to explore`
+  const preview = 'previewSeconds' in line
+  get('start-label').textContent = preview ? 'Ride preview' : 'Start journey'
+  get('pace').textContent = preview ? `${line.previewSeconds} seconds in midair · Upper line`
+    : `Round trip · ${line.minutes} min each way, plus time to explore`
+  get('end-label').textContent = preview ? 'End of the preview' : 'End of the one-minute ride'
   get('credit').textContent = line.credit
-  canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk, E to use the suggested action.`)
+  canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk${preview ? '.' : ', E to use the suggested action.'}`)
   ride.resize()
   showDeparture()
   body.dataset.state = 'ready'
@@ -593,9 +599,9 @@ async function init() {
   })
   bindControls()
   const query = new URLSearchParams(location.search)
-  const city = query.get('route') === 'nyc'
-  cityEvening = city && query.get('time') === 'blue-hour'
-  await loadRoute(city ? 'nyc' : 'wengen')
+  const route = destinations.find(id => id === query.get('route')) ?? 'wengen'
+  cityEvening = route === 'nyc' && query.get('time') === 'blue-hour'
+  await loadRoute(route)
 }
 
 init().catch(failure)
