@@ -698,13 +698,13 @@ function tramPlaque(rio: boolean) {
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 38px Arial';
   ctx.fillText(rio ? 'Pão de Açúcar' : 'East River', 28, 115);
-  ctx.fillText(rio ? 'Trecho 2' : 'Tramway', 28, 157);
+  ctx.fillText(rio ? 'Trechos 1 e 2' : 'Tramway', 28, 157);
   ctx.fillStyle = rio ? '#f4b641' : '#dc3d2f';
-  ctx.fillRect(51, 219, 10, 156);
-  const stops = rio ? ['Morro da Urca', 'Pão de Açúcar'] : ['Manhattan', 'Roosevelt Island'];
-  const details = rio ? ['220 m', '396 m'] : ['Second Avenue', 'Main Street'];
+  ctx.fillRect(51, 219, 10, rio ? 186 : 156);
+  const stops = rio ? ['Praia Vermelha', 'Morro da Urca', 'Pão de Açúcar'] : ['Manhattan', 'Roosevelt Island'];
+  const details = rio ? ['Av. Pasteur', '220 m', '396 m'] : ['Second Avenue', 'Main Street'];
   for (const [i, stop] of stops.entries()) {
-    const y = 219 + i * 156;
+    const y = 219 + i * (rio ? 93 : 156);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); ctx.arc(56, y, 15, 0, Math.PI * 2); ctx.fill();
     ctx.font = 'bold 29px Arial';

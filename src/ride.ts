@@ -192,7 +192,7 @@ export class Ride {
     this.sampleSeconds += Math.min(.2, dt)
     if (this.sampleSeconds < 2) return
     const fps = this.sampleFrames / this.sampleSeconds
-    const floor = (this.blueHour.value || this.route === 'rio') && fps < 24 ? 650_000 : 1_000_000
+    const floor = (this.route === 'rio' ? fps < 30 : this.blueHour.value && fps < 24) ? 650_000 : 1_000_000
     const area = this.canvas.width * this.canvas.height
     if (fps < 33 && area > floor * 1.01) {
       this.motionPixels = Math.max(floor, area * .71)
@@ -241,6 +241,7 @@ export class Ride {
       this.stations = stations
       this.scene.add(this.stations.group)
     }
+    if (mode === 'round') await this.coast?.loadStations()
     await this.waitForGraphics()
     this.trip = new Journey(mode, this.route, this.trip.blueHour)
     this.motionPixels = pixelBudget
@@ -250,7 +251,7 @@ export class Ride {
   }
 
   get altitude() {
-    return Math.round(this.passenger.car.position.y)
+    return Math.round(this.passenger.car.position.y + this.trip.floorOffset)
   }
 
   get pan() {
@@ -314,7 +315,7 @@ export class Ride {
       this.camera.position.copy(this.telescope.lens)
       this.camera.rotation.copy(this.telescope.rotation)
     } else {
-      this.camera.position.set(trip.x, 1.62 + bob, trip.z)
+      this.camera.position.set(trip.x, 1.62 + bob + trip.floorOffset, trip.z)
       this.camera.rotation.set(trip.pitch, trip.yaw, 0, 'YXZ')
     }
     placeCar(this.passenger, trip, true, sway)
@@ -323,7 +324,7 @@ export class Ride {
     const time = sway ? trip.clock : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
     this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds)
-    this.coast?.update(time)
+    this.coast?.update(time, trip, eye)
     this.passenger.setDoorOpening(trip)
     if (this.stations) {
       this.stations.group.visible = !trip.quick

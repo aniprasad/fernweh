@@ -4,11 +4,13 @@ A first-person travel experience for desktop browsers. Choose a place on the tit
 
 - **01 — First Lift · Swiss Alps.** Climb from Wengen to the Männlichen panorama deck in the Bernese Oberland on a summer morning. Five minutes each way.
 - **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace. Three minutes each way.
-- **03 — Sugarloaf · Rio de Janeiro.** Preview 30 seconds of the upper crossing from Morro da Urca to Pão de Açúcar in the late afternoon.
+- **03 — Sugarloaf · Rio de Janeiro.** Climb from Praia Vermelha to Pão de Açúcar in the late afternoon. Each crossing takes two minutes. Walk across Morro da Urca to change cars on the way up and back.
 
-In **Switzerland and New York**, **Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. Both stations wait for you. **Quick Ride** is a one-minute stretch in midair on the selected line. The other cabin passes at the halfway point in both modes.
+**Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. The cabins wait for you. In Switzerland and New York, **Quick Ride** is a one-minute stretch in midair. The other cabin passes at the halfway point in both modes.
 
-In **Rio** (`?route=rio`), **Ride preview** starts in the cabin. The view turns from Sugarloaf past the descending car to the city and bay. Drag, use the arrow keys, walk or raise the camera to take control. Reduced motion disables the guided turn. Pause, photos, postcards and replay work as usual. The lower line, transfers and station walks are not part of this preview.
+In **Rio** (`?route=rio`), watch the palms and the traffic around Praça General Tibúrcio fall away beneath the first car. At Morro da Urca, press **E** to walk past the historic cabin on display to the ocean terrace. Press **E** again to reach the upper cabin, then depart for Pão de Açúcar. Walk up to the 396 m lookout for the view back across the bay. On the return, change to the lower cabin at Urca. You can interrupt either walk with **E** or **WASD**, explore, and pick up the route again. A full round trip with guided walks takes about 14 minutes, plus any time you spend at the stops.
+
+**Upper line** keeps the 30-second preview from Morro da Urca to Pão de Açúcar. The view turns from Sugarloaf past the descending car to the city and bay. Drag, use the arrow keys, walk or raise the camera to take control during a guided crossing. Reduced motion disables the automatic camera moves in the air. Your album stays with you across both lines.
 
 In **New York**, choose **Daylight** (17:40, the default) or **Blue hour** (20:42) before starting either ride. At blue hour the last light fades over Manhattan, windows light up and the ferries cut through the reflections of the city. The station clocks and postcards follow the selected departure, not the computer's clock.
 
@@ -28,7 +30,7 @@ Use a desktop browser with **WebGL 2 and hardware acceleration** enabled. Even o
 
 On slower devices, East River and Sugarloaf can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment.
 
-**Before publishing:** Check the Manhattan departure and Queensboro Bridge approach on a laptop with integrated graphics. A steady 30 FPS is the target, not a verified minimum.
+**Before publishing:** Check the Manhattan departure, Queensboro Bridge approach, Praia Vermelha and the Urca transfer on a laptop with integrated graphics. A steady 30 FPS is the target, not a verified minimum.
 
 ## Run locally
 
@@ -41,7 +43,7 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 9 MB, each loaded only when selected. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 9 MB, each loaded only when selected. Rio’s four boarding platforms, street traffic and just under 1 MB of shared surface textures load only for the full journey. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
@@ -82,7 +84,7 @@ The tram follows the terminal coordinates in the [Roosevelt Island Operating Cor
 
 ### Rio de Janeiro
 
-The preview interprets the [upper section of the Sugarloaf cableway](https://bondinho.com.br/en/institucional). Terminal locations are estimated from the municipal building survey. The ride shows the middle 30 seconds of a modeled two-minute crossing, not a sped-up trip. Cabin details, motion, station buildings, boats, planting and lighting are artistic interpretations, not a timetable or an official representation. Coordinates are metres east and south of 22.95° S, 43.16° W, with sea level at zero.
+The route interprets [both sections of the Sugarloaf cableway](https://bondinho.com.br/en/institucional). Four estimated boarding locations follow roof groups in the municipal survey. The two Urca platforms have different heights and bearings; a continuous promenade connects them. The square uses IPP street segments projected onto the terrain. The historic cabin, buildings, walking paths, line profiles, timing, boats, planting and lighting are artistic interpretations, not a timetable, navigation aid or official representation. Coordinates are metres east and south of 22.95° S, 43.16° W, with sea level at zero.
 
 Terrain is based on [Copernicus DEM GLO-30](https://doi.org/10.5270/ESA-c5d3d65), with local corrections for steep rock profiles, the two station pads and urban areas. Contains modified Copernicus Sentinel data 2026. Land cover uses [ESA WorldCover 2021](https://doi.org/10.5281/zenodo.7254221) and [Data.Rio](https://www.data.rio/). The IPP 2013 building survey supplies nearby footprints and heights. Distant neighborhoods use grouped [Google Research Open Buildings v3](https://sites.research.google/gr/open-buildings/) centres and areas with estimated dimensions. The bay, boats, trees, roof details and facades are rendered locally.
 

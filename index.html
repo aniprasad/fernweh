@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#19272b">
     <title>Fernweh — First Lift, Wengen to Männlichen</title>
-    <meta name="description" content="Ride through the Swiss Alps, cross New York’s East River or preview Rio’s Sugarloaf cable car in first person. Take photos from your cabin and save postcards.">
+    <meta name="description" content="Ride through the Swiss Alps, cross New York’s East River or climb Rio’s Sugarloaf by cable car in first person. Take photos from your cabin and save postcards.">
     <link rel="icon" type="image/svg+xml" href="./lift.svg">
     <link id="font-license" rel="license" title="Inter font license">
     <link rel="stylesheet" href="./src/style.css">
@@ -66,7 +66,7 @@
           </div>
           <div class="buttons">
             <button class="pill primary" id="start"><svg><use href="#gondola"/></svg><span id="start-label">Start journey</span></button>
-            <button class="pill" id="quick"><svg><use href="#play"/></svg>Quick Ride<span class="length">1 min</span></button>
+            <button class="pill" id="quick"><svg><use href="#play"/></svg><span id="quick-label">Quick Ride</span><span id="quick-length" class="length">1 min</span></button>
           </div>
           <p class="pace" id="pace">Round trip · 5 min each way, plus time to explore</p>
         </section>
@@ -121,11 +121,11 @@
       <button class="circle close" aria-label="Close controls"><svg><use href="#close"/></svg></button>
       <h2 id="control-title">Controls</h2>
       <p class="stations-only">Walk through the open doors or follow the suggested action. The cabin waits for you at both stops. Quick Ride starts in midair.</p>
-      <p class="rio-only">This 30-second preview starts in midair on the upper line. Follow the passing car or take over the view at any time by looking around, walking or raising the camera.</p>
+      <p class="rio-only">Change cabins at Morro da Urca. Walk to the terrace, then follow the signs to the next cabin. Both cars wait for you. Upper line is a 30-second preview in midair.</p>
       <dl>
         <div><dt>Look around</dt><dd>Drag or arrow keys</dd></div>
         <div><dt>Walk freely</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
-        <div class="stations-only"><dt>Follow path / depart</dt><dd><kbd>E</kbd></dd></div>
+        <div><dt>Follow path / depart</dt><dd><kbd>E</kbd></dd></div>
         <div><dt>Open / close camera</dt><dd><kbd>C</kbd></dd></div>
         <div><dt>Zoom in camera</dt><dd>Scroll or <kbd>+</kbd><kbd>&minus;</kbd></dd></div>
         <div><dt>Screen / print size</dt><dd><kbd>Q</kbd></dd></div>

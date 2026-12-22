@@ -152,34 +152,162 @@ test('Quick Ride is still the original one-minute middle section, not a sped-up 
   assert.equal(trip.doors, 0)
 })
 
-test('Rio plays only the upper midspan, passing over the saddle in 30 seconds', () => {
+test('the Rio preview still starts on the upper midspan and passes over the saddle in 30 seconds', () => {
   const passenger = { car: new Group(), bogie: new Group() }
   const other = { car: new Group(), bogie: new Group() }
-  for (const mode of ['round', 'quick']) {
-    const trip = new Journey(mode, 'rio', true)
-    assert.equal(trip.photoPlace, 'Morro da Urca → Pão de Açúcar')
-    assert.equal(trip.blueHour, false)
-    assert.equal(trip.action, '')
+  const trip = new Journey('quick', 'rio', true)
+  assert.equal(trip.photoPlace, 'Morro da Urca → Pão de Açúcar')
+  assert.equal(trip.blueHour, false)
+  assert.equal(trip.action, '')
+  trip.interact()
+  assert.equal(trip.phase, 'moving')
+  assert.equal(trip.doors, 0)
+  const start = trip.stationSeconds
+  placeCar(passenger, trip, true, false)
+  const first = passenger.car.position.clone()
+  trip.advance(15)
+  assert.equal(trip.fraction, trip.oppositeFraction)
+  placeCar(passenger, trip, true, false)
+  placeCar(other, trip, false, false)
+  assert.equal(passenger.car.position.y, other.car.position.y)
+  assert.ok(passenger.car.position.distanceTo(other.car.position) > 4)
+  trip.advance(14.95)
+  assert.equal(trip.phase, 'moving')
+  assert.ok(trip.fraction < 1)
+  placeCar(passenger, trip, true, false)
+  assert.ok(passenger.car.position.y > first.y && passenger.car.position.x > first.x)
+  trip.advance(.05)
+  assert.equal(trip.phase, 'complete')
+  assert.equal(trip.stationSeconds, start + 30)
+})
+
+function rioPose(trip) {
+  const cabin = { car: new Group(), bogie: new Group() }
+  placeCar(cabin, trip, true, false)
+  return {
+    position: cabin.car.localToWorld(new Vector3(trip.x, trip.floorOffset, trip.z)),
+    bearing: trip.yaw + cabin.car.rotation.y,
+  }
+}
+
+test('Rio waits at both Urca berths and counts a lap only after leaving the last cabin', () => {
+  const trip = new Journey('round', 'rio')
+  const start = trip.stationSeconds
+  assert.equal(trip.photoPlace, 'Praia Vermelha')
+  walk(trip)
+  for (const [to, endpoint] of [['Morro da Urca',1],['Pão de Açúcar',1],['Morro da Urca',0],['Praia Vermelha',0]]) {
+    assert.equal(trip.action, `Ride to ${to}`)
+    const from = trip.origin
     trip.interact()
-    assert.equal(trip.phase, 'moving')
+    trip.advance(62.4)
+    assert.equal(trip.photoPlace, `${from} → ${to}`)
+    assert.equal(trip.fraction, .5)
+    assert.equal(trip.oppositeFraction, .5)
     assert.equal(trip.doors, 0)
-    const start = trip.stationSeconds
-    placeCar(passenger, trip, true, false)
-    const first = passenger.car.position.clone()
-    trip.advance(15)
-    assert.equal(trip.fraction, trip.oppositeFraction)
-    placeCar(passenger, trip, true, false)
-    placeCar(other, trip, false, false)
-    assert.equal(passenger.car.position.y, other.car.position.y)
-    assert.ok(passenger.car.position.distanceTo(other.car.position) > 4)
-    trip.advance(14.95)
-    assert.equal(trip.phase, 'moving')
-    assert.ok(trip.fraction < 1)
-    placeCar(passenger, trip, true, false)
-    assert.ok(passenger.car.position.y > first.y && passenger.car.position.x > first.x)
-    trip.advance(.05)
-    assert.equal(trip.phase, 'complete')
-    assert.equal(trip.stationSeconds, start + 30)
+    trip.advance(61)
+    assert.equal(trip.phase, 'opening')
+    assert.equal(trip.photoPlace, to)
+    trip.advance(16.6)
+    assert.equal(trip.fraction, endpoint)
+    assert.equal(trip.origin, to)
+    assert.equal(trip.laps, 0)
+    walk(trip, 80)
+    if (to === 'Morro da Urca') {
+      assert.equal(trip.photoPlace,'Morro da Urca · Mirante')
+      const before = rioPose(trip)
+      assert.equal(before.position.y,220)
+      const distance = trip.distanceWalked
+      trip.interact()
+      const after = rioPose(trip)
+      assert.ok(before.position.distanceTo(after.position) < 1e-7, 'no jump at the change of cabin')
+      assert.ok(Math.abs(after.bearing-before.bearing) < 1e-7)
+      trip.move(.1,0,0,true)
+      assert.equal(trip.distanceWalked,distance)
+      trip.interact()
+      assert.equal(trip.action, endpoint ? 'Walk to upper cabin' : 'Walk to lower cabin')
+      walk(trip,80)
+      assert.equal(rioPose(trip).position.y, endpoint ? 216 : 220)
+    } else if (to === 'Pão de Açúcar') {
+      assert.equal(trip.photoPlace, 'Pão de Açúcar · Mirante')
+      assert.equal(rioPose(trip).position.y,396)
+      walk(trip,45)
+    }
+  }
+  assert.equal(trip.stationSeconds, start + 560)
+  assert.equal(trip.laps, 1)
+  walk(trip)
+  assert.equal(trip.action, 'Ride to Morro da Urca')
+})
+
+test('a visitor can walk the transfer manually, including both inclined approaches, without crossing the rails', () => {
+  const trip = new Journey('round', 'rio')
+  walk(trip)
+  trip.interact()
+  trip.advance(125)
+  walk(trip,80)
+  function approach(x,z) {
+    const { position, bearing } = rioPose(trip)
+    const angle = Math.atan2(position.x-x,position.z-z)
+    trip.look(bearing-angle,0)
+    for (let i=0; i<1800; i++) {
+      trip.move(.05,0,1,false)
+      const next = rioPose(trip)
+      assert.ok(Math.abs(Math.sin(next.bearing-angle)) < 1e-6)
+      if (Math.hypot(next.position.x-x,next.position.z-z) < .15) return
+    }
+    assert.fail(`Could not walk to ${x}, ${z}`)
+  }
+  // Walk inland from the middle of the overlook, straight at the back rail.
+  approach(-418.85,181.22)
+  const middle = rioPose(trip).position
+  for (let i=0; i<80; i++) trip.move(.05,0,1,false)
+  const rail = rioPose(trip).position
+  assert.ok(rail.distanceTo(middle) < 3.3)
+  for (let i=0; i<50; i++) trip.move(.05,0,1,false)
+  assert.ok(rioPose(trip).position.distanceTo(rail) < .05)
+  approach(-418.85,181.22)
+  approach(-347.7,153.41)
+  approach(-354.73,124.25)
+  assert.equal(trip.action, 'Ride to Pão de Açúcar')
+  trip.interact()
+  trip.advance(125)
+  walk(trip,50)
+  trip.yaw = -Math.PI/2
+  for (let i=0; i<150; i++) trip.move(.05,0,1,false)
+  assert.ok(trip.z < -17 && trip.x <= -36, 'cannot cross the rail beside the summit ramp')
+  walk(trip,45)
+  assert.equal(trip.action, 'Ride to Morro da Urca')
+})
+
+test('turning back at Urca without riding the upper line does not complete Rio', () => {
+  const trip = new Journey('round','rio')
+  walk(trip)
+  trip.interact()
+  trip.advance(125)
+  trip.interact()
+  for (let i=0; i<120 && trip.x > -3; i++) trip.move(.05,0,0,false)
+  assert.ok(trip.x < -2.32)
+  trip.yaw = -Math.PI/2
+  for (let i=0;i<55;i++) trip.move(.05,0,1,false)
+  assert.equal(trip.action,'Ride to Praia Vermelha')
+  trip.interact()
+  trip.advance(125)
+  walk(trip)
+  assert.equal(trip.laps,0)
+})
+
+test('full Rio guided views yield to a camera or reduced motion and cannot restart during the crossing', () => {
+  for (const reduced of [true,false]) {
+    const trip = new Journey('round','rio')
+    walk(trip)
+    trip.interact()
+    trip.advance(11)
+    trip.move(.03,0,0,false,reduced)
+    if (!reduced) trip.cancelGuidedView()
+    const pose = [trip.x,trip.z,trip.yaw,trip.pitch]
+    trip.advance(51)
+    trip.move(.03,0,0,false)
+    assert.deepEqual([trip.x,trip.z,trip.yaw,trip.pitch],pose)
   }
 })
 

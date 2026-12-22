@@ -392,7 +392,7 @@ export async function rioLand(
   scene: THREE.Scene,
   time: THREE.IUniform<number>,
   sun: THREE.Vector3,
-): Promise<{ elevation: (x: number, z: number) => number }> {
+) {
   const [
     terrainBuf,
     elevBuf,
@@ -436,5 +436,5 @@ export async function rioLand(
   )
 
   scene.add(terrain, canopy)
-  return { elevation }
+  return { elevation, terrain: terrain.geometry }
 }

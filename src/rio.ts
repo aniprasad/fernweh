@@ -2,13 +2,15 @@ import * as THREE from 'three'
 import { Architecture } from './architecture'
 import { sceneryFiles } from './assets'
 import { soaringBirds } from './birds'
-import { sugarloaf, upperHeading, urca } from './lift'
+import type { Journey } from './journey'
+import { rioUpper } from './lift'
 import { rioBay } from './rioBay'
 import { corcovado, neighborhoods } from './rioCity'
 import { rioHazeGlsl, rioLand } from './rioLand'
+import type { createRioStations } from './rioStops'
 import { bystanders } from './walkers'
 
-// The terminal roofs are visible from the line, not walkable stations.
+// Lightweight silhouettes for the menu and the midspan preview.
 function terminal(upper: boolean) {
   const kit = new Architecture()
   const stone = 0xb7ad98, shadow = 0x303638, white = 0xfff4dd
@@ -91,15 +93,15 @@ function terminal(upper: boolean) {
   }
   const hall = kit.finish()
   hall.name = upper ? 'Pão de Açúcar' : 'Morro da Urca'
-  hall.position.copy(upper ? sugarloaf : urca)
-  hall.rotation.y = upperHeading + (upper ? Math.PI : 0)
+  hall.position.copy(upper ? rioUpper.to : rioUpper.from)
+  hall.rotation.y = rioUpper.heading + (upper ? Math.PI : 0)
   return hall
 }
 
 export async function rio(scene: THREE.Scene, passing: THREE.Group, sun: THREE.Vector3,
   progress: (amount: number) => void) {
   const time = { value: 0 }
-  const [{ elevation }, blocks] = await Promise.all([
+  const [{ elevation, terrain }, blocks] = await Promise.all([
     rioLand(scene, time, sun), sceneryFiles('rio').binary('blocks.bin'),
   ])
   progress(.55)
@@ -107,7 +109,10 @@ export async function rio(scene: THREE.Scene, passing: THREE.Group, sun: THREE.V
   progress(.8)
   scene.fog = new THREE.FogExp2(0xb2c5d2, .00013)
   scene.environmentIntensity = .85
-  scene.add(neighborhoods(blocks, elevation, sun), corcovado(elevation), terminal(false), terminal(true))
+  const roofs = new THREE.Group()
+  roofs.add(terminal(false), terminal(true))
+  scene.add(neighborhoods(blocks, elevation, sun), corcovado(elevation), roofs)
+  let stations: Awaited<ReturnType<typeof createRioStations>> | undefined
   const flock = soaringBirds(time, `${rioHazeGlsl}
     varying vec3 world;
     vec3 aerial(vec3 color) { return rioAerial(color, world); }
@@ -122,7 +127,18 @@ export async function rio(scene: THREE.Scene, passing: THREE.Group, sun: THREE.V
   passing.add(passengers.group)
   progress(1)
   return {
-    update(seconds: number) {
+    async loadStations() {
+      if (stations) return
+      const { createRioStations } = await import('./rioStops')
+      stations = await createRioStations(sun, terrain)
+      scene.add(stations.group)
+    },
+    update(seconds: number, trip: Journey, eye: THREE.Vector3) {
+      roofs.visible = trip.quick
+      if (stations) {
+        stations.group.visible = !trip.quick
+        if (!trip.quick) stations.update(seconds, trip, eye)
+      }
       time.value = seconds
       passengers.update(seconds)
       flock.update(seconds)

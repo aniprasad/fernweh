@@ -277,7 +277,7 @@ function updateDisplay() {
   const { trip } = ride
   const station = trip.phase === 'station'
   const here = station ? trip.origin : trip.phase === 'opening' ? trip.destination : `To ${trip.destination}`
-  const label = trip.route === 'rio' ? trip.line.title : trip.quick ? 'Quick Ride' : here
+  const label = trip.quick ? (trip.route === 'rio' ? trip.line.title : 'Quick Ride') : here
   if (place.textContent !== label) place.textContent = label
   const altitude = `${ride.altitude.toLocaleString('en-US')} m`
   if (altitudeLabel.textContent !== altitude) altitudeLabel.textContent = altitude
@@ -333,8 +333,7 @@ function frame(now: number) {
 async function start(mode: Mode) {
   if (body.dataset.state !== 'ready' && body.dataset.state !== 'finished') return
   body.dataset.state = 'loading'
-  get('load-message').textContent = ride.route === 'rio' ? 'Preparing Sugarloaf'
-    : mode === 'round' ? `Preparing ${ride.trip.line.from} station` : 'Preparing Quick Ride'
+  get('load-message').textContent = mode === 'round' ? `Preparing ${ride.trip.line.from} station` : 'Preparing Quick Ride'
   document.querySelector('progress')!.removeAttribute('value')
   sound(!muted, true)
   try {
@@ -571,13 +570,14 @@ async function loadRoute(route: Route) {
   get('to').textContent = line.to
   get('location').textContent = `${line.region}, ${line.country}`
   get('end-title').textContent = line.finish
-  const preview = 'previewSeconds' in line
-  get('start-label').textContent = preview ? 'Ride preview' : 'Start journey'
-  get('pace').textContent = preview ? `${line.previewSeconds} seconds in midair · Upper line`
+  const transfer = 'via' in line
+  get('quick-label').textContent = transfer ? 'Upper line' : 'Quick Ride'
+  get('quick-length').textContent = transfer ? `${line.previewSeconds} sec` : '1 min'
+  get('pace').textContent = transfer ? `Via ${line.via} · ${2 * line.minutes} min each way, plus the walk`
     : `Round trip · ${line.minutes} min each way, plus time to explore`
-  get('end-label').textContent = preview ? 'End of the preview' : 'End of the one-minute ride'
+  get('end-label').textContent = transfer ? 'End of the preview' : 'End of the one-minute ride'
   get('credit').textContent = line.credit
-  canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk${preview ? '.' : ', E to use the suggested action.'}`)
+  canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk, E to use the suggested action.`)
   ride.resize()
   showDeparture()
   body.dataset.state = 'ready'

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Journey, Route, Station } from './journey'
+import type { Journey, Station } from './journey'
 
 const trackOffset = 5.4
 export const hangerHeight = 7.2
@@ -20,13 +20,6 @@ const river = [
   [883, 31, 3, 10.6], [957, 7.2, 5.5, .85],
 ]
 const riverRun = river[river.length - 1][0]
-// Rio: approximate boarding floors at the two groups of summit roofs.
-// Metres east and south of 22.95 S, 43.16 W. The upper span has no pylons.
-export const urca = new THREE.Vector3(-356, 216, 119)
-export const sugarloaf = new THREE.Vector3(353, 393, -52)
-export const upperHeading = Math.atan2(sugarloaf.x - urca.x, sugarloaf.z - urca.z)
-const upperRight = new THREE.Vector3(Math.cos(upperHeading), 0, -Math.sin(upperHeading))
-const upperRun = Math.hypot(sugarloaf.x - urca.x, sugarloaf.z - urca.z)
 export const supports = {
   wengen: [firstSpan / run],
   nyc: river.slice(1, -1).map(([z]) => z / riverRun),
@@ -34,13 +27,6 @@ export const supports = {
 }
 const heading = Math.atan2(support.x - station.x, support.z - station.z)
 const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
-
-function upperTrack(point: THREE.Vector3, fraction: number, lane: number) {
-  const sag = 27
-  point.lerpVectors(urca, sugarloaf, fraction).addScaledVector(upperRight, lane)
-  point.y -= 4 * fraction * (1 - fraction) * sag
-  return Math.atan2(sugarloaf.y - urca.y - 4 * sag * (1 - 2 * fraction), upperRun)
-}
 
 function riverTrack(point: THREE.Vector3, fraction: number, lane: number) {
   const z = fraction * riverRun
@@ -77,10 +63,37 @@ function cableLine(sample: typeof track, heading: number, segments: number) {
   return { sample, heading, segments, rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0)) }
 }
 
+// IPP roof groups in metres east and south of 22.95 S, 43.16 W. Urca has
+// two separate terminals, with different floor levels and cable bearings.
+function span(from: THREE.Vector3, to: THREE.Vector3, sag: number) {
+  const heading = Math.atan2(to.x - from.x, to.z - from.z)
+  const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
+  const run = Math.hypot(to.x - from.x, to.z - from.z)
+  function sample(point: THREE.Vector3, fraction: number, lane: number) {
+    point.lerpVectors(from, to, fraction).addScaledVector(right, lane)
+    point.y -= 4 * fraction * (1 - fraction) * sag
+    return Math.atan2(to.y - from.y - 4 * sag * (1 - 2 * fraction), run)
+  }
+  const berth = (station: THREE.Vector3) => station.clone().addScaledVector(right, -trackOffset)
+  return { ...cableLine(sample, heading, 64), from, to, right, bottom: berth(from), top: berth(to) }
+}
+
+export const rioLower = span(new THREE.Vector3(-721, 17, 639), new THREE.Vector3(-521, 220, 194), 13)
+export const rioUpper = span(new THREE.Vector3(-356, 216, 119), new THREE.Vector3(353, 393, -52), 27)
+
 const lines = {
   wengen: cableLine(track, heading, 96),
   nyc: cableLine(riverTrack, 0, 320),
-  rio: cableLine(upperTrack, upperHeading, 64),
+  rio: rioUpper,
+  praia: rioLower,
+}
+
+// The other line stays docked while the passenger walks across Morro da Urca.
+export function parkAtUrca({ car, bogie }: Cabin, upper: boolean) {
+  const line = upper ? rioUpper : rioLower
+  const pitch = line.sample(car.position, upper ? 0 : 1, -trackOffset)
+  car.rotation.y = line.heading
+  bogie.rotation.x = -pitch
 }
 
 export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolean, sway: boolean) {
@@ -89,7 +102,7 @@ export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolea
   const passengerLane = trip.quick && trip.route !== 'rio' ? 1 : -1
   const lane = passenger ? passengerLane : -passengerLane
   const fraction = passenger ? trip.fraction : trip.oppositeFraction
-  const line = lines[trip.route]
+  const line = trip.route === 'rio' && !trip.upperLine ? rioLower : lines[trip.route]
   const pitchOnTrack = line.sample(car.position, fraction, lane * trackOffset)
   const amplitude = sway ? trip.speed : 0
   const seconds = trip.seconds
@@ -266,7 +279,7 @@ function tramTowers() {
   return towers
 }
 
-export function createLift(route: Route) {
+export function createLift(route: keyof typeof lines) {
   const lift = new THREE.Group()
   if (route === 'nyc') lift.add(tramTowers())
   if (route === 'wengen') lift.add(pylon())

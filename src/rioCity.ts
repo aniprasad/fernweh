@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Architecture } from './architecture'
 import { rioHazeGlsl } from './rioLand'
+import { overlapsStation } from './rioWalk'
 
 type Elevation = (x: number, z: number) => number
 
@@ -108,6 +109,10 @@ export function neighborhoods(data: ArrayBuffer, elevation: Elevation, sun: THRE
       const width = view.getUint8(offset + 4) / 2, depth = view.getUint8(offset + 5) / 2
       const height = view.getUint8(offset + 7)
       if (!width || !depth || !height) throw new Error('Invalid Rio building dimensions.')
+      if (overlapsStation(x, z, Math.hypot(width, depth) / 2)) continue
+      // IPP has several overlapping roof levels here. The plaza builds
+      // the two facades once, rather than drawing coincident box faces.
+      if (Math.hypot(x+642,z-665) < 30 || Math.hypot(x+762,z-562) < 12) continue
       const sink = Math.min(14, 1 + .095 * depth + .09 * y)
       block.rotation.y = -view.getUint8(offset + 6) * Math.PI / 256
       block.position.set(x, y + (height - sink) * .5, z)
@@ -115,6 +120,7 @@ export function neighborhoods(data: ArrayBuffer, elevation: Elevation, sun: THRE
       block.updateMatrix()
       buildings.setMatrixAt(buildings.count++, block.matrix)
     }
+
     if (buildings.count) group.add(buildings)
   }
   group.name = 'Guanabara neighborhoods'

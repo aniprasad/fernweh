@@ -414,6 +414,8 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
 
       const city = trip.route === 'nyc';
       const alps = trip.route === 'wengen';
+      const rio = trip.route === 'rio';
+      const praia = rio && !trip.upperLine ? 1 - smoothstep(.02, .6, progress) : 0;
       const atSummit = alps && trip.phase === 'station' && progress > .5;
       const rx = -trip.x;
       const hallLeak = atSummit ? smoothstep(2.4, 8.2, rx) : 0;
@@ -483,7 +485,8 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const channel = smoothstep(.54, .68, progress) * (1 - smoothstep(.86, .95, progress));
       const pier = city && progress > .95 ? outside * smoothstep(38, 101, -trip.z) : 0;
       const street = Math.max(outside, opening);
-      const road = city ? (.65 + .35 * street) * (1 - .68 * smoothstep(.30, .83, progress)) * (1-.43*pier) : 0;
+      const road = city ? (.65 + .35 * street) * (1 - .68 * smoothstep(.30, .83, progress)) * (1-.43*pier)
+        : praia * (.38 + .26 * street);
       const pass = (.5 + .5 * Math.sin(t * .82 + Math.sin(t * .67) * 2)) ** 4;
       traffic.pan.setTargetAtTime(clamp(-.54 * rightX + .21 * rightZ * Math.sin(t * .67), -.8, .8), now, .15);
       tires.filter.frequency.setTargetAtTime(510 + 650 * street + 380 * pass, now, .15);
@@ -492,9 +495,11 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       engines.gain.gain.setTargetAtTime(road * (.095 + .048 * pass), now, .24);
       const surge = (.5+.5*Math.sin(2.18*t+1.64*Math.sin(t*.43))) ** 2;
       river.gain.gain.setTargetAtTime(city ? .038 * (channel + outside * progress) : 0, now, .33);
-      // The surf below Praia Vermelha is off the seaward side of the upper line.
-      const coast = trip.route === 'rio' ? .68 + .28 * Math.sin(t * .76 + .7 * Math.sin(t * .39)) : 0;
-      const waterPan = coast ? -.55 * rightX - .24 * rightZ : -rightZ*.42+.18*rightX*Math.sin(1.17*t);
+      // The beach falls behind the first car. At the interchange its
+      // bearing changes in cabin coordinates but not in world space.
+      const coast = rio ? (.68 + .28 * Math.sin(t * .76 + .7 * Math.sin(t * .39))) * (1 + .8 * praia) : 0;
+      const waterPan = !rio ? -rightZ*.42+.18*rightX*Math.sin(1.17*t)
+        : trip.upperLine ? -.55 * rightX - .24 * rightZ : -(.15 + .42*praia) * rightX - (.58 - .79*praia) * rightZ;
       waterline.pan.setTargetAtTime(clamp(waterPan,-.66,.66),now,.18);
       lap.filter.frequency.setTargetAtTime(1020+840*surge,now,.17);
       lap.gain.gain.setTargetAtTime(pier*(.037+.118*surge)+coast*.034,now,.11);
@@ -544,7 +549,16 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       doorMotor.filter.frequency.setTargetAtTime(390 + sliding * 450, now, .04);
       doorDrive.gain.gain.setTargetAtTime(.104 * sliding + .19 * seating, now, .025);
       doorDrive.filter.frequency.setTargetAtTime(154 + 78 * sliding - 56 * seating, now, .035);
-      if (alps && outside > .55 && progress < .5 && now > nextCall) {
+      if (rio && outside > .75 && now > nextCall) {
+        nextCall = now + 9 + fxRand() * 12;
+        const pitch = 1230 + fxRand() * 310;
+        for (const [delay, tone] of [[0, 1.4], [.2, 1.25], [.55, .91], [.68, 1.23]]) {
+          playTap(ctx, exterior, now + delay, {
+            type: 'sine', f0: pitch * tone, f1: pitch * (tone - .24),
+            glide: .105, attack: .026, peak: .006, decay: .165, stop: .19,
+          });
+        }
+      } else if (alps && outside > .55 && progress < .5 && now > nextCall) {
         nextCall = now + 6 + fxRand() * 10;
         const pitch = 1750 + fxRand() * 600;
         for (const delay of [0, .19, .43]) {
@@ -862,7 +876,9 @@ export class RideAudio {
         this.nextStepTime = Math.max(now + 0.07, this.lastStepTime + 0.36);
       }
       if (now >= this.nextStepTime && trip.distanceWalked >= this.nextStepDistance) {
-        this.graph.triggerFootstep(now, this.stepIndex, trip.origin === 'Männlichen' && trip.x < -9);
+        const wood = (trip.origin === 'Männlichen' && trip.x < -9) ||
+          (trip.origin === 'Pão de Açúcar' && trip.x < -11) || (trip.origin === 'Morro da Urca' && trip.x < -12);
+        this.graph.triggerFootstep(now, this.stepIndex, wood);
         this.lastStepTime = now;
         this.stepIndex += 1;
         // The slow move between Rio's windows covers only a few strides.

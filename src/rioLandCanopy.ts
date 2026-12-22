@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { overlapsStation } from './rioWalk'
 
 const TAU = Math.PI * 2
 const GOLDEN = 2.399963229728653
@@ -326,9 +327,15 @@ export function tropicalCanopy(
   const close = 405 ** 2, middle = 1150 ** 2, trunks = 920 ** 2
   let puffCount = 0
   let trunkCount = 0
+  const cells = new Map<number, number[]>()
   for (let i = 0; i < count; i++) {
     const x = raw[i * 6] * 0.5
     const z = raw[i * 6 + 1] * 0.5
+    if (overlapsStation(x, z, raw[i * 6 + 4] * .12)) continue
+    const key = Math.floor(x / 720) * 100 + Math.floor(z / 720)
+    const cell = cells.get(key)
+    if (cell) cell.push(i)
+    else cells.set(key, [i])
     const sp = raw[i * 6 + 5] & 7
     const d2 = x * x + z * z
     if (sp === 6) {
@@ -360,7 +367,7 @@ export function tropicalCanopy(
     iMeta.set(lighting,pi*4)
     pi++
   }
-  for (let i = 0; i < count; i++) {
+  function plant(i: number) {
     const x = raw[i * 6] * 0.5
     const z = raw[i * 6 + 1] * 0.5
     const y = raw[i * 6 + 2] * 0.1
@@ -422,14 +429,6 @@ export function tropicalCanopy(
         [cr*.9,cg*.92,cb*.92], [phase+2.1,(seed+1)%3,.76,phase])
     }
   }
-
-  const puffGeo = createCanopyPuffGeometry()
-  puffGeo.instanceCount = pi
-  puffGeo.setAttribute('iPos', new THREE.InstancedBufferAttribute(iPos, 3))
-  puffGeo.setAttribute('iScaleTilt', new THREE.InstancedBufferAttribute(iScaleTilt, 4))
-  puffGeo.setAttribute('iColor', new THREE.InstancedBufferAttribute(iColor, 3))
-  puffGeo.setAttribute('iMeta', new THREE.InstancedBufferAttribute(iMeta, 4))
-  puffGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(-400, 180, 150), 4200)
 
   const canopyMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -574,12 +573,24 @@ export function tropicalCanopy(
     `,
   })
 
-  const canopyMesh = new THREE.Mesh(puffGeo, canopyMat)
-  canopyMesh.frustumCulled = false
-
   const group = new THREE.Group()
   group.name = 'rioTropicalCanopy'
-  group.add(canopyMesh)
+  // The cabin can face either way on two different hills. Reject entire
+  // groves behind it before running the wind shader on every leaf cluster.
+  for (const cell of cells.values()) {
+    const first = pi
+    for (const i of cell) plant(i)
+    const centres = iPos.subarray(first*3, pi*3)
+    const geo = createCanopyPuffGeometry()
+    geo.instanceCount = pi - first
+    geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(centres, 3))
+    geo.setAttribute('iScaleTilt', new THREE.InstancedBufferAttribute(iScaleTilt.subarray(first*4,pi*4), 4))
+    geo.setAttribute('iColor', new THREE.InstancedBufferAttribute(iColor.subarray(first*3,pi*3), 3))
+    geo.setAttribute('iMeta', new THREE.InstancedBufferAttribute(iMeta.subarray(first*4,pi*4), 4))
+    geo.boundingSphere = new THREE.Box3().setFromArray(centres).getBoundingSphere(new THREE.Sphere())
+    geo.boundingSphere.radius += 25
+    group.add(new THREE.Mesh(geo, canopyMat))
+  }
 
   if (ti > 0) {
     const trunkGeo = createTrunkGeometry()
