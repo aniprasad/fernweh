@@ -22,6 +22,13 @@ export const routes = {
     approach: -20, overlook: -40, previewSeconds: 30, finish: 'Above Guanabara Bay',
     credit: 'Copernicus · ESA · IPP/Rio · Google Open Buildings',
   },
+  tromso: {
+    title: 'Polar Night', number: '04', region: 'Tromsø', country: 'Norway',
+    from: 'Tromsdalen', to: 'Storsteinen', minutes: 4, start: 14 * 3600 + 5 * 60,
+    eveningStart: 18 * 3600 + 40 * 60,
+    approach: -18.5, overlook: -19.5, finish: 'Above Tromsø',
+    credit: '©Kartverket',
+  },
 } as const
 export type Route = keyof typeof routes
 export type Station = (typeof routes)[Route]['from' | 'to'] | typeof routes.rio.via
@@ -43,6 +50,7 @@ const ease = (t: number, start: number, end: number) => smooth(Math.min(1, Math.
 function width(station: Station, x: number) {
   if (x >= cabinEdge) return 2.48
   if (x > platformEdge) return .56
+  if (station === routes.tromso.to && x <= -11.5) return 4.65
   if (station === routes.rio.to && x <= -36) return 4
   if (station === routes.rio.via || station === routes.rio.to) return x < -6.7 ? 1.15 : 2.6
   if (station !== 'Männlichen') {
@@ -58,6 +66,7 @@ export class Journey {
   readonly quick: boolean
   readonly blueHour: boolean
   readonly sunset: boolean
+  readonly aurora: boolean
   readonly duration: number
   readonly route: Route
   readonly line: (typeof routes)[Route]
@@ -77,13 +86,14 @@ export class Journey {
   private doorTime = 0
   private visit: 'boarding' | 'arrived' | 'exploring' = 'boarding'
   private path: Point[] = []
-  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay' | 'transfer' | 'summit'
+  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay' | 'transfer' | 'summit' | 'fjord' | 'terrace'
   private telescopeRequested = false
 
   constructor(mode: Mode, route: Route = 'wengen', evening = false) {
     this.route = route
     this.blueHour = route === 'nyc' && evening
     this.sunset = route === 'rio' && evening
+    this.aurora = route === 'tromso' && evening
     this.line = routes[route]
     this.quick = mode === 'quick'
     this.upperLine = this.quick && route === 'rio'
@@ -96,6 +106,12 @@ export class Journey {
       this.z = 1.51
       this.yaw = -3.02
       this.pitch = -.154
+    } else if (this.quick && route === 'tromso') {
+      this.guideView = 'fjord'
+      this.x = .13
+      this.z = -2.31
+      this.yaw = .38
+      this.pitch = this.aurora ? -.046 : -.15
     } else if (this.quick) {
       const city = route === 'nyc'
       this.x = city ? -1.36 : .14
@@ -217,6 +233,7 @@ export class Journey {
     if (this.visit !== 'boarding') {
       if (this.origin === routes.rio.via) return 'Walk to Urca terrace'
       if (this.origin === routes.rio.from) return 'Walk to entrance'
+      if (this.route === 'tromso') return this.origin === this.line.from ? 'Walk to entrance' : 'Walk to terrace'
       if (this.route === 'nyc') return this.origin === 'Manhattan' ? 'Walk to plaza' : 'Walk to terrace'
       return this.origin === 'Wengen' ? 'Walk to village' : 'Walk to lookout'
     }
@@ -262,14 +279,27 @@ export class Journey {
     return this.sunset ? this.clock + (this.quick ? 320 : 0) : 0
   }
 
+  get polarSeconds() {
+    return this.clock + (this.quick ? (routes.tromso.minutes * 60 - quickDuration) / 2 : 0)
+  }
+
+  get evening() {
+    return this.blueHour || this.sunset || this.aurora
+  }
+
   get stationSeconds() {
     if (this.sunset) return (routes.rio.eveningStart + this.sunsetSeconds) % 86400
+    if (this.route === 'tromso') {
+      const start = this.aurora ? routes.tromso.eveningStart : routes.tromso.start
+      return (start + this.polarSeconds) % 86400
+    }
     const start = this.blueHour ? routes.nyc.eveningStart : this.line.start
     return (start + this.clock) % 86400
   }
 
   get photoPlace() {
     if (this.atLookout) return 'Männlichen lookout'
+    if (this.phase === 'station' && this.origin === routes.tromso.to && this.x <= -11.5) return 'Storsteinen · Tromsø'
     if (this.phase === 'station' && this.origin === routes.rio.to && this.x <= -36) return 'Pão de Açúcar · Mirante'
     const deck = this.deck
     if (deck && deck[0] < urcaDeck.outside) return 'Morro da Urca · Mirante'
@@ -316,6 +346,10 @@ export class Journey {
     } else if (this.origin === routes.rio.to && this.visit !== 'boarding') {
       this.guideView = 'summit'
       this.path = [[this.x, 0], [this.line.overlook, 0], [this.line.overlook, -17.53]]
+      return
+    } else if (this.origin === routes.tromso.to && this.visit !== 'boarding') {
+      this.guideView = 'terrace'
+      this.path = [[this.x, 0], [this.line.overlook, 0], [this.line.overlook, -7.3]]
       return
     } else if (this.origin === 'Roosevelt Island' && this.z < -3.65) {
       this.path = [[-19, this.z], [-19, 0]]
@@ -382,10 +416,14 @@ export class Journey {
     }
     // A guided passenger first sees the doors close, then the floor fall away.
     // Any manual look, walk or camera use cancels the turn for this departure.
-    if (this.guideView === 'board' && this.phase === 'moving' && !paused && this.route === 'rio') {
+    const boarding = this.guideView === 'board' && this.phase === 'moving' && !paused
+    if ((this.guideView === 'fjord' && !paused) || (boarding && this.route === 'tromso')) {
+      if (reducedMotion) this.cancelGuidedView()
+      else this.fjordView(this.seconds - this.duration / 2)
+    } else if (boarding && this.route === 'rio') {
       if (reducedMotion) this.cancelGuidedView()
       else this.rioView()
-    } else if (this.guideView === 'board' && this.phase === 'moving' && !paused && !reducedMotion) {
+    } else if (boarding && !reducedMotion) {
       const t = smooth(Math.min(1, this.seconds / 10))
       const departure = this.route === 'nyc' ? .36 : -.21
       const yaw = 2.21 * (1 - t) + departure * t
@@ -406,7 +444,7 @@ export class Journey {
         this.z += dz * step / distance
         if (this.guideView) {
           const facePath = this.guideView === 'board' || this.guideView === 'river' ||
-            this.guideView === 'transfer' || this.guideView === 'summit' ||
+            this.guideView === 'transfer' || this.guideView === 'summit' || this.guideView === 'terrace' ||
             (this.guideView === 'scope' && distance > .9)
           let facing = facePath ? Math.atan2(-dx, -dz) : Math.PI / 2
           let pitch = atWindow ? -.05 : -.025
@@ -416,6 +454,11 @@ export class Journey {
               pitch -= .135 * ease(distance, 7, .8)
             }
             if (this.guideView === 'summit') pitch -= .15 * ease(distance, 10, .8)
+            if (this.guideView === 'terrace') {
+              const overlook = ease(distance, 6, .7)
+              pitch -= (this.aurora ? .028 : .16) * overlook
+              facing += .17 * overlook
+            }
           }
           if (!reducedMotion && this.origin === routes.rio.via) {
             const deck = this.deck
@@ -461,12 +504,15 @@ export class Journey {
         if (z <= -96.5 || z >= -3.65 || Math.abs(this.x + 19) <= 1.55) this.z = z
       } else {
         const min = !docked ? cabinEdge : this.origin === routes.rio.to ? -43 : this.origin === routes.rio.from ? -22
+          : this.origin === routes.tromso.to ? -24.5 : this.origin === routes.tromso.from ? -20.5
           : this.route === 'nyc' ? -21 : this.origin === 'Wengen' ? -27 : -36
         const x = Math.max(min, Math.min(1.52, this.x + dx))
         const onSummit = this.origin === routes.rio.to
-        if ((onSummit && x <= -36) || Math.abs(this.z) <= width(this.origin, x)) this.x = x
+        const terrace = this.origin === routes.tromso.to
+        if ((onSummit && x <= -36) || (terrace && x <= -11.5) || Math.abs(this.z) <= width(this.origin, x)) this.x = x
         const high = width(this.origin, this.x)
-        const low = onSummit && this.x <= -36 ? -17.55 : -high
+        const low = onSummit && this.x <= -36 ? -17.55
+          : terrace && this.x <= -11.5 ? -7.55 : -high
         this.z = Math.max(low, Math.min(high, this.z + dz))
       }
     }
@@ -486,10 +532,32 @@ export class Journey {
       }
       this.visit = 'exploring'
     }
-    const outside = this.origin === 'Männlichen' ? -26 : this.origin === routes.rio.to ? -36 : -12
+    const outside = this.origin === 'Männlichen' ? -26 : this.origin === routes.rio.to ? -36
+      : this.origin === routes.tromso.to ? -11.5 : -12
     if (this.visit === 'exploring' && (this.x >= cabinEdge || (this.origin !== routes.rio.via && this.x <= outside))) {
       this.visit = 'boarding'
     }
+  }
+
+  // The second car approaches uphill of the passenger, then drops out of
+  // sight below the side window. On the way down it rises from the town.
+  private fjordView(pass: number) {
+    const leave = this.quick ? 1 : ease(this.seconds, 0, 12)
+    const t = this.ascending ? pass : -pass
+    const window = ease(t, -11, -3.9) * ease(t, 7.7, 2.43)
+    const turn = ease(pass, -15, -2.4) * ease(pass, 13, 2.4)
+    // Lean past the door stile as the other car sweeps through the pane.
+    const lean = Math.tanh(.78 * t)
+    const follow = -1.69 + .84 * Math.tanh(1.01 * (t-.13))
+    const down = -.042 - .38 * Math.tanh(t*1.08)
+    const roofs = this.quick ? 0 : ease(this.seconds, 9, 26) * ease(this.seconds, 82, 38)
+    const yaw = 2.21 - 1.83 * leave - .41 * roofs - .265 * ease(pass, 12, 27)
+    const pitch = -.05 + (this.aurora ? .004 : -.10) * leave - (this.ascending ? .185 : .068) * roofs
+    this.x = .08 + .05 * leave + 1.37 * window
+    this.z = -2.23 - .08 * leave + (.52 + .364 * lean) * window
+    this.yaw = yaw + (follow - yaw) * turn
+    this.pitch = pitch + (down - pitch) * turn
+    if (pass >= 27) this.cancelGuidedView()
   }
 
   // Use the same 30-second window-to-window walk on the full upper crossing.

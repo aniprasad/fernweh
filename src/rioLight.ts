@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Journey } from './journey'
+import type { LightRig } from './ride'
 
 const { smoothstep, degToRad } = THREE.MathUtils
 
@@ -22,15 +23,7 @@ export function rioSun(trip: Pick<Journey, 'sunset' | 'sunsetSeconds'>) {
   }
 }
 
-export interface RioRig {
-  direction: THREE.Vector3
-  key: THREE.DirectionalLight
-  fill: THREE.HemisphereLight
-  bounce: THREE.DirectionalLight
-  lamps: THREE.IUniform<number>
-}
-
-export function rioLighting(scene: THREE.Scene, { direction, key, fill, bounce, lamps }: RioRig,
+export function rioLighting(scene: THREE.Scene, { direction, key, fill, bounce, lamps }: LightRig,
   windTime: THREE.IUniform<number>) {
   const horizonMap: THREE.IUniform<THREE.Texture | null> = { value: null }
   const weather: THREE.IUniform<THREE.Texture | null> = { value: null }

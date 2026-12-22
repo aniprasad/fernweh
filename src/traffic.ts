@@ -790,7 +790,7 @@ function addWheelWellAndArch(
   )
 }
 
-function buildPassengerCarGeometry(kind: 'sedan' | 'cab' | 'suv', near: boolean, farConditionalSign = false): THREE.BufferGeometry {
+export function buildPassengerCarGeometry(kind: 'sedan' | 'cab' | 'suv', near: boolean, farConditionalSign = false): THREE.BufferGeometry {
   const s = makePassengerStyle(kind, farConditionalSign)
   const b = new VehicleMeshBuilder()
   const { stations, rearArchRange, frontArchRange } = buildBodyStations(s, near)
@@ -1226,7 +1226,7 @@ function buildPassengerCarGeometry(kind: 'sedan' | 'cab' | 'suv', near: boolean,
   return b.build()
 }
 
-function buildVanGeometry(): THREE.BufferGeometry {
+export function buildVanGeometry(): THREE.BufferGeometry {
   const b = new VehicleMeshBuilder()
   const halfW = 1.02
   const halfL = 2.72

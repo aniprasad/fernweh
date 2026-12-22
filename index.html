@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#19272b">
     <title>Fernweh — First Lift, Wengen to Männlichen</title>
-    <meta name="description" content="Ride through the Swiss Alps, cross New York’s East River or climb Rio’s Sugarloaf by cable car in first person. Take photos from your cabin and save postcards.">
+    <meta name="description" content="Ride cable cars in the Swiss Alps, New York, Rio de Janeiro and Tromsø in first person. Take photos from your cabin and save postcards.">
     <link rel="icon" type="image/svg+xml" href="./lift.svg">
     <link id="font-license" rel="license" title="Inter font license">
     <link rel="stylesheet" href="./src/style.css">
@@ -23,6 +23,7 @@
       <symbol id="lens" viewBox="0 0 24 24"><path d="m3 12 15-10 3 7-17 6zM6 10l2 4m6-9 2 6m-5 2v8m0-7-6 7m6-7 6 7"/></symbol>
       <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4.2 4.2l1.5 1.5m12.6 12.6 1.5 1.5M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></symbol>
       <symbol id="twilight" viewBox="0 0 24 24"><path d="M2 15h20M6 19h12M9 22h6M6 15a6 6 0 1 1 12 0M17.5 2v4m-2-2h4M4 6v2M3 7h2"/></symbol>
+      <symbol id="lights" viewBox="0 0 24 24"><path d="M2 12c5 1 5-7 10-7s4 7 10 3M2 18c5 1 5-7 10-7s4 7 10 3M7 16v4m6-6v3m5 0v2"/></symbol>
       <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
       <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
       <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
@@ -45,6 +46,7 @@
             <button id="wengen" aria-pressed="true"><span class="flag" aria-hidden="true"></span>Swiss Alps</button>
             <button id="nyc" aria-pressed="false"><span class="ny-mark" aria-hidden="true">NY</span>New York</button>
             <button id="rio" aria-pressed="false"><span class="rio-mark" aria-hidden="true"></span>Rio</button>
+            <button id="tromso" aria-pressed="false"><span class="no-mark" aria-hidden="true"></span>Tromsø</button>
           </nav>
           <div class="location" id="location">Bernese Oberland, Switzerland</div>
           <div class="instruments riding">
@@ -61,9 +63,10 @@
           <h1>Fernweh</h1>
           <p class="route"><span id="from">Wengen</span><svg viewBox="0 0 40 20" aria-label="to"><path d="M1 10h36m-8-8 8 8-8 8"/></svg><span id="to">Männlichen</span></p>
           <div id="departures" role="group" aria-label="New York departure time">
-            <button id="daylight" aria-pressed="true"><svg aria-hidden="true"><use href="#sun"/></svg>Daylight</button>
+            <button id="daylight" aria-pressed="true"><svg aria-hidden="true"><use href="#sun"/></svg><span id="early-label">Daylight</span></button>
             <button id="blue-hour" aria-pressed="false"><svg aria-hidden="true"><use href="#twilight"/></svg>Blue hour</button>
             <button id="sunset" aria-pressed="false"><svg aria-hidden="true"><use href="#twilight"/></svg>Sunset</button>
+            <button id="aurora" aria-pressed="false"><svg aria-hidden="true"><use href="#lights"/></svg>Aurora</button>
           </div>
           <div class="buttons">
             <button class="pill primary" id="start"><svg><use href="#gondola"/></svg><span id="start-label">Start journey</span></button>
@@ -123,6 +126,7 @@
       <h2 id="control-title">Controls</h2>
       <p class="stations-only">Walk through the open doors or follow the suggested action. The cabin waits for you at both stops. Quick Ride starts in midair.</p>
       <p class="rio-only">Change cabins at Morro da Urca. Walk to the terrace, then follow the signs to the next cabin. Both cars wait for you. At sunset, stay on the summit to watch the lights come on. Upper line is a 30-second preview in midair.</p>
+      <p class="tromso-only">Ride Fjellheisen above Tromsø. Walk to the terrace at Storsteinen and look out over the bridge. Choose Aurora before boarding for a later departure. The lookout portrays the station before renovation.</p>
       <dl>
         <div><dt>Look around</dt><dd>Drag or arrow keys</dd></div>
         <div><dt>Walk freely</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
@@ -142,10 +146,11 @@
       <small class="alps-only">Terrain, imagery &amp; buildings ©swisstopo. Route: Swiss Federal Office of Transport. Scans: Poly Haven. Visitors adapted from Microsoft Rocketbox. <a href="./credits.txt" target="_blank" rel="noopener">Sources, changes and licences</a></small>
       <small class="city-only">City geometry: NYC Open Data, OTI and NYC Parks. Route: Roosevelt Island Operating Corporation. Scans: Poly Haven. Visitors adapted from Microsoft Rocketbox. <a href="./credits.txt" target="_blank" rel="noopener">Sources, changes and licences</a></small>
       <small class="rio-only">Scenery adapted from Copernicus, ESA WorldCover, Data.Rio, Google Open Buildings and Poly Haven. Visitors adapted from Microsoft Rocketbox. <a href="./rio/credits.txt" target="_blank" rel="noopener">Sources, changes and licences</a></small>
+      <small class="tromso-only">Terrain and city data adapted from <a href="https://www.kartverket.no/" target="_blank" rel="noopener">©Kartverket</a>. Scans and skies: Poly Haven. Visitors adapted from Microsoft Rocketbox. <a href="./tromso/credits.txt" target="_blank" rel="noopener">Sources, changes and licences</a> · <a href="./tromso/stops/credits.txt" target="_blank" rel="noopener">Stations and visitors</a></small>
     </dialog>
     <dialog id="photos" aria-labelledby="album-title">
       <div class="album-bar">
-        <h2 id="album-title"><span class="flag" aria-hidden="true"></span><span class="ny-mark" aria-hidden="true">NY</span><span class="rio-mark" aria-hidden="true"></span><span id="photo-title">First Lift</span><span>Photo album</span></h2>
+        <h2 id="album-title"><span class="flag" aria-hidden="true"></span><span class="ny-mark" aria-hidden="true">NY</span><span class="rio-mark" aria-hidden="true"></span><span class="no-mark" aria-hidden="true"></span><span id="photo-title">First Lift</span><span>Photo album</span></h2>
         <button id="previous" class="circle" aria-label="Previous photo"><svg><use href="#arrow"/></svg></button>
         <span id="count"></span>
         <button id="next" class="circle" aria-label="Next photo"><svg><use href="#arrow"/></svg></button>

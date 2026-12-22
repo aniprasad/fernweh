@@ -24,6 +24,7 @@ export const supports = {
   wengen: [firstSpan / run],
   nyc: river.slice(1, -1).map(([z]) => z / riverRun),
   rio: [],
+  tromso: [],
 }
 const heading = Math.atan2(support.x - station.x, support.z - station.z)
 const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
@@ -59,13 +60,11 @@ export function placeStation(group: THREE.Group, location: Station) {
 
 type Cabin = { car: THREE.Group, bogie: THREE.Group }
 
-function cableLine(sample: typeof track, heading: number, segments: number) {
-  return { sample, heading, segments, rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0)) }
+function cableLine(sample: typeof track, heading: number, segments: number, offset = trackOffset) {
+  return { sample, heading, segments, offset, rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0)) }
 }
 
-// IPP roof groups in metres east and south of 22.95 S, 43.16 W. Urca has
-// two separate terminals, with different floor levels and cable bearings.
-function span(from: THREE.Vector3, to: THREE.Vector3, sag: number) {
+function span(from: THREE.Vector3, to: THREE.Vector3, sag: number, offset = trackOffset) {
   const heading = Math.atan2(to.x - from.x, to.z - from.z)
   const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
   const run = Math.hypot(to.x - from.x, to.z - from.z)
@@ -74,18 +73,25 @@ function span(from: THREE.Vector3, to: THREE.Vector3, sag: number) {
     point.y -= 4 * fraction * (1 - fraction) * sag
     return Math.atan2(to.y - from.y - 4 * sag * (1 - 2 * fraction), run)
   }
-  const berth = (station: THREE.Vector3) => station.clone().addScaledVector(right, -trackOffset)
-  return { ...cableLine(sample, heading, 64), from, to, right, bottom: berth(from), top: berth(to) }
+  const berth = (station: THREE.Vector3) => station.clone().addScaledVector(right, -offset)
+  return { ...cableLine(sample, heading, 64, offset), from, to, right, bottom: berth(from), top: berth(to) }
 }
 
+// IPP roof groups in metres east and south of 22.95 S, 43.16 W. Urca has
+// two separate terminals, with different floor levels and cable bearings.
 export const rioLower = span(new THREE.Vector3(-721, 17, 639), new THREE.Vector3(-521, 220, 194), 13)
 export const rioUpper = span(new THREE.Vector3(-356, 216, 119), new THREE.Vector3(353, 393, -52), 27)
+
+// Kartverket N50 cable axis, extended into the two halls. East and south
+// of UTM 33N (654880, 7730620); sag and distance between cabins estimated.
+export const fjellheisen = span(new THREE.Vector3(-196.4, 50, -272.6), new THREE.Vector3(188.44, 421, 261.95), 14, 3.6)
 
 const lines = {
   wengen: cableLine(track, heading, 96),
   nyc: cableLine(riverTrack, 0, 320),
   rio: rioUpper,
   praia: rioLower,
+  tromso: fjellheisen,
 }
 
 // The other line stays docked while the passenger walks across Morro da Urca.
@@ -97,13 +103,11 @@ export function parkAtUrca({ car, bogie }: Cabin, upper: boolean) {
 }
 
 export function placeCar({ car, bogie }: Cabin, trip: Journey, passenger: boolean, sway: boolean) {
-  // The one-minute rides pass on the left; the upper line looks north
-  // through the right-hand window toward the bay.
-  const passengerLane = trip.quick && trip.route !== 'rio' ? 1 : -1
+  const passengerLane = trip.quick && (trip.route === 'wengen' || trip.route === 'nyc') ? 1 : -1
   const lane = passenger ? passengerLane : -passengerLane
   const fraction = passenger ? trip.fraction : trip.oppositeFraction
   const line = trip.route === 'rio' && !trip.upperLine ? rioLower : lines[trip.route]
-  const pitchOnTrack = line.sample(car.position, fraction, lane * trackOffset)
+  const pitchOnTrack = line.sample(car.position, fraction, lane * line.offset)
   const amplitude = sway ? trip.speed : 0
   const seconds = trip.seconds
   const roll = amplitude * (.0038 * Math.sin(seconds * 1.14 + lane) + .0017 * Math.sin(seconds * .54))
@@ -284,8 +288,8 @@ export function createLift(route: keyof typeof lines) {
   if (route === 'nyc') lift.add(tramTowers())
   if (route === 'wengen') lift.add(pylon())
   const steel = new THREE.MeshStandardMaterial({ color: 0x343835, roughness: .56, metalness: .55 })
-  const { sample, segments } = lines[route]
-  for (const lane of [-trackOffset, trackOffset]) {
+  const { sample, segments, offset: spacing } = lines[route]
+  for (const lane of [-spacing, spacing]) {
     for (const offset of [-cableSpacing, 0, cableSpacing]) {
       const points = Array.from({ length: segments + 1 }, (_, i) => {
         const point = new THREE.Vector3()

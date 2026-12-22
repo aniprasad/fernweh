@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { streetTrees } from '../src/cityTrees.ts'
 import { avenueCrossing, fareCustomer } from '../src/commuters.ts'
 import { Journey } from '../src/journey.ts'
-import { hangerHeight, placeCar, rioLower } from '../src/lift.ts'
+import { fjellheisen, hangerHeight, placeCar, rioLower } from '../src/lift.ts'
 import { clearOfRoad, onPraiaRoad, ring } from '../src/praiaRoads.ts'
 import { rioBayFleet } from '../src/rioBayBoats.ts'
 import { buildCoastField } from '../src/rioBayCoast.ts'
@@ -15,6 +15,8 @@ import { rioSun } from '../src/rioLight.ts'
 import { rioVisitors } from '../src/rioVisitors.ts'
 import { ferryService } from '../src/riverLife.ts'
 import { printSize } from '../src/postcard.ts'
+import { parseRidge } from '../src/tromsoLand.ts'
+import { placeRiders, winterCast } from '../src/tromsoVisitors.ts'
 import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
 import { visitorCast } from '../src/visitors.ts'
@@ -409,6 +411,110 @@ test('the Rio turn holds when paused and yields to free look, walking, the camer
     trip.move(.04, 0, 0, false)
     assert.deepEqual(pose(trip), manual)
   }
+})
+
+test('both Fjellheisen cabins clear the winter slope along the full span', () => {
+  const bytes = readFileSync(new URL('../public/tromso/land/ridge.bin',import.meta.url))
+  const { height } = parseRidge(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+  const cabin = { car: new Group(), bogie: new Group() }
+  const trip = new Journey('round','tromso')
+  const point = new Vector3()
+  walk(trip)
+  trip.interact()
+  trip.advance(2.4)
+  for (let i = 0; i <= 480; i++) {
+    for (const passenger of [true,false]) {
+      placeCar(cabin,trip,passenger,true)
+      cabin.car.updateMatrixWorld()
+      for (const x of [-1.9,0,1.9]) {
+        for (const z of [-3,0,3]) {
+          point.set(x,-.25,z).applyMatrix4(cabin.car.matrixWorld)
+          assert.ok(point.y > height(point.x,point.z), `cabin meets slope at ${trip.seconds} s`)
+        }
+      }
+    }
+    trip.advance(.5)
+  }
+})
+
+test('Fjellheisen docks at both walkable floors and the full terrace leads back through the narrow aisle', () => {
+  const trip = new Journey('round','tromso',true)
+  const cabin = { car: new Group(), bogie: new Group() }
+  function dockedAt(berth) {
+    placeCar(cabin,trip,true,false)
+    assert.ok(cabin.car.position.distanceTo(berth) < .001)
+    assert.equal(trip.doors,1)
+  }
+  dockedAt(fjellheisen.bottom)
+  walk(trip)
+  trip.interact()
+  trip.advance(2.4 + 240 + 2.4 + .01)
+  dockedAt(fjellheisen.top)
+  assert.equal(trip.action,'Walk to terrace')
+  walk(trip)
+  assert.equal(trip.photoPlace,'Storsteinen · Tromsø')
+  assert.ok(trip.z < -7 && Math.cos(trip.yaw) > .9)
+  trip.yaw = 0
+  for (let i=0; i<180; i++) trip.move(.05,-1,1,false)
+  assert.equal(trip.x,-24.5)
+  assert.equal(trip.z,-7.55)
+  for (let i=0; i<180; i++) trip.move(.05,1,0,false)
+  assert.ok(trip.x <= -11.5 && trip.x > -12, 'slide along the rail but not into the station wall')
+  trip.advance(300)
+  assert.equal(trip.action,'Walk to cabin')
+  walk(trip)
+  assert.equal(trip.action,'Ride to Tromsdalen')
+  trip.interact()
+  trip.advance(245)
+  dockedAt(fjellheisen.bottom)
+  walk(trip)
+  assert.equal(trip.laps,1)
+  assert.equal(trip.photoPlace,'Tromsdalen')
+})
+
+test('the polar pass and photo clock line up in both modes and the guide yields to manual control', () => {
+  for (const aurora of [true,false]) {
+    const quick = new Journey('quick','tromso',aurora)
+    const full = new Journey('round','tromso',aurora)
+    walk(full)
+    full.interact()
+    full.advance(122.4)
+    quick.advance(30)
+    assert.equal(quick.fraction,full.fraction)
+    assert.equal(quick.fraction,quick.oppositeFraction)
+    assert.equal(quick.stationSeconds+2.4,full.stationSeconds)
+    const before = quick.yaw
+    quick.move(.05,0,0,true)
+    assert.equal(quick.yaw,before)
+    quick.move(.05,0,0,false)
+    assert.ok(Math.sin(quick.yaw) < -.95)
+    quick.look(.25,.06)
+    const manual = quick.yaw
+    quick.advance(18)
+    quick.move(.05,0,0,false)
+    assert.equal(quick.yaw,manual)
+    full.move(.05,0,0,false,true)
+    const still = full.yaw
+    full.advance(10)
+    full.move(.05,0,0,false)
+    assert.equal(full.yaw,still)
+  }
+})
+
+test('the opposite Fjellheisen photographer takes a picture as the cars pass and keeps the pose on pause', async () => {
+  const { place } = await castFor('wengen',winterCast)
+  const riders = placeRiders(place)
+  const hand = riders.group.children[0].getObjectByName('m_Bip01_R_Hand')
+  const camera = hand.children.find(o => o.isGroup)
+  function lens(seconds, x = -7) {
+    riders.update(seconds,new Vector3(x,1.62,0))
+    return camera.getWorldPosition(new Vector3())
+  }
+  const approaching = lens(-6), taking = lens(0)
+  assert.ok(approaching.y < 1 && taking.y > 1.45)
+  assert.ok(lens(0,-6).distanceTo(taking) < 1e-6)
+  assert.ok(lens(9).y < 1)
+  assert.ok(lens(-6).distanceTo(approaching) < 1e-6)
 })
 
 test('both lanes around the square exclude trees in the local garden and the Rio forest', () => {

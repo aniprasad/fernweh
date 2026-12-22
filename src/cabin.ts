@@ -618,6 +618,7 @@ interface PassingMaterials extends SharedMaterials, LiveryMaterials {
 let cachedSharedMats: SharedMaterials | null = null;
 const cachedLiveryMats = new Map<string, LiveryMaterials>();
 let cachedBogieTemplate: THREE.Group | null = null;
+let fjellheisenBogie: THREE.Group | null = null;
 
 function getSharedMaterials(): SharedMaterials {
   if (cachedSharedMats) return cachedSharedMats;
@@ -759,8 +760,25 @@ function getLiveryMaterials(carNumber: 1 | 2, route: Route): LiveryMaterials {
   return mats;
 }
 
+// Narrow vertical runoff and a fine crystalline fringe at the cold seals.
+// The centre stays clear even when looking through both cars.
+const rime = `
+  float frost(vec2 p, float edge) {
+    float h = max(0., min(p.y-.66, 2.35-p.y));
+    float streak = sin(p.x*148.+3.*sin(p.x*36.))*.53 + .47*sin(p.x*93.+.63*p.y);
+    vec2 cell = p*vec2(1220.,875.);
+    vec2 q = fract(floor(cell)*vec2(.1031,.0973));
+    q += dot(q,q.yx+33.33);
+    float crystals = fract((q.x+q.y)*q.x);
+    float fine = 1.-smoothstep(.52,2.8,length(fwidth(cell)));
+    float grain = mix(.5,crystals,fine);
+    float ice = 1.-smoothstep(.008,.088+.029*streak+.033*grain,min(h,.01+1.75*edge));
+    return (.19+.66*grain)*ice + .082*max(0.,streak)*(1.-smoothstep(.0,.47,h));
+  }
+`;
+
 // All panes look back into the same cabin, including the moving door leaves.
-function glazing(sun: THREE.Vector3, light: THREE.IUniform<number>) {
+function glazing(sun: THREE.Vector3, light: THREE.IUniform<number>, arctic: boolean) {
   const offset = new THREE.Vector2();
   const glare = { value: 1 };
   const pane = (leaf: -1 | 0 | 1 = 0) => new THREE.ShaderMaterial({
@@ -784,6 +802,7 @@ function glazing(sun: THREE.Vector3, light: THREE.IUniform<number>) {
         gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `
+      ${arctic ? rime : ''}
       uniform vec3 sunDir;
       uniform float light;
       uniform vec2 uDoor;
@@ -930,6 +949,11 @@ function glazing(sun: THREE.Vector3, light: THREE.IUniform<number>) {
         reflAlpha *= glare;
         vec3 finalCol = mix(refl, vec3(.045, .052, .058), edge);
         float finalAlpha = max(reflAlpha * (1. - .65 * edge), .30 * edge);
+        ${arctic ? `
+        float ice = frost(vec2(vLocal.x+vLocal.z,vLocal.y),dx);
+        finalCol = mix(finalCol,mix(vec3(.79,.85,.99),vec3(.38,.46,.55),light),ice);
+        finalAlpha = max(finalAlpha*.78,ice*(.14+.45*glare));
+        ` : ''}
         gl_FragColor = vec4(finalCol, clamp(finalAlpha, 0., .34));
       }`,
   });
@@ -1084,7 +1108,76 @@ function addNoseLamps(
   }
 }
 
-function addRoofCrownAndBalcony(
+// Fjellheisen's short, straight hanger sits on two transverse shoes. The
+// service steps end below the inclined carriage at either end of the line.
+function fjellheisenRoof(
+  red: GeometryBucket, frame: GeometryBucket, alloy: GeometryBucket,
+  hanger: GeometryBucket, steel: GeometryBucket, side: number,
+) {
+  for (const end of [-1, 1]) {
+    frame.addBox(3.2, .6, .006, 0, .316, end * (HALF_L + .001));
+    frame.addBox(3.2, .156, .018, 0, 2.5, end * HALF_L);
+    // Hopper sash and turn catches in the upper part of each fixed pane.
+    frame.addBox(3.1, .049, .088, 0, 2.115, end * 2.854);
+    alloy.addBox(3.07, .014, .018, 0, 2.102, end * 2.806);
+    frame.addBox(.048, .205, .08, 0, 2.226, end * 2.854);
+    for (const sign of [-1, 1]) {
+      red.addBox(.095, 2.50, .033, sign * 1.643, 1.29, end * 2.893);
+      frame.addBox(.46, .177, .019, sign * 1.115, .215, end * 2.908);
+      for (let j = -2; j <= 2; j++) {
+        steel.addBox(.395, .013, .024, sign * 1.115, .215 + j * .027, end * 2.92, -.26 * end);
+      }
+      frame.addBox(.027, .089, .037, sign * .084, 2.165, end * 2.794);
+      alloy.addCylinder(.012, .012, .026, 8, sign * .084, 2.149, end * 2.781, Math.PI / 2);
+      frame.addBox(.106, .026, .043, sign * .92, 2.15, end * 2.802);
+      alloy.addCylinder(.006, .006, .08, 8, sign * .92, 2.166, end * 2.797, 0, 0, Math.PI / 2);
+      frame.addCylinder(.021, .021, 2.31, 12, sign * 1.706, 1.195, end * 1.087);
+      for (const y of [.054, 2.34]) {
+        alloy.addCylinder(.03, .03, .05, 10, sign * 1.706, y, end * 1.087);
+        frame.addBox(.093, .047, .06, sign * 1.754, y, end * 1.087);
+      }
+      frame.addBox(.077, .046, 1.37, sign * 1.704, 2.67, end * 1.644);
+      alloy.addCylinder(.011, .011, .006, 8, sign * 1.483, 2.387, end * 2.799, Math.PI / 2);
+      frame.addCylinder(.004, .004, .007, 6, sign * 1.483, 2.387, end * 2.797, Math.PI / 2);
+    }
+    frame.addBox(.89, .023, .73, 0, 2.67, end * 1.97);
+    red.addBox(.85, .034, .69, 0, 2.695, end * 1.97);
+    frame.addBox(2.47, .046, .325, 0, 2.68, end * 1.12);
+    hanger.addBox(2.32, .135, .276, 0, 2.762, end * 1.12);
+    hanger.addBox(.265, 1.56, .174, 0, 3.345, end * .59, -end * .71);
+    steel.addCylinder(.094, .094, .425, 14, 0, 2.822, end * 1.12, 0, 0, Math.PI / 2);
+    for (const x of [-1.02, -.83, .83, 1.02]) {
+      alloy.addCylinder(.041, .041, .033, 6, x, 2.844, end * 1.12);
+    }
+  }
+  hanger.addBox(.264, 4.1, .35, 0, 4.875, 0);
+  hanger.addBox(.42, .39, .46, 0, 3.878, 0);
+  hanger.addBox(.53, .44, .59, 0, 2.95, 0);
+  hanger.addBox(.49, .471, .773, -side * .65, 2.911, 0);
+  frame.addBox(.428, .395, .016, -side * .65, 2.909, -.392);
+  steel.addBox(.398, .37, .017, -side * .65, 2.91, -.397);
+  for (const sign of [-1, 1]) {
+    frame.addCylinder(.035, .035, .214, 10, -side * .376, 2.864, sign * .134, 0, 0, Math.PI / 2);
+    frame.addCylinder(.044, .044, .124, 10, sign * .826, 2.879, 1.122);
+    alloy.addCylinder(.036, .036, .113, 10, sign * .826, 2.981, 1.122);
+    frame.addCylinder(.055, .055, .041, 14, sign * .826, 3.038, 1.122);
+  }
+  steel.addCylinder(.143, .143, .53, 18, 0, TRUNNION_Y, 0, 0, 0, Math.PI / 2);
+  for (const sign of [-1, 1]) {
+    alloy.addCylinder(.08, .08, .022, 12, sign * .27, TRUNNION_Y, 0, 0, 0, Math.PI / 2);
+    frame.addBox(.014, 2.52, .03, -side * .132, 5.37, sign * .133);
+    alloy.addCylinder(.012, .012, 2.48, 8, side * .28, 5.12, sign * .137);
+    for (const y of [3.77, 3.99]) {
+      steel.addCylinder(.03, .03, .456, 8, 0, y, sign * .13, 0, 0, Math.PI / 2);
+    }
+  }
+  for (let step = 0; step < 9; step++) {
+    const y = 4.114 + step * .28;
+    alloy.addBox(.179, .023, .304, side * .211, y, 0);
+  }
+}
+
+function finishRoof(
   root: THREE.Group,
   mats: SharedMaterials,
   scarletB: GeometryBucket,
@@ -1093,8 +1186,9 @@ function addRoofCrownAndBalcony(
   steelB: GeometryBucket,
   accentB: GeometryBucket,
   balconyGlassB: GeometryBucket,
+  hangerB: GeometryBucket,
   bowSign: 1 | -1,
-  city: boolean,
+  route: Route,
 ): void {
   // Hollow lower crown fascia clears the interior ceiling (y = 2.55); solid deck starts above y = 2.576.
   frameB.add(
@@ -1132,7 +1226,11 @@ function addRoofCrownAndBalcony(
     ),
   );
 
-  if (city) {
+  if (route === 'tromso') {
+    fjellheisenRoof(scarletB, frameB, stainlessB, hangerB, steelB, bowSign);
+    return;
+  }
+  if (route !== 'wengen') {
     // The city tram has an enclosed services roof, not the Swiss sun deck.
     frameB.addBox(3.38, .145, 5.34, 0, 2.71, 0);
     for (const side of [-1, 1]) {
@@ -1142,7 +1240,7 @@ function addRoofCrownAndBalcony(
       }
       stainlessB.addBox(.045, .055, 5.22, side * 1.62, 2.82, 0);
     }
-    return;
+    return buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, bowSign);
   }
 
   // Royal Ride open-air slatted rooftop deck
@@ -1238,6 +1336,7 @@ function addRoofCrownAndBalcony(
   accentB.addCylinder(0.036, 0.042, 0.072, 10, -bowSign * 1.28, ROOF_DECK_Y + 0.67, 2.15);
   steelB.addCylinder(0.005, 0.008, 0.88, 6, bowSign * 1.32, ROOF_DECK_Y + 0.46, 2.18);
   steelB.addCylinder(0.005, 0.008, 0.72, 6, bowSign * 1.18, ROOF_DECK_Y + 0.38, 2.24);
+  buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, bowSign);
 }
 
 // ── MOVING BI-PARTING DOOR LEAF FOR PLAYER SIDE (-X) ──
@@ -1349,8 +1448,9 @@ function buildMovingDoorLeaf(
 // ── PLAYER CABIN #1 (Unified Close-Up Interior + Hero Parked Exterior + Animated -X Doors) ──
 function buildPassengerCabin(mats: PassengerMaterials, route: Route, light: THREE.IUniform<number>, sun: THREE.Vector3) {
   const root = new THREE.Group();
-  root.name = route === 'rio' ? 'UrcaPassenger' : route === 'nyc' ? 'EastRiverPassenger' : 'WengenCabinPassenger';
-  const glass = glazing(sun, light);
+  root.name = route === 'tromso' ? 'Fjellheisen · 01'
+    : route === 'rio' ? 'UrcaPassenger' : route === 'nyc' ? 'EastRiverPassenger' : 'WengenCabinPassenger';
+  const glass = glazing(sun, light, route === 'tromso');
 
   const frameB = new GeometryBucket();
   const dadoB = new GeometryBucket();
@@ -1841,10 +1941,9 @@ function buildPassengerCabin(mats: PassengerMaterials, route: Route, light: THRE
   const noseLiveryMesh = noseLiveryB.buildMesh(mats.noseLivery, 'ExteriorNoseLivery', false, false, 1);
   if (noseLiveryMesh) root.add(noseLiveryMesh);
 
-  // 11. Shared Roof Crown, Royal Ride Rooftop Balcony, Mirrored Swan-Neck Hanger (+X bow) & Bogie
-  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, 1, route !== 'wengen');
-  buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, 1);
-  const bogie = getBogieInstance(mats);
+  // 11. Roof, hanger and bogie
+  finishRoof(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, hangerB, 1, route);
+  const bogie = getBogieInstance(mats, route);
   root.add(bogie);
 
   // 12. Moving -X Bi-Parting Plug-Sliding Doors
@@ -1894,9 +1993,9 @@ function buildPassengerCabin(mats: PassengerMaterials, route: Route, light: THRE
 }
 
 // ── PASSING HERO CABIN #2 (Seen From Outside) ──
-function buildPassingCabin(mats: PassingMaterials, city: boolean) {
+function buildPassingCabin(mats: PassingMaterials, route: Route) {
   const root = new THREE.Group();
-  root.name = city ? 'EastRiverExterior' : 'WengenCabinExterior';
+  root.name = route === 'tromso' ? 'Fjellheisen · 02' : route === 'nyc' ? 'EastRiverExterior' : 'WengenCabinExterior';
 
   const scarletB = new GeometryBucket();
   const frameB = new GeometryBucket();
@@ -1968,6 +2067,24 @@ function buildPassingCabin(mats: PassingMaterials, city: boolean) {
     ledB.addBox(0.08, 0.016, 4.4, sx * 1.04, CEILING_Y - 0.032, 0);
   }
   addHorizontalRoundedTubeLoop(stainlessB, IN_W - 0.14, IN_L - 0.14, 0.095, HANDRAIL_Y, 0.018, 8, 6, false);
+  if (route === 'tromso') {
+    for (const sx of [-1, 1]) {
+      frameB.addBox(.042,.075,5.16,sx*1.903,2.436,0);
+      stainlessB.addBox(.025,.023,5.11,sx*1.921,2.43,0);
+      for (const sz of [-1, 1]) {
+        const x = sx*1.917;
+        stainlessB.addBox(.026,.031,1.47,x,.653,sz*1.737);
+        rubberB.addBox(.041,.053,1.472,x,.688,sz*1.737);
+        frameB.addBox(.033,.089,.172,x,.56,sz*.70);
+        accentB.addBox(.036,.035,.11,x,.56,sz*.70);
+        frameB.addBox(.041,.152,.13,x,2.175,sz*.811);
+        stainlessB.addBox(.024,.089,.086,sx*1.941,2.173,sz*.81);
+        for (const z of [.34,1.11,1.66,2.34]) {
+          stainlessB.addCylinder(.009,.009,.024,8,sx*1.906,.084,sz*z,0,0,Math.PI/2);
+        }
+      }
+    }
+  }
 
   // Wraparound dark glazing
   const extWinH = GLASS_TOP_Y - GLASS_BOT_Y + 0.04;
@@ -2000,11 +2117,8 @@ function buildPassingCabin(mats: PassingMaterials, city: boolean) {
   const noseLiveryMesh = noseLiveryB.buildMesh(mats.noseLivery, 'ExteriorNoseLivery', false, false, 1);
   if (noseLiveryMesh) root.add(noseLiveryMesh);
 
-  // Shared roof crown, Royal Ride balcony, swan-neck hanger (-X bow) & cached bogie
-  addRoofCrownAndBalcony(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, -1, city);
-  buildArticulatedHanger(hangerB, steelB, scarletB, stainlessB, frameB, -1);
-
-  const bogie = getBogieInstance(mats);
+  finishRoof(root, mats, scarletB, frameB, stainlessB, steelB, accentB, balconyGlassB, hangerB, -1, route);
+  const bogie = getBogieInstance(mats, route);
   root.add(bogie);
 
   const meshes: Array<THREE.Mesh | null> = [
@@ -2433,7 +2547,12 @@ function buildBogie(mats: SharedMaterials): THREE.Group {
   return bogieGroup;
 }
 
-function getBogieInstance(mats: SharedMaterials): THREE.Group {
+function getBogieInstance(mats: SharedMaterials, route?: Route): THREE.Group {
+  if (route === 'tromso') {
+    fjellheisenBogie ??= buildBogie(mats);
+    fjellheisenBogie.name = 'Fjellheisen · Løpeverk';
+    return fjellheisenBogie.clone(true);
+  }
   if (!cachedBogieTemplate) {
     cachedBogieTemplate = buildBogie(mats);
   }
@@ -2476,10 +2595,42 @@ function tramFinish(mats: PassengerMaterials | PassingMaterials, rio: boolean) {
   };
 }
 
+function fjellheisenFinish(mats: PassengerMaterials | PassingMaterials) {
+  mats.scarletHull.color.setHex(0xed2031);
+  mats.anthraciteFrame = mats.anthraciteFrame.clone();
+  mats.anthraciteFrame.color.setHex(0x161b21);
+  mats.anthraciteFrame.metalness = .29;
+  mats.hangerSteel = mats.hangerSteel.clone();
+  mats.hangerSteel.color.setHex(0xcbd1d6);
+  mats.hangerSteel.metalness = .32;
+  if ('dadoComposite' in mats) mats.dadoComposite.color.setHex(0x535459);
+  if ('exteriorDarkGlass' in mats) {
+    const glass = mats.exteriorDarkGlass;
+    glass.roughness = .13;
+    glass.envMapIntensity = 2.8;
+    glass.onBeforeCompile = shader => {
+      const varying = 'varying vec3 panel;\nvarying vec2 seam;\n';
+      shader.vertexShader = varying + shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        panel = position;
+        seam = uv;
+      `);
+      shader.fragmentShader = varying + rime + shader.fragmentShader.replace('#include <opaque_fragment>', `
+        float ice = frost(vec2(panel.x+panel.z, panel.y), 1.58*min(seam.x,1.-seam.x));
+        float slant = pow(1.-abs(dot(normal,normalize(vViewPosition))),2.);
+        outgoingLight += vec3(.22,.26,.33)*ice;
+        diffuseColor.a = clamp(diffuseColor.a-.088+.42*ice+.27*slant,.26,.89);
+        #include <opaque_fragment>
+      `);
+    };
+  }
+}
+
 export function createPassengerCar(route: Route, light: THREE.IUniform<number>, sun: THREE.Vector3) {
   const materials = getPassengerMaterials(route);
   const lighting = route === 'wengen' ? undefined : tramFinish(materials, route === 'rio');
   if (route === 'rio') materials.scarletHull.color.setHex(0xfff7e1);
+  if (route === 'tromso') fjellheisenFinish(materials);
   const cabin = buildPassengerCabin(materials, route, light, sun);
   if (lighting) cabin.car.add(lighting.lamp);
   return { ...cabin, lighting };
@@ -2488,7 +2639,8 @@ export function createPassengerCar(route: Route, light: THREE.IUniform<number>, 
 export function createPassingCar(route: Route) {
   const materials = getPassingMaterials(route);
   const lighting = route === 'wengen' ? undefined : tramFinish(materials, route === 'rio');
-  const cabin = route === 'rio' ? buildBondinho(materials) : buildPassingCabin(materials, route === 'nyc');
+  if (route === 'tromso') fjellheisenFinish(materials);
+  const cabin = route === 'rio' ? buildBondinho(materials) : buildPassingCabin(materials, route);
   if (lighting) cabin.car.add(lighting.lamp);
   return { ...cabin, lighting };
 }

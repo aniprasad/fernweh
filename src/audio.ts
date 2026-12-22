@@ -323,7 +323,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   const fountainPour = addBand(ctx, swishSource, fountainTone, "bandpass", 720, 1.55, 0.28);
   addBand(ctx, swishSource, fountainTone, "lowpass", 310, 0.85, 0.16);
 
-  // Spatial Männlichen summit ridge wind responsive to shelter & listener heading.
+  // Ridge wind responds to shelter and listener heading.
   const summitPanner = ctx.createStereoPanner();
   summitPanner.connect(ambienceGate);
   const summitWind = addBand(ctx, swishSource, summitPanner, "bandpass", 460, 0.85, 0);
@@ -420,12 +420,13 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const city = trip.route === 'nyc';
       const alps = trip.route === 'wengen';
       const rio = trip.route === 'rio';
+      const arctic = trip.route === 'tromso';
       const praia = rio && !trip.upperLine ? 1 - smoothstep(.02, .6, progress) : 0;
-      const atSummit = alps && trip.phase === 'station' && progress > .5;
+      const atSummit = (alps || arctic) && trip.phase === 'station' && progress > .5;
       const rx = -trip.x;
       const hallLeak = atSummit ? smoothstep(2.4, 8.2, rx) : 0;
       const breezeway = atSummit ? smoothstep(7.6, 11.4, rx) : 0;
-      const deckOpen = atSummit ? smoothstep(13.0, 26.5, rx) : 0;
+      const deckOpen = atSummit ? (arctic ? smoothstep(11.5, 16, rx) : smoothstep(13.0, 26.5, rx)) : 0;
       const edgeExpose = atSummit
         ? smoothstep(28.0, 35.5, rx) * .12 + smoothstep(1.5, 5.0, -trip.z) * .08 * deckOpen
         : 0;
@@ -451,10 +452,11 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const speed = trip.speed;
       motion.gain.setTargetAtTime(Math.sqrt(speed), now, .1);
 
-      if (alps && progress > .5) {
+      if ((alps || arctic) && progress > .5) {
         const windRight = WIND_FROM_X * rightX + WIND_FROM_Z * rightZ;
         const windFace = WIND_FROM_X * fwdX + WIND_FROM_Z * fwdZ;
-        const gust = .84 + .18 * Math.sin(.53 * t + .6) + .11 * Math.sin(1.17 * t + 2.4) + .06 * Math.sin(2.09 * t + 4.1);
+        const gust = .84 + .18 * Math.sin(.53 * t + .6) + .11 * Math.sin(1.17 * t + 2.4) + .06 * Math.sin(2.09 * t + 4.1)
+          + (arctic ? .32 * Math.sin(.176*t + .6) ** 4 : 0);
         outdoor.filter.frequency.setTargetAtTime(
           clamp(380 + summitExposure * 920 + Math.max(0, windFace) * 190 * summitExposure + (gust - .84) * 420, 260, ceiling),
           now, .2,
@@ -491,6 +493,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const pier = city && progress > .95 ? outside * smoothstep(38, 101, -trip.z) : 0;
       const street = Math.max(outside, opening);
       const road = city ? (.65 + .35 * street) * (1 - .68 * smoothstep(.30, .83, progress)) * (1-.43*pier)
+        : arctic ? (.12 + .29 * street) * (1 - smoothstep(.01, .31, progress))
         : praia * (.38 + .26 * street);
       const pass = (.5 + .5 * Math.sin(t * .82 + Math.sin(t * .67) * 2)) ** 4;
       traffic.pan.setTargetAtTime(clamp(-.54 * rightX + .21 * rightZ * Math.sin(t * .67), -.8, .8), now, .15);
@@ -712,7 +715,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       settle.onended = () => bus.disconnect();
     },
 
-    triggerFootstep(now: number, index: number, decking: boolean): void {
+    triggerFootstep(now: number, index: number, decking: boolean, snow: boolean): void {
       const t0 = now + 0.004;
       const isRight = (index & 1) === 1;
       const jitter = fxRand();
@@ -721,6 +724,14 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       panner.pan.value = (isRight ? 0.08 : -0.08) + (jitter - 0.5) * 0.03;
       panner.connect(walkBus);
 
+      // The heel breaks the packed crust before the toe scuffs through it.
+      if (snow) {
+        for (const [delay, freq, peak] of [[0, 420, .12], [.023, 2150, .042], [.075, 1130, .065]]) {
+          playBurst(ctx, transientBuffer, panner, t0 + delay, fxRand() * .06, {
+            freq: freq * intensity, q: 1.1, attack: .019, peak, decay: .124, duration: .14,
+          });
+        }
+      }
       playBurst(ctx, transientBuffer, panner, t0, fxRand() * 0.14, {
         freq: (isRight ? 830 : 750) + (jitter - 0.5) * 140, q: 1.55,
         attack: 0.009, peak: 0.058 * intensity, decay: 0.058, duration: 0.064,
@@ -728,7 +739,7 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       const pitch = (isRight ? 114 : 106) + (jitter - 0.5) * 10 + (decking ? 62 : 0);
       const thud = playTap(ctx, panner, t0, {
         type: "sine", f0: pitch, f1: pitch * 0.52, glide: 0.048,
-        attack: 0.006, peak: 0.048 * intensity, decay: 0.066, stop: 0.072,
+        attack: 0.006, peak: (snow ? .023 : .048) * intensity, decay: 0.066, stop: snow ? .22 : .072,
       });
       thud.onended = () => panner.disconnect();
     },
@@ -911,11 +922,12 @@ export class RideAudio {
       if (now >= this.nextStepTime && trip.distanceWalked >= this.nextStepDistance) {
         const wood = (trip.origin === 'Männlichen' && trip.x < -9) ||
           (trip.origin === 'Pão de Açúcar' && trip.x < -11) || (trip.origin === 'Morro da Urca' && trip.x < -12);
-        this.graph.triggerFootstep(now, this.stepIndex, wood);
+        const snow = trip.route === 'tromso' && trip.x < -11.5;
+        this.graph.triggerFootstep(now, this.stepIndex, wood, snow);
         this.lastStepTime = now;
         this.stepIndex += 1;
         // The slow move between Rio's windows covers only a few strides.
-        this.nextStepDistance = trip.route === 'rio' ? trip.distanceWalked + .56 : 0;
+        this.nextStepDistance = trip.route === 'rio' || trip.route === 'tromso' ? trip.distanceWalked + .56 : 0;
         this.nextStepTime = now + 0.51 + (this.fxRand() - 0.5) * 0.06;
       }
     } else {

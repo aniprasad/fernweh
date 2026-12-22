@@ -5,8 +5,11 @@ A first-person travel experience for desktop browsers. Choose a place on the tit
 - **01 — First Lift · Swiss Alps.** Climb from Wengen to the Männlichen panorama deck in the Bernese Oberland on a summer morning. Five minutes each way.
 - **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace. Three minutes each way.
 - **03 — Sugarloaf · Rio de Janeiro.** Climb from Praia Vermelha to Pão de Açúcar in daylight or at sunset. Each crossing takes two minutes. Walk across Morro da Urca to change cars on the way up and back.
+- **04 — Polar Night · Tromsø.** Take Fjellheisen from Tromsdalen to Storsteinen above the Arctic fjords. Four minutes each way, with a walk out onto the old viewing terrace.
 
-**Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. The cabins wait for you. In Switzerland and New York, **Quick Ride** is a one-minute stretch in midair. The other cabin passes at the halfway point in both modes.
+**Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. The cabins wait for you. In Switzerland, New York and Tromsø, **Quick Ride** is a one-minute stretch in midair. The other cabin passes at the halfway point in both modes.
+
+In **Tromsø**, choose **Polar dusk** (14:05, `?route=tromso`) for the fading light over the mountains, or **Aurora** (18:40, `?route=tromso&time=aurora`) for the northern lights. On the guided ride you'll turn to the side window for the passing car. Looking around, walking or raising the camera gives you control immediately. At Storsteinen, press **E** to walk past the café to the terrace. Look for the ship passing under Tromsøbrua, or turn back to the station wall for a map of the landmarks. Stay as long as you like, then press **E** to return to the car.
 
 In **Rio** (`?route=rio`), watch the palms and the traffic around Praça General Tibúrcio fall away beneath the first car. At Morro da Urca, press **E** to walk past the historic cabin on display to the ocean terrace. Press **E** again to reach the upper cabin, then depart for Pão de Açúcar. Walk up to the 396 m lookout for the view back across the bay. On the return, change to the lower cabin at Urca. You can interrupt either walk with **E** or **WASD**, explore, and pick up the route again. A full round trip with guided walks takes about 14 minutes, plus any time you spend at the stops.
 
@@ -30,7 +33,7 @@ At the Männlichen lookout, select **Telescope** or press **T** to walk to the i
 
 Use a desktop browser with **WebGL 2 and hardware acceleration** enabled. Even on a hosted site, Three.js renders each frame on your device. A dedicated graphics card isn't required, but without hardware acceleration the ride may stutter or fail to start.
 
-On slower devices, East River and Sugarloaf can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment.
+On slower devices, East River, Sugarloaf and Polar Night can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment.
 
 **Before publishing:** Check the Manhattan departure, Queensboro Bridge approach, Praia Vermelha and the Urca transfer on a laptop with integrated graphics. A steady 30 FPS is the target, not a verified minimum.
 
@@ -45,7 +48,9 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-Only the selected route loads. On a cold cache, **First Lift** loads about 20.5 MB of scenery and **East River** about 9.3 MB, including shared textures but excluding code and fonts. **Start journey** adds about 9.1 MB in Switzerland (stations, nearby plants, imagery and visitors) or 4.3 MB in New York (commuters). **Sugarloaf** loads about 14.4 MB of scenery, then about 7.2 MB for full-journey surfaces, gardens and visitors. Quick previews use lighter passengers, not the full visitor packs. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+Only the selected route loads. On a cold cache, **First Lift** loads about 20.5 MB of scenery and **East River** about 9.3 MB, including shared textures but excluding code and fonts. **Start journey** adds about 9.1 MB in Switzerland (stations, nearby plants, imagery and visitors) or 4.3 MB in New York (commuters). **Sugarloaf** loads about 14.4 MB of scenery, then about 7.2 MB for full-journey surfaces, gardens and visitors. **Polar Night** loads about 8.2 MB, then another 5.2 MB for the stations and visitors.
+
+Quick previews use lighter passengers, not the full visitor packs. All four places share materials, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
@@ -70,7 +75,7 @@ Open the thumbnail to see your album. Pick any frame in the filmstrip or use the
 
 ## Scenery and credits
 
-Keep the [Swiss and New York sources and licences](public/credits.txt) and [Rio notices](public/rio/credits.txt) with the scenery. Each route links to its notices under **Controls → Sources, changes and licences**. Full journeys use separate casts of adapted [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) adult models, textures and motion clips. Each model pack embeds the MIT licence. Visitors, gestures and props are fictional.
+Keep the [Swiss and New York sources and licences](public/credits.txt), [Rio notices](public/rio/credits.txt) and [Tromsø notices](public/tromso/credits.txt) with the scenery. Each route links to its notices under **Controls → Sources, changes and licences**. Full journeys use adapted [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) adult models, textures and motion clips. Each model pack embeds the MIT licence. Visitors, gestures and props are fictional.
 
 ### Swiss Alps
 
@@ -96,13 +101,19 @@ Keep the [Rio data credits, licences and liability notices](public/rio/credits.t
 
 The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings. Moving wind patches, wakes and shore breaks use the ride clock. Scans from [Poly Haven](https://polyhaven.com/license) supply the street, grass, bark, leaves, rock and beach detail. The one-metre canopy shade, nearby roofs, gardens, boats and café are interpretations, not records of what was there on a particular day.
 
+### Tromsø
+
+The [Fjellheisen](https://www.fjellheisen.no/) crossing follows the surveyed cable axis to Storsteinen, 421 m above sea level. The walkable terrace interprets the **pre-renovation** lookout; it is not an indication of present access. See the [operator's construction notice](https://www.fjellheisen.no/viktig-informasjon). Stations, cabin spacing, cable sag, snow, inhabitants and harbour traffic are interpretations. The dusk fades on a compressed winter arc; the station clock, lift and footsteps run in real time. Aurora is an alternative scene, not a forecast.
+
+**[©Kartverket](https://www.kartverket.no/)** — Norwegian Mapping Authority, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Processed elevation and surface grids, N50 Kartdata and Matrikkelen building points. Coordinates are metres east and south of ETRS89 / UTM zone 33N (654880 E, 7730620 N). Keep the credit with images and recordings too. No aerial photography, live vessel feed or map service is used in the game.
+
 ### Shared materials
 
 **Poly Haven** ([CC0](https://polyhaven.com/license)) — [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest; [Marble Cliff 04](https://polyhaven.com/a/marble_cliff_04) by Amal Kumar; [Cliff Side](https://polyhaven.com/a/cliff_side) by James Ray Cock, Jenelle van Heerden and Dario Barresi; [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock), [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Brown Planks 03](https://polyhaven.com/a/brown_planks_03) by Rob Tuytel; [Oak Wood Planks](https://polyhaven.com/a/oak_wood_planks) by Dimitrios Savva; [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) by Charlotte Baglioni; [Concrete Wall 007](https://polyhaven.com/a/concrete_wall_007) by Charlotte Baglioni, Dario Barresi and Rico Cilliers. Three.js and Inter license notices are included in `dist\third-party-licenses.txt`.
 
 ### Optional scenery rebuild
 
-The ready-to-use files are in `public\wengen`, `public\new-york` and `public\rio`; no Python tools or geodata downloads are needed to play, build, or host the site. To regenerate the Swiss scenery use Python 3.10+ with NumPy, SciPy, Requests, and Pillow (TIFF and WebP support), then run `python -m tools.bake` from the project root. It downloads and caches source data under `.cache`, simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE and can change over time.
+The ready-to-use files are in `public\wengen`, `public\new-york`, `public\rio` and `public\tromso`; no Python tools or geodata downloads are needed to play, build, or host the site. To regenerate the Swiss scenery use Python 3.10+ with NumPy, SciPy, Requests, and Pillow (TIFF and WebP support), then run `python -m tools.bake` from the project root. It downloads and caches source data under `.cache`, simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE and can change over time.
 
 `terrain.bin` uses a 32-bit vertex count, signed 16-bit horizontal offsets, unsigned 16-bit decimetre elevations and 32-bit triangle indices. Rebuild the terrain and dependent assets together. `tools\daylight.py` calculates sunlight and terrain occlusion offline. After baking the terrain, run `python -m tools.alpine_detail` to pack the CC0 rock, turf, twig and flower scans, canopy shade and cloud field. The two halves of `trails.png` encode the village and ridge path edges, aerial roof corrections and local shadows. `spruces.bin` and `verge.bin` place the nearby plants. The scenery clock follows the ride, including pause and reduced-motion settings.
 
@@ -121,3 +132,9 @@ Run `python -m tools.rio_visitors wengen`, `python -m tools.rio_visitors new-yor
 `python -m tools.rio_city` rebuilds the street map and `public\rio\blocks.bin` from IPP and Open Buildings point tiles `0099` and `009b` (about 145 MB for the two tiles on first run). Each record stores two signed 16-bit offsets in metres followed by four bytes for width and depth in half metres, orientation in 1/256 of a half turn, and height in metres. The bay uses generated wave and wind textures, a reflection map derived from the shared Poly Haven sky, and the local terrain to position boats and shade the water.
 
 After changing Rio terrain, streets or buildings, run `python -m tools.rio_lighting`. This offline pass derives `horizon.webp` (western horizon slope, warm light spill and contact shading, on the street grid) and `lamps.bin` (signed 16-bit east and south offsets in metres). It uses only the shipped data.
+
+For Tromsø, run `python -m tools.tromso_land` and `python -m tools.tromso_sky` from the project root. The bakes cache Kartverket surveys and Poly Haven scans under `.cache\north`. `ridge.bin` stores quantized heights and a triangle subdivision tree: the buildings, trees and cabin-clearance tests sample the same surface drawn by the game. The closest grid uses 1 m samples; the outermost uses 30 m. Additional 10 m samples capture gullies on the western and northern ridges. The sky bake produces a midspan reflection probe, twilight and star maps and a three-channel field of folded auroral emissions. Keep the shared Swiss and Rio rock textures and the Rio wind and wave textures with the local assets.
+
+`python -m tools.tromso_city` fits roof forms to registered building points, surface heights, larger outlines and street bearings. It also generates the room atlas and road, bridge and quay paths. The two cathedrals, Polaria, bridge structure, boats and traffic are modelled locally. Update the steamer's course if the clearance span in `tromsoCityRoads.ts` changes.
+
+`python -m tools.tromso_stops` rebuilds the walking surfaces, station approach and island map. It also uses Node, the project's installed dependencies and the shipped Wengen cast to build simplified preview passengers. The full journey loads those original meshes and adds winter clothing. Retain the [station and visitor notices](public/tromso/stops/credits.txt).

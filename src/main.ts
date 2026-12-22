@@ -25,7 +25,7 @@ const timeline = document.querySelector<HTMLElement>('.timeline')!
 const hint = get('hint')
 const action = get<HTMLButtonElement>('action')
 const actionName = action.querySelector('span')!
-const destinations = ['wengen', 'nyc', 'rio'] as const
+const destinations = ['wengen', 'nyc', 'rio', 'tromso'] as const
 const telescope = get<HTMLButtonElement>('telescope')
 const riverWalk = get<HTMLButtonElement>('river-walk')
 const summit = get('summit-pin')
@@ -44,7 +44,8 @@ let muted = false
 let selected = 0
 let messageTimer = 0
 let viewChanged = false
-const evenings = { nyc: false, rio: false }
+const evenings = { nyc: false, rio: false, tromso: false }
+const lateDeparture = { nyc: 'blue-hour', rio: 'sunset', tromso: 'aurora' } as const
 
 function riding() {
   return body.dataset.state === 'riding'
@@ -380,7 +381,7 @@ function bindControls() {
       }
     }
   }
-  for (const id of ['daylight', 'blue-hour', 'sunset']) {
+  for (const id of ['daylight', ...Object.values(lateDeparture)]) {
     get(id).onclick = () => {
       if (body.dataset.state !== 'ready' || ride.route === 'wengen') return
       const evening = id !== 'daylight'
@@ -525,24 +526,26 @@ function bindControls() {
 
 function showDeparture() {
   const evening = ride.route !== 'wengen' && evenings[ride.route]
-  const slot = ride.route === 'rio' ? 'sunset' : 'blue-hour'
+  const slot = ride.route === 'wengen' ? undefined : lateDeparture[ride.route]
+  const arctic = ride.route === 'tromso'
   ride.cover(evening)
+  get('early-label').textContent = arctic ? 'Polar dusk' : 'Daylight'
+  get('daylight').querySelector('use')!.setAttribute('href', arctic ? '#twilight' : '#sun')
   get('daylight').setAttribute('aria-pressed', String(!evening))
-  get('blue-hour').setAttribute('aria-pressed', String(ride.trip.blueHour))
-  get('sunset').setAttribute('aria-pressed', String(ride.trip.sunset))
+  for (const id of Object.values(lateDeparture)) get(id).setAttribute('aria-pressed', String(evening && id === slot))
   const line = ride.trip.line
-  if ('eveningStart' in line) {
+  if (slot && 'eveningStart' in line) {
     get('departures').setAttribute('aria-label', `${line.region} departure time`)
     const title = (seconds: number) => `Depart at ${new Date(seconds * 1000).toISOString().slice(11, 16)}`
     get('daylight').title = title(line.start)
     get(slot).title = title(line.eveningStart)
   }
-  const time = ride.trip.sunset ? ' at sunset' : ride.trip.blueHour ? ' at blue hour' : ''
+  const time = ride.trip.aurora ? ' · Aurora' : ride.trip.sunset ? ' at sunset' : ride.trip.blueHour ? ' at blue hour' : ''
   document.title = `Fernweh — ${line.title}${time}, ${line.from} to ${line.to}`
   const url = new URL(location.href)
   if (ride.route !== 'wengen') url.searchParams.set('route', ride.route)
   else url.searchParams.delete('route')
-  if (evening) url.searchParams.set('time', slot)
+  if (evening && slot) url.searchParams.set('time', slot)
   else url.searchParams.delete('time')
   history.replaceState(null, '', url)
 }
@@ -606,8 +609,7 @@ async function init() {
   bindControls()
   const query = new URLSearchParams(location.search)
   const route = destinations.find(id => id === query.get('route')) ?? 'wengen'
-  evenings.nyc = route === 'nyc' && query.get('time') === 'blue-hour'
-  evenings.rio = route === 'rio' && query.get('time') === 'sunset'
+  if (route !== 'wengen') evenings[route] = query.get('time') === lateDeparture[route]
   await loadRoute(route)
 }
 

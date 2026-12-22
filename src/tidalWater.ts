@@ -329,6 +329,39 @@ export function waterMirror(scene: THREE.Scene, width: number, height: number) {
   }
 }
 
+// The waves and vessel glints remain live. For a distant, stationary
+// shoreline the mirror's extra margin lets us reuse the previous view.
+export function shorelineReflection(mirror: ReturnType<typeof waterMirror>, brightness: () => number) {
+  const last = new THREE.Vector3(), forward = new THREE.Vector3(), current = new THREE.Vector3()
+  let lastLight = -1, fov = 0, aspect = 0
+  return {
+    reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      const position = current.setFromMatrixPosition(camera.matrixWorld)
+      const moved = last.distanceToSquared(position) > 1.5
+      current.setFromMatrixColumn(camera.matrixWorld,2)
+      const level = brightness()
+      if (!moved && forward.dot(current) > .9994 && Math.abs(lastLight-level) < .002 &&
+          fov === camera.getEffectiveFOV() && aspect === camera.aspect) return
+      const alpha = renderer.getClearAlpha()
+      try {
+        renderer.setClearAlpha(0)
+        mirror.reflect(renderer,camera)
+      } finally {
+        renderer.setClearAlpha(alpha)
+      }
+      last.setFromMatrixPosition(camera.matrixWorld)
+      forward.copy(current)
+      lastLight = level
+      fov = camera.getEffectiveFOV()
+      aspect = camera.aspect
+    },
+    dispose() {
+      lastLight = -1
+      mirror.dispose()
+    },
+  }
+}
+
 export function tidalWater(scene: THREE.Scene, sky: string, time: THREE.IUniform<number>, wakes: {course: THREE.Vector4, scale: number}[],
   ripples: THREE.Texture, streaks: THREE.Texture, banks: ArrayBuffer, shadowHeights: THREE.Texture, car: THREE.Vector3, other: THREE.Vector3,
   blueHour: THREE.IUniform<boolean>) {

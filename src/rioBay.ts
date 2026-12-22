@@ -3,7 +3,7 @@ import { sceneryFiles } from './assets'
 import { MAX_WAKES, RIO_SWELL, rioBayFleet } from './rioBayBoats'
 import { buildCoastField, type CoastField } from './rioBayCoast'
 import { rioHazeGlsl, type RioLight } from './rioLight'
-import { waterMirror } from './tidalWater'
+import { shorelineReflection, waterMirror } from './tidalWater'
 
 const RIO_ATMOSPHERE = `
   ${rioHazeGlsl}
@@ -567,35 +567,8 @@ export async function rioBay(
   envMap.colorSpace = THREE.SRGBColorSpace
   scene.environment = envMap
   scene.add(skyDome, water, fleet.group)
-  const last = new THREE.Vector3(), forward = new THREE.Vector3(), current = new THREE.Vector3()
-  let lastLight = -1, fov = 0, aspect = 0
   return {
-    reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
-      const position = current.setFromMatrixPosition(camera.matrixWorld)
-      const moved = last.distanceToSquared(position) > 1.5
-      current.setFromMatrixColumn(camera.matrixWorld,2)
-      const brightness = light.gold.value + light.dusk.value + light.night.value
-      // The waves and vessel glints remain live. The reflected geography
-      // is static and the mirrored camera covers a margin around the frame.
-      if (!moved && forward.dot(current) > .9994 && Math.abs(lastLight-brightness) < .002 &&
-          fov === camera.getEffectiveFOV() && aspect === camera.aspect) return
-      const alpha = renderer.getClearAlpha()
-      try {
-        renderer.setClearAlpha(0)
-        mirror.reflect(renderer,camera)
-      } finally {
-        renderer.setClearAlpha(alpha)
-      }
-      last.setFromMatrixPosition(camera.matrixWorld)
-      forward.copy(current)
-      lastLight = brightness
-      fov = camera.getEffectiveFOV()
-      aspect = camera.aspect
-    },
-    dispose() {
-      lastLight = -1
-      mirror.dispose()
-    },
+    ...shorelineReflection(mirror, () => light.gold.value + light.dusk.value + light.night.value),
     update() {
       fleet.update(time.value)
     },

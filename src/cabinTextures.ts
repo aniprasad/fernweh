@@ -453,6 +453,7 @@ function buildRoutePlaqueTexture(): THREE.CanvasTexture {
 function buildIntercomPanelTexture(route: Route): THREE.CanvasTexture {
   const city = route === 'nyc';
   const rio = route === 'rio';
+  const north = route === 'tromso';
   const w = 256;
   const h = 512;
   const [canvas, ctx] = makeCanvas(w / 2, h / 2);
@@ -474,10 +475,10 @@ function buildIntercomPanelTexture(route: Route): THREE.CanvasTexture {
   ctx.fillStyle = '#1f2328';
   ctx.font = '700 22px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(rio ? 'INTERFONE' : city ? 'INTERCOM' : 'SPRECHSTELLE', w * 0.5, 56);
+  ctx.fillText(north ? 'NØDANROP' : rio ? 'INTERFONE' : city ? 'INTERCOM' : 'SPRECHSTELLE', w * 0.5, 56);
   ctx.font = '600 16px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.fillStyle = '#424850';
-  ctx.fillText(rio ? 'EMERGÊNCIA' : city ? 'CALL OPERATOR' : 'INTERCOM · NOTRUF', w * 0.5, 80);
+  ctx.fillText(north ? 'EMERGENCY CALL' : rio ? 'EMERGÊNCIA' : city ? 'CALL OPERATOR' : 'INTERCOM · NOTRUF', w * 0.5, 80);
 
   // Speaker grille slots
   ctx.fillStyle = '#1c1f24';
@@ -520,7 +521,7 @@ function buildIntercomPanelTexture(route: Route): THREE.CanvasTexture {
 
   ctx.fillStyle = '#262b30';
   ctx.font = '600 15px "Helvetica Neue", Helvetica, Arial, sans-serif';
-  ctx.fillText(rio ? 'APERTE PARA FALAR' : city ? 'PUSH TO TALK' : 'DRÜCKEN / PRESS', w * 0.5, 456);
+  ctx.fillText(north ? 'TRYKK OG SNAKK' : rio ? 'APERTE PARA FALAR' : city ? 'PUSH TO TALK' : 'DRÜCKEN / PRESS', w * 0.5, 456);
 
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
@@ -560,7 +561,9 @@ function buildDoorSafetyDecal(route: Route): THREE.CanvasTexture {
   ctx.fillStyle = '#1f2328';
   ctx.font = '700 22px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(route === 'rio' ? 'NÃO SE APOIE' : route === 'nyc' ? 'STAND CLEAR' : 'NICHT ANLEHNEN', size * 0.5, 186);
+  const warning = route === 'tromso' ? 'IKKE LEN DEG' : route === 'rio' ? 'NÃO SE APOIE'
+    : route === 'nyc' ? 'STAND CLEAR' : 'NICHT ANLEHNEN';
+  ctx.fillText(warning, size * 0.5, 186);
   ctx.font = '600 17px "Helvetica Neue", Helvetica, Arial, sans-serif';
   ctx.fillStyle = '#3b4046';
   ctx.fillText('DO NOT LEAN', size * 0.5, 214);
@@ -720,12 +723,65 @@ function tramPlaque(rio: boolean) {
   return finalizeTexture(canvas, { srgb: true, clamp: true });
 }
 
+function fjellheisenPlaque() {
+  const [canvas, ctx] = makeCanvas(384, 576);
+  ctx.fillStyle = '#eae6db';
+  ctx.fillRect(0, 0, 384, 576);
+  ctx.fillStyle = '#19282f';
+  ctx.fillRect(0, 0, 384, 132);
+  ctx.fillStyle = '#faf6ef';
+  ctx.font = 'bold 51px Arial';
+  ctx.fillText('Fjellheisen', 32, 79);
+  ctx.font = 'bold 19px Arial';
+  ctx.fillText('T R O M S Ø     /     V O G N   0 1', 35, 111);
+  ctx.fillStyle = '#b3202e';
+  ctx.fillRect(47, 201, 10, 137);
+  for (const [y, stop, altitude] of [[201, 'Storsteinen', '421 moh.'], [338, 'Tromsdalen', 'Solliveien']] as const) {
+    ctx.fillStyle = '#19282f';
+    ctx.beginPath(); ctx.arc(52, y, 15, 0, 2 * Math.PI); ctx.fill();
+    ctx.font = 'bold 39px Arial';
+    ctx.fillText(stop, 88, y + 12);
+    ctx.font = '26px Arial';
+    ctx.fillText(altitude, 89, y + 51);
+  }
+  ctx.fillStyle = '#912026';
+  ctx.fillRect(28, 443, 328, 3);
+  ctx.font = 'bold 27px Arial';
+  ctx.fillText('Hold deg fast', 34, 491);
+  ctx.fillStyle = '#19282f';
+  ctx.font = '23px Arial';
+  ctx.fillText('Hold the handrail', 34, 525);
+  return finalizeTexture(canvas, { srgb: true, clamp: true });
+}
+
+function fjellheisenVinyl(carNumber: 1 | 2): LiveryTextureSet {
+  function panel(width: number, labels: [string, number, number, number][]) {
+    const [canvas, ctx] = makeCanvas(width, 180);
+    ctx.fillStyle = '#fffaf1';
+    ctx.textAlign = 'center';
+    for (const [text, x, baseline, size] of labels) {
+      ctx.font = `600 ${size}px Arial, sans-serif`;
+      ctx.fillText(text, x, baseline);
+    }
+    return finalizeTexture(canvas, { srgb: true, clamp: true });
+  }
+  const number = `0${carNumber}`;
+  return {
+    // Clear all three closure strips on the bi-parting doors. The two
+    // fixed bays on the platform side share a single, split UV island.
+    exteriorSideLivery: panel(1840, [['Fjellheisen', 287, 111, 85], ['T R O M S Ø', 1468, 103, 46], [number, 1761, 117, 75]]),
+    exteriorBoardingSideLivery: panel(632, [['Fjellheisen', 158, 89, 54], ['T R O M S Ø', 158, 133, 25], [number, 474, 126, 102]]),
+    exteriorNoseLivery: panel(460, [['Fjellheisen', 230, 85, 62], [`T R O M S Ø    /    ${number}`, 230, 137, 26]]),
+  };
+}
+
 export function getInteriorTextures(route: Route): InteriorTextureSet {
   const existing = interiors.get(route);
   if (existing) return existing;
   const textures = {
     ...buildFloorTextures(),
-    routePlaqueColor: route === 'wengen' ? buildRoutePlaqueTexture() : tramPlaque(route === 'rio'),
+    routePlaqueColor: route === 'wengen' ? buildRoutePlaqueTexture()
+      : route === 'tromso' ? fjellheisenPlaque() : tramPlaque(route === 'rio'),
     intercomPanelColor: buildIntercomPanelTexture(route),
     doorSafetyDecal: buildDoorSafetyDecal(route),
   };
@@ -734,6 +790,7 @@ export function getInteriorTextures(route: Route): InteriorTextureSet {
 }
 
 export function getLiveryTextures(carNumber: 1 | 2, route: Route): LiveryTextureSet {
+  if (route === 'tromso') return fjellheisenVinyl(carNumber);
   if (route === 'wengen') {
     return {
       exteriorSideLivery: buildExteriorSideLivery(carNumber),

@@ -1,0 +1,61 @@
+FERNWEH / POLAR NIGHT
+Tromsdalen to Storsteinen, Tromsø, Norway
+
+Independent artistic interpretation of Fjellheisen. The terrace depicts
+the original lookout before renovation, not its present availability.
+Station interiors, cable sag, cabin spacing, timing, traffic, visitors,
+weather, auroral activity and lighting are illustrative, not live data.
+Not an official product, navigation aid, timetable or access guide.
+https://www.fjellheisen.no/
+https://www.fjellheisen.no/viktig-informasjon
+
+GEOGRAPHY
+
+©Kartverket, Norwegian Mapping Authority. https://www.kartverket.no/
+Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+https://www.kartverket.no/en/api-and-data/terms-of-use
+Keep this credit with the derived scenery and images or film made from it.
+Data are provided as is. Kartverket is not responsible for this adaptation.
+
+National elevation model, terrain (DTM) and surface (DOM):
+https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer
+https://hoydedata.no/arcgis/rest/services/NHM_DOM_25833/ImageServer
+Cropped, resampled, simplified and locally graded around the lift. Snow,
+albedo, relief shading, vegetation and building shapes are reconstructions.
+
+N50 Kartdata: cable alignment, roads, bridge and geographic context.
+https://kartkatalog.geonorge.no/metadata/ea192681-d039-42ec-b1bc-f3ce04c189ac
+Matrikkelen - Bygningspunkt: selected points and building types, used
+to place the town. Roofs, facades and individual lights are illustrative.
+https://kartkatalog.geonorge.no/metadata/24d7e9d1-87f6-45a0-b38e-3447f8d7f9a1
+All extracts use ETRS89 / UTM 33N. No aerial photographs are distributed.
+
+ATMOSPHERE AND MATERIALS
+
+Poly Haven, CC0: https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+Greg Zaal and Jarod Guest: Qwantani Dusk 2, Qwantani Night and
+Kloppenheim 07 (Pure Sky). Cropped, combined and recoloured to form the
+twilight dome, cloud detail and star field. Not photographs of Tromsø.
+https://polyhaven.com/a/qwantani_dusk_2_puresky
+https://polyhaven.com/a/qwantani_night_puresky
+https://polyhaven.com/a/kloppenheim_07_puresky
+
+Rob Tuytel: Snow 01 and Snow 02 (displacement, normals and occlusion
+packed as surface detail). Layered rock uses shared cliff detail by
+Amal Kumar (Marble Cliff 04) and Dimitrios Savva (Rock Face 04).
+https://polyhaven.com/a/snow_01
+https://polyhaven.com/a/snow_02
+https://polyhaven.com/a/marble_cliff_04
+https://polyhaven.com/a/rock_face_04
+
+Auroral curtains, simulated wind, waves and coastal vessel are original.
+
+STATIONS AND VISITORS
+
+The cabins, platforms, timber café and viewing rail are interpretations.
+Microsoft Rocketbox (MIT) adult meshes, textures and motion have been
+adapted with winter clothing, poses, props and a simplified preview.
+Keep stops/credits.txt with this file for the source revision, the full
+MIT licence and the Poly Haven credits for the station surfaces.

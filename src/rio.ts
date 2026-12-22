@@ -9,7 +9,8 @@ import { rioUpper } from './lift'
 import { rioBay } from './rioBay'
 import { corcovado, neighborhoods } from './rioCity'
 import { rioLand } from './rioLand'
-import { rioLighting, rioHazeGlsl, type RioRig } from './rioLight'
+import type { LightRig } from './ride'
+import { rioLighting, rioHazeGlsl } from './rioLight'
 import type { createRioStations } from './rioStops'
 import { bystanders } from './walkers'
 
@@ -163,7 +164,7 @@ function terminal(upper: boolean) {
   return hall
 }
 
-export async function rio(scene: THREE.Scene, passing: THREE.Group, rig: RioRig,
+export async function rio(scene: THREE.Scene, passing: THREE.Group, rig: LightRig,
   progress: (amount: number) => void) {
   const time = { value: 0 }
   const lighting = rioLighting(scene,rig,time)

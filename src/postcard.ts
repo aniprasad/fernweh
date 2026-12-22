@@ -1,4 +1,4 @@
-import type { Route } from './journey'
+import { routes, type Route } from './journey.ts'
 
 export interface Print {
   route: Route
@@ -22,7 +22,8 @@ function postmark(ctx: CanvasRenderingContext2D, route: Route) {
   ctx.rotate(-.15)
   const city = route === 'nyc'
   const rio = route === 'rio'
-  ctx.strokeStyle = ctx.fillStyle = rio ? '#096454' : city ? '#224e67' : '#bd3627'
+  const arctic = route === 'tromso'
+  ctx.strokeStyle = ctx.fillStyle = arctic ? '#30546d' : rio ? '#096454' : city ? '#224e67' : '#bd3627'
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.lineWidth = 1.8
   for (const radius of [52, 48, 33]) {
@@ -33,7 +34,7 @@ function postmark(ctx: CanvasRenderingContext2D, route: Route) {
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.font = '700 11px Inter, sans-serif'
-  for (const [label, direction] of [['FERNWEH', 1], [rio ? 'SUGARLOAF' : city ? 'EAST RIVER' : 'FIRST LIFT', -1]] as const) {
+  for (const [label, direction] of [['FERNWEH', 1], [routes[route].title.toUpperCase(), -1]] as const) {
     for (let i = 0; i < label.length; i++) {
       ctx.save()
       ctx.rotate((i - (label.length - 1) / 2) * .252 * direction)
@@ -47,7 +48,9 @@ function postmark(ctx: CanvasRenderingContext2D, route: Route) {
     ctx.fill()
   }
   ctx.lineWidth = 2.8
-  if (rio) {
+  if (arctic) {
+    ctx.stroke(new Path2D('M-26 9Q-16 6 -12 0T3 -4L26 9M-18 6V14M-10 -1V15M7 -2V14M16 3V13M-17 17H17M-9 22H9M-19 -10C-7 -8 -4 -25 5 -21S12 -11 22 -15M-8 -16V-11M1 -20V-14M10 -18V-9'))
+  } else if (rio) {
     ctx.stroke(new Path2D('M-25 11Q-16 -3 -9 4L-5 8C2 1 0 -16 10 -16C20 -16 17 4 25 11ZM-17 17H17M-10 22H10M-26 -10L9 -17M-15 -12V-8M-19 -8H-11V-3H-19Z'))
   } else if (city) {
     ctx.stroke(new Path2D('M-26 9H26M-20 11V-4H-11V-12H-3V9M-7 -18V-12M3 9V-7H11V-2H18V8M-17 16H17M-10 21H10'))
@@ -86,6 +89,7 @@ export function drawPostcard(canvas: HTMLCanvasElement, image: HTMLImageElement,
   ctx.fillStyle = '#526163'
   ctx.font = '500 21px Inter, sans-serif'
   const location = photo.route === 'rio' ? 'Rio de Janeiro, BR'
+    : photo.route === 'tromso' ? 'Tromsø, NO'
     : photo.route === 'nyc' ? 'New York City, US' : 'Bernese Oberland, CH'
   ctx.fillText(`${location}    ·    ${photo.elevation}    ·    ${photo.time}`, 8, 103, 730)
   ctx.translate(929, 69)

@@ -8,9 +8,18 @@ import { printSize } from './postcard'
 import type { createStations } from './stations'
 import type { eastRiver } from './eastRiver'
 import type { rio } from './rio'
+import type { tromso } from './tromso'
 
 const { clamp } = THREE.MathUtils
 const pixelBudget = 2_600_000
+
+export interface LightRig {
+  direction: THREE.Vector3
+  key: THREE.DirectionalLight
+  fill: THREE.HemisphereLight
+  bounce: THREE.DirectionalLight
+  lamps: THREE.IUniform<number>
+}
 
 export function createRenderer(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
@@ -30,7 +39,7 @@ export class Ride {
   private stations?: Awaited<ReturnType<typeof createStations>>
   private landscape?: Awaited<ReturnType<typeof addScenery>>
   private city?: Awaited<ReturnType<typeof eastRiver>>
-  private coast?: Awaited<ReturnType<typeof rio>>
+  private coast?: Awaited<ReturnType<typeof rio | typeof tromso>>
   private readonly toOther = new THREE.Vector3()
   private readonly cameraRight = new THREE.Vector3()
   private readonly sun = new THREE.DirectionalLight(0xfff1d3, 2.73)
@@ -97,11 +106,12 @@ export class Ride {
     if (this.route === 'nyc') {
       const { eastRiver } = await import('./eastRiver')
       this.city = await eastRiver(this.scene, this.other.car, progress, this.blueHour)
-    } else if (this.route === 'rio') {
-      const { rio } = await import('./rio')
-      this.coast = await rio(this.scene, this.other.car, {
+    } else if (this.route === 'rio' || this.route === 'tromso') {
+      const rig = {
         direction: this.sunlight, key: this.sun, fill: this.hemisphere, bounce: this.bounce, lamps: this.cabinLight,
-      }, progress)
+      }
+      const createCoast = this.route === 'tromso' ? (await import('./tromso')).tromso : (await import('./rio')).rio
+      this.coast = await createCoast(this.scene, this.other.car, rig, progress)
     } else {
       this.landscape = await addScenery(this.scene, this.other.car, progress)
     }
@@ -197,7 +207,7 @@ export class Ride {
     this.sampleSeconds += Math.min(.2, dt)
     if (this.sampleSeconds < 2) return
     const fps = this.sampleFrames / this.sampleSeconds
-    const floor = (this.route === 'rio' ? fps < 30 : this.blueHour.value && fps < 24) ? 650_000 : 1_000_000
+    const floor = (this.coast ? fps < 30 : this.blueHour.value && fps < 24) ? 650_000 : 1_000_000
     const area = this.canvas.width * this.canvas.height
     if (fps < 33 && area > floor * 1.01) {
       this.motionPixels = Math.max(floor, area * .71)
@@ -209,7 +219,7 @@ export class Ride {
     this.sampleSeconds = this.sampleFrames = 0
   }
 
-  cover(evening = this.trip.blueHour || this.trip.sunset) {
+  cover(evening = this.trip.evening) {
     const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
     this.trip = new Journey('quick', this.route, evening)
     this.trip.seconds = this.trip.duration / 2 + .63
@@ -232,6 +242,12 @@ export class Ride {
       this.trip.z = -2.29
       this.trip.yaw = -.42 + .21 * narrow
       this.trip.pitch = -.175 - .1 * narrow
+    } else if (this.route === 'tromso') {
+      this.trip.seconds = this.trip.clock = 36.3 + 3.4 * narrow
+      this.trip.x = .17
+      this.trip.z = -2.32
+      this.trip.yaw = .24 - .23 * narrow
+      this.trip.pitch = (evening ? -.166 : -.232) - .11 * narrow
     }
     this.zoom = 1
     this.draw()
@@ -253,7 +269,7 @@ export class Ride {
       await this.city?.loadCommuters()
     }
     await this.waitForGraphics()
-    this.trip = new Journey(mode, this.route, this.trip.blueHour || this.trip.sunset)
+    this.trip = new Journey(mode, this.route, this.trip.evening)
     this.motionPixels = pixelBudget
     this.zoom = 1
     this.resize()
@@ -331,7 +347,7 @@ export class Ride {
     placeCar(this.passenger, trip, true, sway)
     placeCar(this.other, trip, false, sway)
     const eye = this.camera.getWorldPosition(this.sun.target.position)
-    const time = sway ? trip.clock : 0
+    const time = sway ? (this.route === 'tromso' ? trip.polarSeconds : trip.clock) : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
     this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds, trip.quick)
     if (this.coast) {
