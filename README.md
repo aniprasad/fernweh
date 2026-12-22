@@ -4,18 +4,11 @@
 
 Fernweh is a first-person cable car game for desktop browsers. Cross the East River at blue hour or climb above Tromsø under the northern lights. Change windows, step off at the far station and take your time finding a photograph. The cabin waits for you.
 
-![Fernweh's departure screen: a red cabin passes above Wengen, with four selectable postcards along the window](docs/departures.webp)
+**[Play Fernweh](https://aniprasad.github.io/fernweh/)** in a desktop browser with WebGL 2 and hardware acceleration. No installation or account needed.
+
+[![Fernweh's departure screen: a red cabin passes above Wengen, with four selectable postcards along the window](docs/departures.webp)](https://aniprasad.github.io/fernweh/)
 
 ## Take a ride
-
-With **Node.js 22.12+** and npm, run these commands from the project folder:
-
-```sh
-npm ci
-npm run dev
-```
-
-Open the local URL printed by Vite in a desktop browser with **WebGL 2 and hardware acceleration**. No account, API keys, backend or live map service needed.
 
 1. Pick a postcard and a departure. **Preview** puts you in midair for one minute, or 30 seconds on Rio's upper line. **Full journey** starts at the station and includes the ride back.
 2. Press **E** to follow the path, board and depart. Drag to look around, or use **WASD** to walk on your own.
@@ -34,11 +27,20 @@ Press **?** for controls or **Return to menu**. Your album travels between rides
 
 These are in-game times, not live schedules. The address bar follows your selection, so you can bookmark a departure. See the [passenger guide](docs/journeys.md) for the summit telescope, river walk, transfers, camera and shortcuts.
 
-## How it works
+## Run locally
 
-The opening screen uses stills from the game. Three.js and the selected scenery load only when you start a journey or preview. All the scenery needed to play is included.
+With **Node.js 22.12+** and npm, run these commands from the project folder:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. The opening screen uses stills from the game. Three.js and the selected scenery load only when you start a journey or preview. All the scenery is included; no API keys, backend or live map service needed.
 
 `npm test` runs the journey tests. `npm run build` type-checks the project and creates a static site in `dist`. Use `npm run preview` to serve it locally. Opening `index.html` directly from disk won't work.
+
+The [Pages workflow](.github/workflows/pages.yml) tests and builds pushes to `main` in the public Fernweh repository, then publishes only `dist`. It skips documentation-only changes and doesn't run on pull requests.
 
 ## License and credits
 
