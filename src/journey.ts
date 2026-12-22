@@ -18,6 +18,7 @@ export const routes = {
   rio: {
     title: 'Sugarloaf', number: '03', region: 'Rio de Janeiro', country: 'Brazil',
     from: 'Praia Vermelha', via: 'Morro da Urca', to: 'Pão de Açúcar', minutes: 2, start: 16 * 3600 + 34 * 60,
+    eveningStart: 17 * 3600 + 20 * 60,
     approach: -20, overlook: -40, previewSeconds: 30, finish: 'Above Guanabara Bay',
     credit: 'Copernicus · ESA · IPP/Rio · Google Open Buildings',
   },
@@ -56,6 +57,7 @@ function width(station: Station, x: number) {
 export class Journey {
   readonly quick: boolean
   readonly blueHour: boolean
+  readonly sunset: boolean
   readonly duration: number
   readonly route: Route
   readonly line: (typeof routes)[Route]
@@ -78,9 +80,10 @@ export class Journey {
   private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay' | 'transfer' | 'summit'
   private telescopeRequested = false
 
-  constructor(mode: Mode, route: Route = 'wengen', blueHour = false) {
+  constructor(mode: Mode, route: Route = 'wengen', evening = false) {
     this.route = route
-    this.blueHour = route === 'nyc' && blueHour
+    this.blueHour = route === 'nyc' && evening
+    this.sunset = route === 'rio' && evening
     this.line = routes[route]
     this.quick = mode === 'quick'
     this.upperLine = this.quick && route === 'rio'
@@ -253,7 +256,14 @@ export class Journey {
     }
   }
 
+  // The short evening excerpt joins the upper car about five minutes
+  // after leaving Praia Vermelha. Never reset the light at a transfer.
+  get sunsetSeconds() {
+    return this.sunset ? this.clock + (this.quick ? 320 : 0) : 0
+  }
+
   get stationSeconds() {
+    if (this.sunset) return (routes.rio.eveningStart + this.sunsetSeconds) % 86400
     const start = this.blueHour ? routes.nyc.eveningStart : this.line.start
     return (start + this.clock) % 86400
   }

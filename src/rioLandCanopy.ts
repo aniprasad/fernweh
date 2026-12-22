@@ -1,5 +1,7 @@
 import * as THREE from 'three'
+import { rioLower, rioUpper } from './lift'
 import { overlapsStation } from './rioWalk'
+import type { RioLight } from './rioLight'
 
 const TAU = Math.PI * 2
 const GOLDEN = 2.399963229728653
@@ -300,9 +302,92 @@ function createTrunkGeometry(): THREE.InstancedBufferGeometry {
   return geo
 }
 
+// Beyond the cableway a single silhouette is enough. Face it
+// towards the hills rather than the moving camera, so the forest stays put.
+function distantLeaves(atlas: THREE.Texture, haze: string, light: RioLight) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...light, atlas: { value: atlas } },
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec3 iPos, iColor;
+      attribute vec4 iScaleTilt, iMeta;
+      varying vec3 world, color;
+      varying vec2 tex;
+      varying float fade;
+      void main() {
+        vec2 r = normalize(iPos.zx - vec2(140.,-235.))*vec2(1.,-1.);
+        world = iPos + vec3(r.x,0.,r.y)*position.x*iScaleTilt.x;
+        world.y += position.y*iScaleTilt.y;
+        color = iColor * (.73+.29*position.y+.13*cos(iMeta.x));
+        tex = .5*(uv+vec2(mod(iMeta.y,2.),floor(iMeta.y*.5)));
+        fade = 1.-smoothstep(2330.,2920.,length(iPos.xz-vec2(-350.,100.)));
+        gl_Position = projectionMatrix*viewMatrix*vec4(world,1.);
+      }`,
+    fragmentShader: `
+      ${haze}
+      uniform sampler2D atlas;
+      varying vec3 world, color;
+      varying vec2 tex;
+      varying float fade;
+      void main() {
+        vec4 leaf = texture2D(atlas,tex);
+        if (leaf.a*fade < .28) discard;
+        vec3 rgb = color*(leaf.r+.56)*(.77*skyTint()+.38*sunTint());
+        gl_FragColor = vec4(rioAerial(rgb,world),1.);
+      }`,
+  })
+}
+
+function distanceToLine(x: number, z: number, { from, to }: typeof rioUpper) {
+  const dx = to.x-from.x, dz = to.z-from.z
+  const t = THREE.MathUtils.clamp(((x-from.x)*dx+(z-from.z)*dz)/(dx*dx+dz*dz),0,1)
+  return Math.hypot(x-from.x-dx*t,z-from.z-dz*t)
+}
+
+// Short plants in seams below Urca. Use barycentric sites on the actual
+// triangles: the interpolated height grid can miss a steep face by metres.
+function ledges(terrain: THREE.BufferGeometry, material: THREE.ShaderMaterial) {
+  const triangles = terrain.getIndex()
+  if (!triangles) throw new Error('Missing Rio terrain faces.')
+  const points = terrain.getAttribute('position')
+  const position: number[] = [], shape: number[] = [], color: number[] = [], detail: number[] = []
+  const rand = makeRng(2201912)
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+  const root = new THREE.Vector3()
+  for (let i=0; i<triangles.count; i+=3) {
+    a.fromBufferAttribute(points,triangles.getX(i))
+    if (a.x < -650 || a.x > -336 || a.z < 198 || a.z > 360 || a.y < 72 || a.y > 215) continue
+    b.fromBufferAttribute(points,triangles.getX(i+1))
+    c.fromBufferAttribute(points,triangles.getX(i+2))
+    const along = a.x*.915 + a.z*.41
+    const patch = .52*Math.sin(along*.16) + .29*Math.sin(a.y*.48+along*.11) + .21*Math.cos(a.z*.25)
+    if (patch < .19 || rand() < .23) continue
+    for (let j=0;j<6;j++) {
+      const u = rand(), v = rand()*(1-u)
+      root.copy(a).multiplyScalar(u).addScaledVector(b,v).addScaledVector(c,1-u-v)
+      const {x,y,z} = root
+      if (y>213 || overlapsStation(x,z,1.5)) continue
+      const size = (.4 + rand()**2*1.35)*(.56+patch)
+      const tint = rand()
+      position.push(x,y+size*.22,z)
+      shape.push(size,size*1.21,.12*rand(),.67)
+      color.push(.103+.117*tint,.177+.14*tint,.077+.05*tint)
+      detail.push(rand()*TAU,Math.floor(rand()*3),.72+.33*rand(),rand()*TAU)
+    }
+  }
+  const geo = createCanopyPuffGeometry()
+  geo.instanceCount = position.length/3
+  geo.setAttribute('iPos',new THREE.InstancedBufferAttribute(new Float32Array(position),3))
+  geo.setAttribute('iScaleTilt',new THREE.InstancedBufferAttribute(new Float32Array(shape),4))
+  geo.setAttribute('iColor',new THREE.InstancedBufferAttribute(new Float32Array(color),3))
+  geo.setAttribute('iMeta',new THREE.InstancedBufferAttribute(new Float32Array(detail),4))
+  geo.boundingSphere = new THREE.Box3().setFromArray(position).getBoundingSphere(new THREE.Sphere())
+  geo.boundingSphere.radius += 6
+  return new THREE.Mesh(geo,material)
+}
+
 export interface CanopyMaps {
   reliefNear: THREE.Texture
-  reliefFar: THREE.Texture
   albedoNear: THREE.Texture
   granite: THREE.Texture
   canopyHeight: THREE.Texture
@@ -310,10 +395,11 @@ export interface CanopyMaps {
 
 export function tropicalCanopy(
   buffer: ArrayBuffer,
+  terrain: THREE.BufferGeometry,
   maps: CanopyMaps,
   hazeGlsl: string,
   time: THREE.IUniform<number>,
-  sunDir: THREE.Vector3,
+  light: RioLight,
 ): THREE.Group {
   const count = new DataView(buffer).getUint32(0, true)
   const expected = 4 + count * 12
@@ -323,8 +409,9 @@ export function tropicalCanopy(
   const raw = new Int16Array(buffer, 4, count * 6)
   const atlas = createBroadleafAtlas()
 
-  // Only the trees directly below the span need individual sunlit tips.
-  const close = 405 ** 2, middle = 1150 ** 2, trunks = 920 ** 2
+  // Spend vertices on the actual sightlines from both lines and the transfer.
+  const close = 145, middle = 615, trunks = 440
+  const ranges = new Float32Array(count)
   let puffCount = 0
   let trunkCount = 0
   const cells = new Map<number, number[]>()
@@ -332,20 +419,21 @@ export function tropicalCanopy(
     const x = raw[i * 6] * 0.5
     const z = raw[i * 6 + 1] * 0.5
     if (overlapsStation(x, z, raw[i * 6 + 4] * .12)) continue
-    const key = Math.floor(x / 720) * 100 + Math.floor(z / 720)
+    ranges[i] = Math.min(distanceToLine(x,z,rioLower),distanceToLine(x,z,rioUpper))
+    const d = ranges[i]
+    const cellSize = d < middle ? 231 : 910
+    const key = Math.floor(x/cellSize)*100+Math.floor(z/cellSize)+(d < middle ? 0 : 10000)
     const cell = cells.get(key)
     if (cell) cell.push(i)
     else cells.set(key, [i])
     const sp = raw[i * 6 + 5] & 7
-    const d2 = x * x + z * z
-    if (sp === 6) {
+    if (d >= middle) puffCount++
+    else if (sp === 6) {
       puffCount += 2
       trunkCount += 1
-    } else if (d2 < middle) {
-      puffCount += d2 < close ? 7 : 4
-      if (d2 < trunks) trunkCount += 1
     } else {
-      puffCount += 2
+      puffCount += d < close ? 7 : 4
+      if (d < trunks) trunkCount += 1
     }
   }
 
@@ -388,10 +476,14 @@ export function tropicalCanopy(
     const cg = baseCol[1] * (0.88 + r3 * 0.26) * (0.92 + r1 * 0.16)
     const cb = baseCol[2] * (0.86 + r2 * 0.22)
     const phase = r1 * TAU
-    const d2 = x * x + z * z
+    const d = ranges[i]
+    if (d >= middle) {
+      crown([x,y+h*.64,z], [r*1.57,h*.49,0,0], [cr,cg,cb], [phase,seed%3,1,phase])
+      return
+    }
 
     const palm = sp === 6
-    if (palm || d2 < trunks) {
+    if (palm || d < trunks) {
       tPos.set([x, y - (palm ? .6 : 1.6), z],ti*3)
       tSize.set([palm ? .42 : Math.min(1.05, r*.13), h*(palm ? .96 : .68)],ti*2)
       ti++
@@ -402,7 +494,7 @@ export function tropicalCanopy(
           [r*(1.15-.15*k), h*.22, (k ? -.10 : .14)*(r2-.5), (k ? .12 : -.12)*(r3-.5)],
           [cr, cg, cb], [r2*TAU+k*.65, 3, .88+.12*k, phase])
       }
-    } else if (d2 < middle) {
+    } else {
       crown([x, y+h*.72, z], [r*.96, h*.45, (r2-.5)*.32, (r3-.5)*.32],
         [cr, cg, cb], [phase, seed%3, 1, phase])
       for (let k = 0; k < 3; k++) {
@@ -413,7 +505,7 @@ export function tropicalCanopy(
           [r*(.67+.23*r3), h*.46, ca*.92, sa*.92],
           [cr*(.84+.08*(k%2)), cg*(.86+.08*(k%2)), cb*.88],
           [ang+1.1, (seed+k+1)%3, .72+.10*(k%2), phase+k*.8])
-        if (d2 < close) {
+        if (d < close) {
           const tip = phase + k*GOLDEN + r3
           const reach = r*(.21+.38*((r2+.41*k)%1))
           crown([x+Math.cos(tip)*reach, y+h*(.78+.094*((r3+.64*k)%1)), z+Math.sin(tip)*reach],
@@ -421,12 +513,6 @@ export function tropicalCanopy(
             [tip, (seed+k+2)%3, .93, phase+k*1.1])
         }
       }
-    } else {
-      const ca = Math.cos(phase+2.1), sa = Math.sin(phase+2.1)
-      crown([x,y+h*.78,z], [r*1.08,h*.46,Math.cos(phase)*.12,Math.sin(phase)*.12],
-        [cr*1.04,cg*1.04,cb], [phase,seed%3,.96,phase])
-      crown([x+ca*r*.3,y+h*.56,z+sa*r*.3], [r*1.22,h*.46,ca*.4,sa*.4],
-        [cr*.9,cg*.92,cb*.92], [phase+2.1,(seed+1)%3,.76,phase])
     }
   }
 
@@ -434,11 +520,10 @@ export function tropicalCanopy(
     uniforms: {
       atlas: { value: atlas },
       reliefNear: { value: maps.reliefNear },
-      reliefFar: { value: maps.reliefFar },
       albedoNear: { value: maps.albedoNear },
       grain: { value: maps.granite },
       canopyHeight: { value: maps.canopyHeight },
-      sunDir: { value: sunDir },
+      ...light,
       time,
     },
     side: THREE.DoubleSide,
@@ -471,8 +556,8 @@ export function tropicalCanopy(
         p.xz *= rad;
         p.y *= hScale;
         float bough = sin(phase * 2.7 + position.x*6.23 + position.z*8.37);
-        p.xz *= 1. + bough*.135;
-        p.y += bough*hScale*.143;
+        p.xz *= 1. + bough*.18;
+        p.y += bough*hScale*.22;
         p.y -= dot(p.xz, tilt) * 0.65;
         n = normalize(n + vec3(tilt.x * 0.85, 0.25, tilt.y * 0.85));
 
@@ -494,7 +579,7 @@ export function tropicalCanopy(
     `,
     fragmentShader: `
       ${hazeGlsl}
-      uniform sampler2D atlas, reliefNear, reliefFar, albedoNear, grain, canopyHeight;
+      uniform sampler2D atlas, reliefNear, albedoNear, grain, canopyHeight;
       varying vec3 world;
       varying vec3 vNorm;
       varying vec3 vCol;
@@ -513,11 +598,9 @@ export function tropicalCanopy(
         float d = length(world - cameraPosition);
         // Smooth distance alpha cutoff so mid-range crowns stay lush & never thin out
         float cut = mix(0.36, 0.22, smoothstep(550.0, 2100.0, d));
-        // Fade cleanly at the outer edge of the 3D tree ring into the painted hillside slopes
-        float outerFade = 1.0 - smoothstep(2350.0, 2950.0, length(world.xz - vec2(-350.0, 100.0)));
         float clusters = fine.r + .6*detail.g;
         float edge = smoothstep(.17,.25,length(spread-.25));
-        if (tex.a * outerFade < cut + .28*edge - clusters*.94) discard;
+        if (tex.a < cut + .28*edge - clusters*.94) discard;
 
         // Perturb dome normal with leaf rosette micro-normal from atlas GB
         vec2 mn = tex.gb * 2.0 - 1.0;
@@ -525,9 +608,7 @@ export function tropicalCanopy(
 
         // Sample baked terrain afternoon cast shadow & sky AO (seamless with ground underneath!)
         vec2 uvNear = world.xz / 4096.0 + 0.5;
-        vec2 uvFar = world.xz / 45056.0 + 0.5;
-        float nearW = 1.0 - smoothstep(1700.0, 2020.0, max(abs(world.x), abs(world.z)));
-        vec3 rel = mix(texture2D(reliefFar, uvFar).rgb, texture2D(reliefNear, uvNear).rgb, nearW);
+        vec3 rel = texture2D(reliefNear,uvNear).rgb;
         float vis = smoothstep(0.10, 0.90, rel.g);
         float skyAo = 0.52 + 0.48 * rel.b;
         float projected = 425. * texture2D(canopyHeight,world.xz/2048.+.5).r;
@@ -538,13 +619,10 @@ export function tropicalCanopy(
 
         // Ground-harmonized botanical tint (blends real Sentinel-2 slope variation gently into crowns)
         vec3 col = vCol;
-        if (nearW > 0.01) {
-          vec3 sat = textureLod(albedoNear, uvNear, 2.2).rgb;
-          float satLum = dot(sat, vec3(0.299, 0.587, 0.114));
-          // Keep flowering Ipe/Quaresmeira vibrant; subtly modulate green crowns with site tone
-          float isGreen = step(col.r, col.g * 1.15);
-          col *= mix(1.0, clamp(0.76 + satLum * 1.35, 0.72, 1.24), nearW * 0.55 * isGreen);
-        }
+        vec3 sat = textureLod(albedoNear, uvNear, 2.2).rgb;
+        float satLum = dot(sat, vec3(.299,.587,.114));
+        float isGreen = step(col.r, col.g * 1.15);
+        col *= mix(1.0, clamp(.76 + satLum * 1.35, .72, 1.24), .55 * isGreen);
 
         // Crown self-occlusion + leaf cluster detail
         float leafVal = (.48 + tex.r) * (.60 + .57 * vShade) * max(.3,1. + .84*detail.r + .94*clusters);
@@ -558,13 +636,16 @@ export function tropicalCanopy(
         float backLit = pow(max(0.0, dot(-viewDir, sunDir)), 2.8) * vis * (0.35 + 0.65 * tex.r);
         float skyUp = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 amb = mix(vec3(.32,.38,.475), vec3(.58,.64,.76), skyUp) * skyAo;
-        vec3 direct = vec3(1.22,1.02,.71) * wrapSun;
+        vec3 sunlight = vec3(1.22,1.02,.71) * wrapSun;
         vec3 trans = vec3(.51, .44, .18) * backLit * .58;
-        vec3 lit = col * (amb + direct + trans);
+        vec3 city = district(world.xz);
+        float hill = mix(1.,.23+.77*sunlightAt(city.r),gold);
+        vec3 lit = col * (amb*skyTint() + (sunlight + trans)*sunTint()*hill);
+        lit += col*vec3(.54,.28,.064)*lampPower*city.g;
         // Gentle specular sheen on waxy tropical leaves
         vec3 halfV = normalize(viewDir + sunDir);
         float spec = pow(max(0.0, dot(n, halfV)), 18.0) * wrapSun * 0.08;
-        lit += vec3(0.95, 0.86, 0.62) * spec;
+        lit += vec3(0.95, 0.86, 0.62) * spec * sunTint();
         // Highlight shoulder rolloff
         lit = mix(lit, vec3(1.0) - 0.14 * exp(-max(vec3(0.0), lit - 0.86) * 7.1), step(vec3(0.86), lit));
 
@@ -575,13 +656,22 @@ export function tropicalCanopy(
 
   const group = new THREE.Group()
   group.name = 'rioTropicalCanopy'
+  group.add(ledges(terrain,canopyMat))
+  const distant = distantLeaves(atlas,hazeGlsl,light)
   // The cabin can face either way on two different hills. Reject entire
   // groves behind it before running the wind shader on every leaf cluster.
   for (const cell of cells.values()) {
     const first = pi
     for (const i of cell) plant(i)
     const centres = iPos.subarray(first*3, pi*3)
-    const geo = createCanopyPuffGeometry()
+    const far = ranges[cell[0]] >= middle
+    const geo = far ? new THREE.InstancedBufferGeometry() : createCanopyPuffGeometry()
+    if (far) {
+      const card = new THREE.PlaneGeometry(2,2)
+      geo.setAttribute('position',card.getAttribute('position'))
+      geo.setAttribute('uv',card.getAttribute('uv'))
+      geo.setIndex(card.index)
+    }
     geo.instanceCount = pi - first
     geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(centres, 3))
     geo.setAttribute('iScaleTilt', new THREE.InstancedBufferAttribute(iScaleTilt.subarray(first*4,pi*4), 4))
@@ -589,7 +679,7 @@ export function tropicalCanopy(
     geo.setAttribute('iMeta', new THREE.InstancedBufferAttribute(iMeta.subarray(first*4,pi*4), 4))
     geo.boundingSphere = new THREE.Box3().setFromArray(centres).getBoundingSphere(new THREE.Sphere())
     geo.boundingSphere.radius += 25
-    group.add(new THREE.Mesh(geo, canopyMat))
+    group.add(new THREE.Mesh(geo, far ? distant : canopyMat))
   }
 
   if (ti > 0) {
@@ -601,7 +691,7 @@ export function tropicalCanopy(
 
     const trunkMat = new THREE.ShaderMaterial({
       uniforms: {
-        sunDir: { value: sunDir },
+        ...light,
       },
       side: THREE.DoubleSide,
       vertexShader: `
@@ -622,7 +712,7 @@ export function tropicalCanopy(
         varying float vH;
         void main() {
           vec3 bark = mix(vec3(0.14, 0.12, 0.10), vec3(0.22, 0.19, 0.15), vH);
-          gl_FragColor = vec4(rioAerial(bark, world), 1.0);
+          gl_FragColor = vec4(rioAerial(bark*skyTint(), world), 1.0);
         }
       `,
     })

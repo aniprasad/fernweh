@@ -1,32 +1,10 @@
 import * as THREE from 'three'
 import { sceneryFiles } from './assets'
 import { tropicalCanopy } from './rioLandCanopy'
+import { rioHazeGlsl, type RioLight } from './rioLight'
+import { urcaDeck } from './rioWalk'
 
 const { binary, photo } = sceneryFiles('rio/land')
-
-// The bay, city and hills need the same air color along the horizon.
-export const rioHazeGlsl = `
-  uniform vec3 sunDir;
-  vec3 rioHorizon(vec3 ray) {
-    float warm = max(0., dot(normalize(ray.xz + vec2(1.e-5,0.)), normalize(sunDir.xz)));
-    warm *= warm;
-    return mix(vec3(0.815, 0.880, 0.926), vec3(0.927, 0.868, 0.757), warm);
-  }
-  vec3 rioAerial(vec3 rgb, vec3 worldPos) {
-    vec3 delta = worldPos - cameraPosition;
-    float d = length(delta);
-    vec3 ray = delta / max(0.01, d);
-    float sunAlign = max(0.0, dot(ray, sunDir));
-    vec3 horiz = rioHorizon(ray);
-    float hAvg = 0.5 * (max(0.0, cameraPosition.y) + max(0.0, worldPos.y));
-    // Gentle marine humidity weighting keeps low bay haze slightly denser than high crests
-    float marine = 0.76 + 0.36 * exp(-hAvg * 0.0022);
-    float haze = 1.0 - exp(-d * 0.000139 * marine * (1.0 + 0.19 * sunAlign * sunAlign));
-    vec3 air = mix(vec3(.61,.72,.825), horiz, .23*sunAlign + .77*smoothstep(1800., 16600., d));
-    vec3 result = mix(rgb, air, haze);
-    return mix(result, horiz, smoothstep(16800.0, 19200.0, d));
-  }
-`
 
 interface ElevTier {
   x0: number
@@ -126,6 +104,7 @@ interface TerrainMaps {
   reliefNear: THREE.Texture
   reliefFar: THREE.Texture
   granite: THREE.Texture
+  joints: THREE.Texture
   streets: THREE.Texture
   canopyHeight: THREE.Texture
 }
@@ -133,7 +112,7 @@ interface TerrainMaps {
 function buildTerrainMesh(
   buffer: ArrayBuffer,
   maps: TerrainMaps,
-  sunDir: THREE.Vector3,
+  light: RioLight,
 ): THREE.Mesh {
   const count = new DataView(buffer).getUint32(0, true)
   const start = 4 + count * 6 + (count % 2) * 2
@@ -147,16 +126,24 @@ function buildTerrainMesh(
 
   const geo = new THREE.BufferGeometry()
   const pos = new Float32Array(count * 3)
+  const { start: plaza, heading } = urcaDeck
   for (let i = 0; i < count; i++) {
     pos[i * 3] = xz[i * 2]
     pos[i * 3 + 1] = yDm[i] * 0.1
     pos[i * 3 + 2] = xz[i * 2 + 1]
+    const dx = xz[i*2]-plaza.x, dz = xz[i*2+1]-plaza.z
+    if (Math.abs(dx) > 78 || Math.abs(dz) > 78) continue
+    const x = dx*Math.cos(heading)-dz*Math.sin(heading)
+    const z = dx*Math.sin(heading)+dz*Math.cos(heading)
+    // Remove the old roof hummock in the surface survey under the museum.
+    if (x > 0 && x < 16 && z > 13 && z < 61) pos[i*3+1] = Math.min(pos[i*3+1],plaza.y-.34)
   }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setIndex(new THREE.BufferAttribute(indices, 1))
   geo.computeVertexNormals()
 
   maps.granite.wrapS = maps.granite.wrapT = THREE.RepeatWrapping
+  maps.joints.wrapS = maps.joints.wrapT = THREE.RepeatWrapping
 
   const mat = new THREE.ShaderMaterial({
     uniforms: {
@@ -167,9 +154,10 @@ function buildTerrainMesh(
       reliefNear: { value: maps.reliefNear },
       reliefFar: { value: maps.reliefFar },
       granite: { value: maps.granite },
+      joints: { value: maps.joints },
       streets: { value: maps.streets },
       canopyHeight: { value: maps.canopyHeight },
-      sunDir: { value: sunDir },
+      ...light,
     },
     vertexShader: `
       varying vec3 world;
@@ -182,7 +170,7 @@ function buildTerrainMesh(
     `,
     fragmentShader: `
       ${rioHazeGlsl}
-      uniform sampler2D albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, streets, canopyHeight;
+      uniform sampler2D albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, streets, canopyHeight;
       varying vec3 world;
       varying vec3 facing;
 
@@ -193,8 +181,8 @@ function buildTerrainMesh(
         // Vertical world coords along X-wall and Z-wall (slight natural gneiss dip ~9 deg)
         float dipY = -world.y + 0.14 * world.x - 0.09 * world.z;
         vec2 warp = texture2D(granite, vec2(world.x*.42+world.z, -world.y) / 345.).bg - .5;
-        vec2 ux = vec2(world.x + .12*world.z, -world.y) + warp * vec2(6.,12.);
-        vec2 uz = vec2(world.z - .08*world.x, -world.y) + warp * vec2(8.,14.);
+        vec2 ux = vec2(world.x + .12*world.z, -world.y) + warp * vec2(1.25,3.);
+        vec2 uz = vec2(world.z - .08*world.x, -world.y) + warp * vec2(1.7,3.5);
 
         // Two-scale vertical water-runoff striations (listras negras)
         vec3 gLarge = mix(
@@ -225,6 +213,13 @@ function buildTerrainMesh(
         // Combine dark water-runoff striations (g=0 -> dark charcoal cyanobacteria streak, g=1 -> clean granite)
         float streak = smoothstep(.15,.79,mix(gLarge.g,gMed.g,.36) + warp.x*.38);
         float crack = (gLarge.r - .50)*.53 + (gMed.r - .50)*.50 + (gFine.r - .50)*nearW*.68;
+        // Resolve fine seams in a second, undistorted rock projection.
+        // The broad rain stains keep their near-vertical flow.
+        vec2 joint = vec2(world.x+.41*world.z,dipY-.15*world.z);
+        float fault = mix(texture2D(joints,joint/38.).r,
+                          texture2D(joints,vec2(world.z-.37*world.x,dipY)/51.).r,axis);
+        float fissure = 1.-smoothstep(.205,.56,fault);
+        crack += nearW*((fault-.69)*.61-.33*fissure);
         float mineral = mix(gLarge.b, gMed.b, .35) + .38*warp.y;
 
         // Warm Rio rose-beige gneiss <-> silvery-grey granite <-> dark charcoal runoff streaks
@@ -237,7 +232,8 @@ function buildTerrainMesh(
         stone = mix(darkStreak, stone, .35 + .65 * streak);
         // Subtle olive-grey tropical cliff lichen on gentler rock shoulders & upper ledges
         float lichen = smoothstep(0.42, 0.72, n.y) * smoothstep(0.35, 0.78, gMed.b) * smoothstep(35.0, 140.0, world.y);
-        stone = mix(stone, lichenOlive, lichen * 0.38);
+        stone = mix(stone, lichenOlive, lichen*.43);
+        stone = mix(stone,lichenOlive*.55,lichen*nearW*fissure*.74);
 
         // Fine granite crystal sparkle & fracture contrast up close
         stone *= clamp(1.0 + crack * .76 + (sheet - 0.5) * .35, .38, 1.43);
@@ -357,8 +353,13 @@ function buildTerrainMesh(
           rgb = mix(rgb * 0.65, vec3(0.06, 0.13, 0.16), depth * 0.85);
         }
 
-        // Combine vertex normal with baked high-res macro incidence & procedural granite rib relief
-        float macroInc = mix(dot(n, sunDir), rel.r * 2.0 - 1.0, smoothstep(550.0, 3200.0, maxNear));
+        // The western horizon is an angle, not a painted late-afternoon shadow.
+        vec3 blocks = district(world.xz);
+        sunVis = mix(sunVis,sunlightAt(blocks.r)*(1.-.93*shaded),gold);
+        skyAo *= 1.-.46*blocks.b;
+        vec2 apron = (world.xz-vec2(-510.,196.))/vec2(35.,24.);
+        skyAo *= 1.-.62*exp(-dot(apron,apron));
+        float macroInc = mix(dot(n, sunDir), rel.r * 2.0 - 1.0, (1.-gold)*smoothstep(550.0,3200.0,maxNear));
         float incidence = macroInc + rockRelief * rockBlend * 0.24 + canopyBump * forestW * 0.14;
         float directSun = max(0.0, incidence) * sunVis;
 
@@ -368,12 +369,13 @@ function buildTerrainMesh(
         // Subtle warm sand/ocean horizon bounce on shadowed cliff overhangs
         float bounce = max(0.0, dot(n, normalize(vec3(-sunDir.x, -0.22, -sunDir.z)))) * (1.0 - skyUp * 0.55);
         vec3 sunCol = vec3(1.12, 0.90, 0.62);
-        vec3 lit = rgb * (amb + sunCol * directSun + vec3(0.13, 0.14, 0.13) * bounce) * skyAo;
+        vec3 lit = rgb * ((amb + vec3(.13,.14,.13)*bounce)*skyTint() + sunCol*sunTint()*directSun) * skyAo;
+        lit += lampPower*blocks.g*vec3(.81,.48,.216)*mix(.24,.87,urban)*(1.-rockBlend);
 
         // Subtle warm grazing sunlight sheen on sunlit striated granite crystals & beaches
         vec3 halfV = normalize(viewDir + sunDir);
         float graniteSpec = pow(max(0.0, dot(n, halfV)), 28.0) * directSun * (rockBlend * .045 + beachMask * .035);
-        lit += vec3(1.0, 0.89, 0.70) * graniteSpec;
+        lit += vec3(1.0, 0.89, 0.70) * graniteSpec * sunTint();
 
         // Smooth photographic highlight shoulder rolloff (> 0.86)
         lit = mix(lit, vec3(1.0) - 0.14 * exp(-max(vec3(0.0), lit - 0.86) * 7.1), step(vec3(0.86), lit));
@@ -391,7 +393,7 @@ function buildTerrainMesh(
 export async function rioLand(
   scene: THREE.Scene,
   time: THREE.IUniform<number>,
-  sun: THREE.Vector3,
+  light: RioLight,
 ) {
   const [
     terrainBuf,
@@ -404,8 +406,10 @@ export async function rioLand(
     reliefNear,
     reliefFar,
     granite,
+    joints,
     streets,
     canopyHeight,
+    horizon,
   ] = await Promise.all([
     binary('terrain.bin'),
     binary('elev.bin'),
@@ -417,24 +421,50 @@ export async function rioLand(
     photo('relief_near.webp', 2),
     photo('relief_far.webp', 2),
     photo('granite.webp', 4),
+    sceneryFiles('wengen').photo('limestone.webp',4),
     sceneryFiles('rio').photo('streets.webp', 4),
     photo('canopy.png', 2),
+    sceneryFiles('rio').photo('horizon.webp', 2),
   ])
 
+  light.horizonMap.value = horizon
   const elevation = parseElevation(elevBuf)
   const terrain = buildTerrainMesh(
     terrainBuf,
-    { albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, streets, canopyHeight },
-    sun,
+    { albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, streets, canopyHeight },
+    light,
   )
   const canopy = tropicalCanopy(
     treesBuf,
-    { reliefNear, reliefFar, albedoNear, granite, canopyHeight },
+    terrain.geometry,
+    { reliefNear, albedoNear, granite, canopyHeight },
     rioHazeGlsl,
     time,
-    sun,
+    light,
   )
 
-  scene.add(terrain, canopy)
-  return { elevation, terrain: terrain.geometry }
+  // A coastal silhouette in the reflection pass, without re-shading all
+  // the granite and foliage. Seabed triangles must never hide the city.
+  const shoreline = new THREE.Mesh(terrain.geometry, new THREE.ShaderMaterial({
+    uniforms: { ...light },
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec3 world;
+      void main() {
+        world = position;
+        gl_Position = projectionMatrix*viewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `
+      ${rioHazeGlsl}
+      varying vec3 world;
+      void main() {
+        if (world.y < .3) discard;
+        vec3 coast = vec3(.125,.18,.168)*skyTint();
+        coast += vec3(.86,.45,.19)*lampPower*district(world.xz).g;
+        gl_FragColor = vec4(rioAerial(coast, world),1.);
+      }`,
+  }))
+  shoreline.layers.set(1)
+  scene.add(terrain, canopy, shoreline)
+  return { elevation, terrain: terrain.geometry, canopyHeight }
 }

@@ -4,13 +4,15 @@ A first-person travel experience for desktop browsers. Choose a place on the tit
 
 - **01 — First Lift · Swiss Alps.** Climb from Wengen to the Männlichen panorama deck in the Bernese Oberland on a summer morning. Five minutes each way.
 - **02 — East River · New York.** Leave Manhattan's elevated Tramway Plaza, ride alongside the Queensboro Bridge, and look back from the Roosevelt Island terrace. Three minutes each way.
-- **03 — Sugarloaf · Rio de Janeiro.** Climb from Praia Vermelha to Pão de Açúcar in the late afternoon. Each crossing takes two minutes. Walk across Morro da Urca to change cars on the way up and back.
+- **03 — Sugarloaf · Rio de Janeiro.** Climb from Praia Vermelha to Pão de Açúcar in daylight or at sunset. Each crossing takes two minutes. Walk across Morro da Urca to change cars on the way up and back.
 
 **Start journey** puts you at the departure station. Walk through the gates into the open cabin, then choose the ride action. You can change windows, look around, or pause for a photo. Explore the far stop at your own pace, then board again for the return. The cabins wait for you. In Switzerland and New York, **Quick Ride** is a one-minute stretch in midair. The other cabin passes at the halfway point in both modes.
 
 In **Rio** (`?route=rio`), watch the palms and the traffic around Praça General Tibúrcio fall away beneath the first car. At Morro da Urca, press **E** to walk past the historic cabin on display to the ocean terrace. Press **E** again to reach the upper cabin, then depart for Pão de Açúcar. Walk up to the 396 m lookout for the view back across the bay. On the return, change to the lower cabin at Urca. You can interrupt either walk with **E** or **WASD**, explore, and pick up the route again. A full round trip with guided walks takes about 14 minutes, plus any time you spend at the stops.
 
-**Upper line** keeps the 30-second preview from Morro da Urca to Pão de Açúcar. The view turns from Sugarloaf past the descending car to the city and bay. Drag, use the arrow keys, walk or raise the camera to take control during a guided crossing. Reduced motion disables the automatic camera moves in the air. Your album stays with you across both lines.
+Choose **Daylight** (16:34, the default) or **Sunset** (17:20, `?route=rio&time=sunset`). At sunset the light changes continuously, including while you explore. Head straight up for the last sun over the ridge, then linger at the lookout to see the city light up. On the way down, listen for the insects on Urca and look for the station lights reflected in the glass. **P** pauses the sky as well as the ride. The winter sun arc is compressed for the experience; crossings and the clocks on the platforms and postcards run at normal speed.
+
+**Upper line** keeps the 30-second preview from Morro da Urca to Pão de Açúcar. With Sunset selected it starts at 17:25:20, around the time you would reach that stretch on the full journey. The view turns from Sugarloaf past the descending car to the city and bay. Drag, use the arrow keys, walk or raise the camera to take control during a guided crossing. Reduced motion disables the automatic camera moves in the air. Your album stays with you across both lines.
 
 In **New York**, choose **Daylight** (17:40, the default) or **Blue hour** (20:42) before starting either ride. At blue hour the last light fades over Manhattan, windows light up and the ferries cut through the reflections of the city. The station clocks and postcards follow the selected departure, not the computer's clock.
 
@@ -43,7 +45,7 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 9 MB, each loaded only when selected. Rio’s four boarding platforms, street traffic and just under 1 MB of shared surface textures load only for the full journey. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 12 MB, each loaded only when selected. Rio’s four boarding platforms, street traffic and just under 1 MB of shared surface textures load only for the full journey. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
@@ -90,6 +92,8 @@ Terrain is based on [Copernicus DEM GLO-30](https://doi.org/10.5270/ESA-c5d3d65)
 
 Keep the [Rio data credits, licences and liability notices](public/rio/credits.txt) with the scenery and derived media. The static build includes this document under **Controls → Sources, changes and licences**.
 
+The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings, distorted by the wave slopes. One-metre canopy shadows help seat the vegetation against the ground. Nearby roofs, beach furniture, visitors, the aircraft over Guanabara and individual lamps are procedural details, not records of what was there on a particular day.
+
 ### Shared materials
 
 **Poly Haven** ([CC0](https://polyhaven.com/license)) — [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest; [Marble Cliff 04](https://polyhaven.com/a/marble_cliff_04) by Amal Kumar; [Cliff Side](https://polyhaven.com/a/cliff_side) by James Ray Cock, Jenelle van Heerden and Dario Barresi; [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock), [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Brown Planks 03](https://polyhaven.com/a/brown_planks_03) by Rob Tuytel; [Oak Wood Planks](https://polyhaven.com/a/oak_wood_planks) by Dimitrios Savva; [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) by Charlotte Baglioni; [Concrete Wall 007](https://polyhaven.com/a/concrete_wall_007) by Charlotte Baglioni, Dario Barresi and Rico Cilliers. Three.js and Inter license notices are included in `dist\third-party-licenses.txt`.
@@ -109,3 +113,5 @@ The river reflects the skyline, bridge, trees and ferries. The same long waves s
 `python -m tools.rio_land_bake` rebuilds `public\rio\land` using the same Python packages, the public survey and satellite sources listed in the credits, and the shared CC0 cliff texture. The elevation samples are nested at 4, 16 and 88 m spacing; the short spacing interpolates the source data, not a 4 m survey. Regenerate the relief and canopy shadow maps if the sun direction changes.
 
 `python -m tools.rio_city` rebuilds the street map and `public\rio\blocks.bin` from IPP and Open Buildings point tiles `0099` and `009b` (about 145 MB for the two tiles on first run). Each record stores two signed 16-bit offsets in metres followed by four bytes for width and depth in half metres, orientation in 1/256 of a half turn, and height in metres. The bay uses generated wave and wind textures, a reflection map derived from the shared Poly Haven sky, and the local terrain to position boats and shade the water.
+
+After changing Rio terrain, streets or buildings, run `python -m tools.rio_lighting`. This offline pass derives `horizon.webp` (western horizon slope, warm light spill and contact shading, on the street grid) and `lamps.bin` (signed 16-bit east and south offsets in metres). It uses only the shipped data.

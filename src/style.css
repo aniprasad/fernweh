@@ -194,10 +194,11 @@ header {
 #departures button { gap: 8px; padding: 0 15px; height: 36px; }
 #departures svg { width: 17px; height: 17px; }
 #blue-hour[aria-pressed=true] svg { color: #445b99; }
+#sunset[aria-pressed=true] svg { color: #b84519; }
 #daylight[aria-pressed=true] svg { color: #b95616; }
-[data-route=nyc] #welcome .buttons { margin-top: clamp(19px, 3vh, 34px); }
+:is([data-route=nyc], [data-route=rio]) #welcome .buttons { margin-top: clamp(19px, 3vh, 34px); }
 body:not([data-state=ready]) #destinations, body:not([data-state=finished]) .location,
-body:not([data-route=nyc]) #departures,
+body[data-route=wengen] #departures, body:not([data-route=nyc]) #blue-hour, body:not([data-route=rio]) #sunset,
 body:not([data-route=wengen]) .alps-only, body:not([data-route=nyc]) .city-only,
 body[data-route=nyc] .mountains, body:not([data-route=rio]) .rio-only,
 body[data-route=rio] .stations-only,
@@ -525,16 +526,16 @@ dialog small a { color: #eef4ef; text-decoration: underline; text-underline-offs
   .route { margin-top: 8px; font-size: 19px; }
   .buttons { margin-top: 18px; }
   .pace { margin-top: 9px; font-size: 12px; }
-  #departures, [data-route=nyc] #welcome .buttons { margin-top: 12px; }
+  #departures, :is([data-route=nyc], [data-route=rio]) #welcome .buttons { margin-top: 12px; }
   #departures button { height: 30px; font-size: 13px; }
-  [data-route=nyc] #welcome { font-size: 48px; }
-  [data-route=nyc] .edition { margin-bottom: 5px; }
-  [data-route=nyc] .buttons .pill { height: 44px; }
+  :is([data-route=nyc], [data-route=rio]) #welcome { font-size: 48px; }
+  :is([data-route=nyc], [data-route=rio]) .edition { margin-bottom: 5px; }
+  :is([data-route=nyc], [data-route=rio]) .buttons .pill { height: 44px; }
 }
 @media (max-height: 360px) {
-  [data-route=nyc] #welcome h1 { font-size: 39px; }
-  [data-route=nyc] #welcome .edition { display: none; }
-  [data-route=nyc] #welcome { bottom: 23px; }
+  :is([data-route=nyc], [data-route=rio]) #welcome h1 { font-size: 39px; }
+  :is([data-route=nyc], [data-route=rio]) #welcome .edition { display: none; }
+  :is([data-route=nyc], [data-route=rio]) #welcome { bottom: 23px; }
   [data-state=ready]:is([data-route=nyc], [data-route=rio]) #album img { width: 49px; height: 36px; }
 }
 @media (max-width: 390px) {

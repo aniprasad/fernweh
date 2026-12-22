@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { boatyard } from './boatyard'
+import { halos, type Lamp } from './lamps'
 import type { CoastField } from './rioBayCoast'
 
 // Subtle Atlantic/Guanabara swell shared between water shader and hull motion.
@@ -405,7 +406,7 @@ export interface RioFleet {
   update(seconds: number): void
 }
 
-export function rioBayFleet(coast: CoastField): RioFleet {
+export function rioBayFleet(coast: CoastField, lights: THREE.IUniform<number>): RioFleet {
   const group = new THREE.Group()
   group.name = 'Rio Bay fleet'
 
@@ -428,6 +429,15 @@ export function rioBayFleet(coast: CoastField): RioFleet {
   ) {
     const route = resolveLoop(coast, spec)
     if (!route) return
+    const mast = length > 12 ? 9.5 : heelRad ? 10 : length > 8 ? 5.7 : 2.1
+    const running: Lamp[] = [
+      [0,mast,0,0xfff3da,.62,1.7],
+      [-beam*.85,1.86,0,0x60e4a6,.33,1.05], [beam*.85,1.86,0,0xff3924,.33,1.05],
+    ]
+    if (length > 12) {
+      for (const x of [-4.21,4.21]) for (let z=-11;z<=9;z+=2.5) running.push([x,3.7,z,0xffbc70,.78,1.12])
+    }
+    body.add(halos(running,lights))
     const wakeIndex = wakeIntensity > 0 && nextWake < MAX_WAKES ? nextWake++ : -1
     group.add(body)
     vessels.push({
@@ -571,6 +581,7 @@ export function rioBayFleet(coast: CoastField): RioFleet {
   let mooredHulls: THREE.InstancedMesh | null = null
   let mooredTrims: THREE.InstancedMesh | null = null
   if (mooringSites.length > 0) {
+    group.add(halos(mooringSites.map(({x,z,scale}) => [x,8.4*scale,z,0xffe7c3,.46,1.23]),lights))
     const geos = createMooredGeometries()
     const hullMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1 })
     const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.0 })

@@ -18,7 +18,7 @@ any aspect of the Copernicus WorldDEM-30 or damages resulting from its use.
 
 Land colour: Contains modified Copernicus Sentinel data 2026.
 Sentinel-2 L2A scene S2C_23KPQ_20260112_1_L2A, 12 January 2026.
-Cropped, colour corrected, de-shadowed and relit for late afternoon.
+Cropped, colour corrected, de-shadowed and relit for afternoon and sunset.
 https://cds.climate.copernicus.eu/licences/ec-sentinel
 
 Land cover: © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
@@ -31,8 +31,11 @@ Instituto Pereira Passos (IPP) / Prefeitura da Cidade do Rio de Janeiro.
 Data.Rio, CC BY 4.0. Projected, filtered and simplified for shoreline
 and vegetation masks, estimates of station positions, oriented building
 volumes, street surfaces, the perimeter of Praça General Tibúrcio and
-baked shadows. The promenade, historic cabin display, station architecture,
-gardens and local traffic are illustrative, not a survey of visitor facilities.
+baked shadows. The lighting fields combine processed elevations, roof
+volumes and street surfaces to estimate the western horizon, contact
+shading and plausible street and waterfront lamp positions. The promenade,
+historic cabin display, architecture, beach furniture, gardens, vessels
+and air and road traffic are illustrative, not a survey or live service.
 Limite do Município do Rio de Janeiro:
 https://www.data.rio/datasets/3cd6efde472441aaa6c1ad25075190e1_0
 Uso do Solo 2019: https://www.data.rio/datasets/6735155d43f84664ac154d46ca0967a3_10

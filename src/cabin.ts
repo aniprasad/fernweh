@@ -760,14 +760,14 @@ function getLiveryMaterials(carNumber: 1 | 2, route: Route): LiveryMaterials {
 }
 
 // All panes look back into the same cabin, including the moving door leaves.
-function glazing(sun: THREE.Vector3, blueHour: THREE.IUniform<boolean>) {
+function glazing(sun: THREE.Vector3, light: THREE.IUniform<number>) {
   const offset = new THREE.Vector2();
   const glare = { value: 1 };
   const pane = (leaf: -1 | 0 | 1 = 0) => new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
-      uDoor: { value: offset }, uLeaf: { value: leaf }, blueHour, glare, sunDir: { value: sun },
+      uDoor: { value: offset }, uLeaf: { value: leaf }, light, glare, sunDir: { value: sun },
     },
     vertexShader: `
       uniform vec2 uDoor;
@@ -785,7 +785,7 @@ function glazing(sun: THREE.Vector3, blueHour: THREE.IUniform<boolean>) {
       }`,
     fragmentShader: `
       uniform vec3 sunDir;
-      uniform bool blueHour;
+      uniform float light;
       uniform vec2 uDoor;
       uniform float glare;
       varying vec3 vLocal, vPane, vInward, vSight, vWorldSight, vWorldNormal;
@@ -889,20 +889,23 @@ function glazing(sun: THREE.Vector3, blueHour: THREE.IUniform<boolean>) {
         vec3 outsideRefl = mix(vec3(.30, .35, .33), vec3(.86, .89, .91), smoothstep(-.16, .04, wRay.y));
         outsideRefl = mix(outsideRefl, vec3(.56, .73, .91), smoothstep(.04, .48, wRay.y));
         outsideRefl += vec3(1., .95, .85) * (.38 * pow(max(dot(wRay, sunDir), 0.), 10.));
-        if (blueHour) outsideRefl = mix(vec3(.09,.11,.18),vec3(.22,.29,.5),smoothstep(-.13,.27,wRay.y));
+        float west = pow(max(0.,dot(wRay,sunDir)),5.);
+        float warm = (1.-smoothstep(.10,.40,sunDir.y)) * (1.-light);
+        outsideRefl = mix(outsideRefl,vec3(1.,.57,.26),warm*west);
+        outsideRefl = mix(outsideRefl,mix(vec3(.09,.11,.18),vec3(.22,.29,.5),smoothstep(-.13,.27,wRay.y)),light);
 
         // The outer surface of the double glazing returns a softer second image.
         float ledBand = strip(hit.xz) + .24 * strip(hit.xz - .05 * n.xz);
         float ceilRib = 1. - smoothstep(.018, .05, abs(mod(hit.z + .45, .9) - .45));
         ledBand *= 1. - .74 * ceilRib;
-        vec3 ceilCol = blueHour ? vec3(.58, .49, .38) : vec3(.42, .44, .46);
+        vec3 ceilCol = mix(vec3(.42,.44,.46), vec3(.58,.49,.38), light);
         ceilCol = mix(ceilCol * (1. - .64 * ceilRib), vec3(1., .90, .73), min(ledBand, 1.));
 
         vec3 wallCol = mix(vec3(.13, .15, .17), outsideRefl, oppWindow);
         wallCol = mix(wallCol, vec3(.54, .50, .46), sillBead * .48);
         vec3 refl = mix(wallCol, ceilCol, hitCeil);
         refl = mix(refl, vec3(.09, .10, .11), hitFloor);
-        vec3 metal = mix(vec3(.34, .39, .46), blueHour ? vec3(1., .87, .68) : vec3(.96, .98, 1.), rail.y);
+        vec3 metal = mix(vec3(.34, .39, .46), mix(vec3(.96,.98,1.),vec3(1.,.87,.68),light), rail.y);
         refl = mix(refl, metal, rail.x);
         refl = mix(refl, refl * vec3(.95, .99, 1.), .30);
 
@@ -910,7 +913,7 @@ function glazing(sun: THREE.Vector3, blueHour: THREE.IUniform<boolean>) {
         float fresnel = .010 + .185 * pow(grazing, 3.5);
         float luma = clamp(dot(refl, vec3(.299, .587, .114)), 0., 1.);
         float sunGlint = pow(max(dot(wRay, sunDir), 0.), 42.) * (.18 + .82 * grazing) * oppWindow;
-        if (blueHour) sunGlint = 0.;
+        sunGlint *= 1.-light;
         refl += vec3(1., .96, .88) * (sunGlint * .35);
 
         // Uniform metric edge darkening behind the 3D EPDM gaskets (works identically on doors & fixed panes).
@@ -922,7 +925,7 @@ function glazing(sun: THREE.Vector3, blueHour: THREE.IUniform<boolean>) {
 
         float reflAlpha = fresnel * (.35 + .65 * smoothstep(.10, .82, luma)) + sunGlint * .04;
         float room = smoothstep(.25, 1.8, length(vSight) * ndv);
-        float interior = (blueHour ? .12 : .034) * (.62 + .38 * room + .45 * grazing);
+        float interior = mix(.034,.12,light) * (.62 + .38 * room + .45 * grazing);
         reflAlpha += interior * (hitCeil * (.25 + ledBand * 1.18) + rail.x * (.55 + .86 * rail.y));
         reflAlpha *= glare;
         vec3 finalCol = mix(refl, vec3(.045, .052, .058), edge);
@@ -1344,10 +1347,10 @@ function buildMovingDoorLeaf(
 }
 
 // ── PLAYER CABIN #1 (Unified Close-Up Interior + Hero Parked Exterior + Animated -X Doors) ──
-function buildPassengerCabin(mats: PassengerMaterials, route: Route, blueHour: THREE.IUniform<boolean>, sun: THREE.Vector3) {
+function buildPassengerCabin(mats: PassengerMaterials, route: Route, light: THREE.IUniform<number>, sun: THREE.Vector3) {
   const root = new THREE.Group();
   root.name = route === 'rio' ? 'UrcaPassenger' : route === 'nyc' ? 'EastRiverPassenger' : 'WengenCabinPassenger';
-  const glass = glazing(sun, blueHour);
+  const glass = glazing(sun, light);
 
   const frameB = new GeometryBucket();
   const dadoB = new GeometryBucket();
@@ -1381,10 +1384,10 @@ function buildPassengerCabin(mats: PassengerMaterials, route: Route, blueHour: T
   // Project the narrowing patch of platform light through the actual gap.
   mats.floorRubber.onBeforeCompile = shader => {
     shader.uniforms.doorOffset = { value: glass.offset };
-    shader.uniforms.blueHour = blueHour;
+    shader.uniforms.cabinLight = light;
     shader.vertexShader = 'varying vec2 floorPoint;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n floorPoint = position.xz;');
-    shader.fragmentShader = 'varying vec2 floorPoint; uniform vec2 doorOffset; uniform bool blueHour;\n' +
+    shader.fragmentShader = 'varying vec2 floorPoint; uniform vec2 doorOffset; uniform float cabinLight;\n' +
       shader.fragmentShader.replace('#include <opaque_fragment>', `
         vec2 inset = vec2(${IN_W.toFixed(2)}, ${IN_L.toFixed(2)}) - abs(floorPoint);
         float depth = floorPoint.x + 1.85;
@@ -1393,7 +1396,7 @@ function buildPassengerCabin(mats: PassengerMaterials, route: Route, blueHour: T
         float spill = (1. - smoothstep(gap - feather, gap + feather, abs(floorPoint.y)))
           * smoothstep(.0, .22, gap) * (1. - smoothstep(.1, 2.25, depth));
         outgoingLight *= .48 + .52 * smoothstep(0., .26, min(inset.x, inset.y));
-        outgoingLight += diffuseColor.rgb * spill * (blueHour ? vec3(1.56, .93, .48) : vec3(.56, .62, .73));
+        outgoingLight += diffuseColor.rgb * spill * mix(vec3(.56,.62,.73),vec3(1.56,.93,.48),cabinLight);
         #include <opaque_fragment>
       `);
   };
@@ -2122,8 +2125,13 @@ function buildBondinho(mats: PassingMaterials) {
     hanger.addBox(.13,.2,1.57,side*.18,TRUNNION_Y,0);
   }
   for (let i=0; i<13; i++) hanger.addBox(.04,.036,.43,0,2.96+i*.31,0);
-  const ivory = mats.scarletHull.clone();
+  const ivory = mats.scarletHull;
   ivory.color.setHex(0xfff7e1);
+  for (const x of [-.94,.94]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(.086,.038,4.5), mats.ledDiffuser);
+    strip.position.set(x,2.395,0);
+    car.add(strip);
+  }
   for (const mesh of [
     shell.buildMesh(ivory, 'Ivory roof and skirt'),
     frame.buildMesh(mats.anthraciteFrame, 'Bondinho frame'),
@@ -2434,7 +2442,7 @@ function getBogieInstance(mats: SharedMaterials): THREE.Group {
 
 // The lit roof strips bounce softly onto the paint and lettering. The
 // templates are shared with subsequent rides; keep lighting on local copies.
-function tramFinish(mats: PassengerMaterials | PassingMaterials) {
+function tramFinish(mats: PassengerMaterials | PassingMaterials, rio: boolean) {
   mats.scarletHull = mats.scarletHull.clone();
   mats.ledDiffuser = mats.ledDiffuser.clone();
   mats.acousticCeiling = mats.acousticCeiling.clone();
@@ -2454,35 +2462,32 @@ function tramFinish(mats: PassengerMaterials | PassingMaterials) {
   lamp.position.set(0, CEILING_Y + .04, 0);
   return {
     lamp,
-    setEvening(evening: boolean) {
-      lamp.intensity = evening ? 10.2 : 0;
+    setLevel(level: number) {
+      lamp.intensity = (rio ? 7.4 : 10.2) * level;
       if ('exteriorDarkGlass' in mats) {
-        mats.exteriorDarkGlass.opacity = evening ? .39 : .58;
-        mats.exteriorDarkGlass.emissive.setHex(evening ? 0x493021 : 0);
+        mats.exteriorDarkGlass.opacity = THREE.MathUtils.lerp(rio ? .44 : .58, .39, level);
+        mats.exteriorDarkGlass.emissive.setHex(rio ? 0x825230 : 0x493021).multiplyScalar(level);
       }
-      mats.acousticCeiling.emissiveIntensity = evening ? .42 : 0;
-      mats.scarletHull.emissive.setHex(evening ? 0x7a0e04 : 0);
-      mats.ledDiffuser.emissiveIntensity = evening ? 1.28 : .42;
-      for (const decal of decals) decal.emissiveIntensity = evening ? .52 : 0;
+      mats.acousticCeiling.emissiveIntensity = .42 * level;
+      mats.scarletHull.emissive.setHex(rio ? 0x655045 : 0x7a0e04).multiplyScalar(level);
+      mats.ledDiffuser.emissiveIntensity = .42 + .86 * level;
+      for (const decal of decals) decal.emissiveIntensity = .52 * level;
     },
   };
 }
 
-export function createPassengerCar(route: Route, blueHour: THREE.IUniform<boolean>, sun: THREE.Vector3) {
+export function createPassengerCar(route: Route, light: THREE.IUniform<number>, sun: THREE.Vector3) {
   const materials = getPassengerMaterials(route);
-  if (route === 'rio') {
-    materials.scarletHull = materials.scarletHull.clone();
-    materials.scarletHull.color.setHex(0xfff7e1);
-  }
-  const lighting = route === 'nyc' ? tramFinish(materials) : undefined;
-  const cabin = buildPassengerCabin(materials, route, blueHour, sun);
+  const lighting = route === 'wengen' ? undefined : tramFinish(materials, route === 'rio');
+  if (route === 'rio') materials.scarletHull.color.setHex(0xfff7e1);
+  const cabin = buildPassengerCabin(materials, route, light, sun);
   if (lighting) cabin.car.add(lighting.lamp);
   return { ...cabin, lighting };
 }
 
 export function createPassingCar(route: Route) {
   const materials = getPassingMaterials(route);
-  const lighting = route === 'nyc' ? tramFinish(materials) : undefined;
+  const lighting = route === 'wengen' ? undefined : tramFinish(materials, route === 'rio');
   const cabin = route === 'rio' ? buildBondinho(materials) : buildPassingCabin(materials, route === 'nyc');
   if (lighting) cabin.car.add(lighting.lamp);
   return { ...cabin, lighting };

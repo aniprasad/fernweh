@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { sceneryFiles } from './assets'
 import { MAX_WAKES, RIO_SWELL, rioBayFleet } from './rioBayBoats'
 import { buildCoastField, type CoastField } from './rioBayCoast'
-import { rioHazeGlsl } from './rioLand'
+import { rioHazeGlsl, type RioLight } from './rioLight'
+import { waterMirror } from './tidalWater'
 
 const RIO_ATMOSPHERE = `
   ${rioHazeGlsl}
@@ -10,7 +11,8 @@ const RIO_ATMOSPHERE = `
   uniform sampler2D skyMap;
 
   vec2 rioSkyUV(vec3 dir) {
-    float sunU = atan(sunDir.z, sunDir.x) / 6.2831853;
+    // Keep clouds on the sky, not attached to the descending sun.
+    float sunU = atan(-.26, -.86) / 6.2831853;
     float facing = max(0., dot(dir, sunDir));
     // Gentle high-cloud drift purely from ride time; keep sun and horizon anchored.
     float drift = .055 * sin(time * .0045) * (1. - smoothstep(.72, .99, facing));
@@ -54,13 +56,37 @@ const RIO_ATMOSPHERE = `
     vec3 roll = .89 + .11 * (1. - exp(-max(vec3(0.), sky - .89) / .11));
     sky = mix(sky, roll, step(vec3(.89), sky));
 
-    // Fuse seamlessly into exact horizon haze.
     float mist = 1. - exp(-h * 5.0);
-    return mix(rioHorizon(dir), sky, mist);
+    vec3 horizon = rioHorizon(dir);
+    sky = mix(horizon, sky, mist);
+    if (gold > 0.) {
+      float west = westward(dir);
+      float glow = pow(west,3.4);
+      float accent = exp(-h*5.2);
+      vec3 high = mix(vec3(.132,.311,.57),vec3(.055,.107,.288),dusk);
+      high = mix(high,vec3(.015,.037,.11),night);
+      vec3 middle = mix(vec3(.40,.55,.74),vec3(.91,.56,.39),glow);
+      middle = mix(middle,mix(vec3(.242,.271,.56),vec3(.674,.29,.429),glow),dusk);
+      middle = mix(middle,vec3(.073,.12,.27),night);
+      vec3 air = mix(high,middle,exp(-h*2.85));
+      air = mix(air,horizon,exp(-h*10.));
+      float thickness = smoothstep(.35,.91,photo.r);
+      float rim = smoothstep(.74,.985,photo.g);
+      vec3 vapor = air*vec3(.55,.52,.62) + vec3(.125,.124,.18)*thickness;
+      vapor += vec3(1.,.42,.135)*(.23+.77*glow)*(.28+.72*rim)*(.21+.79*accent);
+      vapor = mix(vapor,air*vec3(.46,.51,.74),night);
+      air = mix(air,vapor,cloudMask*smoothstep(.018,.143,h)*.86);
+      air += solarGlow(dir)-grazingGlow(dir)*exp(-h*10.);
+      sky = mix(sky,air,gold);
+      float disk = 1.-smoothstep(.0051,.0078,length(dir-sunDir));
+      float hot = exp(-length(dir-sunDir)*54.);
+      sky += (disk*vec3(1.2,1.,.83) + hot*vec3(.49,.24,.11))*smoothstep(-.009,.001,sunDir.y);
+    }
+    return min(sky,vec3(1.));
   }
 `
 
-function createSkyDome(skyMap: THREE.Texture, time: THREE.IUniform<number>, sunDir: THREE.IUniform<THREE.Vector3>) {
+function createSkyDome(skyMap: THREE.Texture, time: THREE.IUniform<number>, light: RioLight) {
   skyMap.wrapS = THREE.RepeatWrapping
   skyMap.wrapT = THREE.ClampToEdgeWrapping
   const dome = new THREE.Mesh(
@@ -68,7 +94,7 @@ function createSkyDome(skyMap: THREE.Texture, time: THREE.IUniform<number>, sunD
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { skyMap: { value: skyMap }, time, sunDir },
+      uniforms: { skyMap: { value: skyMap }, time, ...light },
       vertexShader: `
         varying vec3 ray;
         void main() {
@@ -106,7 +132,8 @@ function createBayWater(
   streaks: THREE.Texture,
   coast: CoastField,
   time: THREE.IUniform<number>,
-  sunDir: THREE.IUniform<THREE.Vector3>,
+  light: RioLight,
+  mirror: ReturnType<typeof waterMirror>,
   wakePosDir: THREE.Vector4[],
   wakeParams: THREE.Vector4[],
 ) {
@@ -119,7 +146,7 @@ function createBayWater(
   const material = new THREE.ShaderMaterial({
     uniforms: {
       time,
-      sunDir,
+      ...light, ...mirror.uniforms,
       skyMap: { value: skyMap },
       waves: { value: waves },
       streaks: { value: streaks },
@@ -172,6 +199,9 @@ function createBayWater(
       uniform vec4 swell[SWELLS];
       uniform vec4 wakePosDir[MAX_WAKES];
       uniform vec4 wakeParams[MAX_WAKES];
+      uniform sampler2D reflected, depthMap;
+      uniform vec2 depthScale;
+      uniform mat4 projected;
       varying vec3 world;
 
       vec3 reflectSky(vec3 reflDir, float blur) {
@@ -179,6 +209,29 @@ function createBayWater(
         vec2 uv = rioSkyUV(d);
         vec3 photo = textureLod(skyMap, uv, blur).rgb;
         return gradeRioSky(d, photo);
+      }
+
+      // At the shoreline the reflected path is very short. Farther out
+      // the same wave slope can stretch a single lit window into a ribbon.
+      vec3 reflectedCity(vec3 sky, vec3 eye, vec3 n, float blur, vec2 chop) {
+        vec4 point = projected * vec4(world.x,0.,world.z,1.);
+        vec2 screen = point.xy / max(.001,point.w);
+        vec2 uv = screen*.5+.5;
+        float z = textureLod(depthMap,uv,0.).x;
+        float path = clamp(1.-point.w*(depthScale.x + z*depthScale.y),0.,1.);
+        vec4 turn = projected*vec4(reflect(-eye,n)-reflect(-eye,vec3(0.,1.,0.)),0.);
+        vec2 shift = turn.xy-screen*turn.w;
+        shift *= (.078+.44*path)/(1.+3.*length(shift));
+        // Even after individual waves shrink below a pixel, their angular
+        // spread breaks up the reflected skyline. The mirror clears to
+        // transparent black, so filtered coverage stays attached to land.
+        shift = shift*vec2(.53,1.68) + chop*vec2(.014,.078)*(.35+.65*path);
+        vec2 bent = clamp(uv+shift,.002,.998);
+        vec4 detail = textureLod(reflected,bent,.54*blur+.46);
+        vec4 spread = textureLod(reflected,bent,blur+1.69);
+        vec4 wall = mix(detail,spread,.58);
+        vec3 result = sky*(1.-wall.a)+wall.rgb;
+        return mix(sky,result,.68) + lampPower*(detail.rgb*detail.rgb*1.86+spread.rgb*.4);
       }
 
       // Curved Kelvin V-wake + foaming prop wash for motorboats and sailing sloops.
@@ -263,6 +316,7 @@ function createBayWater(
         float depth = mix(1., cData.g, inCoast);
         float cliff = mix(0., cData.b, inCoast);
         float sunLit = mix(1., cData.a, inCoast);
+        sunLit = mix(sunLit,sunlightAt(district(p).r),gold);
 
         // Large-scale organic gusts and elongated Rio SE->NW sea-breeze wind streaks.
         // Incommensurate scales and rotations completely suppress tiling across 20+ km.
@@ -357,15 +411,17 @@ function createBayWater(
         // Clean cool blue-teal in mountain shadows, warm sunlit clarity in open bay.
         body *= mix(vec3(.48, .69, .82), vec3(1.01, .99, .95), sunLit);
         body *= 1. + .09 * wA.z * fA + .06 * wB.z * fB - .11 * slick;
-        body *= hullAO;
+        body *= hullAO*skyTint()*mix(vec3(1.),vec3(.71,.76,1.12),dusk);
 
         // Single-pass sky-dome reflection with roughness driven by wind streaks & distance.
         vec3 reflDir = reflect(-eye, n);
         float reflBlur = mix(.30, 2.45, clamp(breeze * .64 - slick * .38 + smoothstep(1.2, 9., span) * .38, 0., 1.));
         vec3 skyRefl = reflectSky(reflDir, reflBlur);
+        vec2 corrugation = texture2D(waves,(rotA*p-vec2(1.35,.43)*time)/374.).rg-.5;
+        skyRefl = reflectedCity(skyRefl,eye,n,reflBlur,corrugation*breeze);
         // Keep shadowed-water reflection clean cool teal-blue instead of muddy brown.
         float cliffShade = cliff * (1. - smoothstep(0., .28, shoreDist));
-        skyRefl = mix(skyRefl, vec3(.10, .24, .29), cliffShade * .38 + (1. - sunLit) * .22);
+        skyRefl = mix(skyRefl, vec3(.10, .24, .29)*skyTint(), cliffShade * .38 + (1. - sunLit) * .13);
 
         // Calm wind slicks show clearer sky sheen ribbons from 300 m up.
         float fresnel = .024 + .86 * pow(1. - cosine, 4.75);
@@ -395,13 +451,23 @@ function createBayWater(
         // 3) Crisp warm specular sparkle on individual tilted wave crests facing the sun.
         float sparkle = pow(align, 210.) * (.55 + .45 * fB) * (1. - .30 * slick);
 
-        vec3 sunWarm = vec3(1.0, .82, .52);
-        vec3 sunCore = vec3(1.0, .92, .72);
+        vec3 sunWarm = mix(vec3(1.,.82,.52),vec3(1.44,.54,.115),gold);
+        vec3 sunCore = mix(vec3(1.,.92,.72),vec3(1.56,.86,.31),gold);
         float wakeDamp = 1. - foam * .75;
         vec3 rawSun = sunWarm * broadTrack + sunCore * (glitter + sparkle);
         // Gentle filmic shoulder so even the sun-path heart retains warm golden wave texture.
         vec3 sunPath = rawSun / (1. + rawSun * 1.12);
-        water += sunLit * wakeDamp * sunPath;
+        water += direct * sunLit * wakeDamp * sunPath;
+        if (lampPower > .01) {
+          for (int i = 0; i < MAX_WAKES; i++) {
+            vec2 d = wakePosDir[i].xy-p;
+            float scale = wakeParams[i].x;
+            if (wakeParams[i].z < .01 || dot(d,d)>36000.) continue;
+            vec3 ray = vec3(d.x,3.5*scale,d.y);
+            float miss = max(0.,1.-dot(normalize(eye+normalize(ray)),n));
+            water += lampPower*vec3(1.,.55,.23)*scale*(exp(-640.*miss)+.25*exp(-115.*miss));
+          }
+        }
 
         // Delicate animated white shoreline surf / swash along beaches and granite headlands.
         float surfZone = 1. - smoothstep(.002, .028 + .022 * sandyAmt, shoreDist);
@@ -411,7 +477,7 @@ function createBayWater(
         foam = max(foam, max(surfMask * .62, shoreLine * .75) * (1. - .55*bayZone));
 
         vec3 foamColor = mix(vec3(.58, .66, .74), vec3(.935, .945, .91), sunLit);
-        water = mix(water, foamColor, foam);
+        water = mix(water, foamColor*skyTint(), foam);
 
         gl_FragColor = vec4(rioAerial(water, world), 1.);
       }`,
@@ -427,7 +493,7 @@ function createBayWater(
 export async function rioBay(
   scene: THREE.Scene,
   time: THREE.IUniform<number>,
-  sun: THREE.Vector3,
+  light: RioLight,
   elevation: (x: number, z: number) => number,
 ) {
   const sharedSky = sceneryFiles('wengen')
@@ -440,18 +506,46 @@ export async function rioBay(
     bayAssets.photo('env.webp'),
   ])
 
-  const sunDir = { value: sun }
-  const coast = buildCoastField(elevation, sunDir.value)
-  const fleet = rioBayFleet(coast)
-  const skyDome = createSkyDome(skyMap, time, sunDir)
-  const water = createBayWater(skyMap, waves, streaks, coast, time, sunDir, fleet.wakePosDir, fleet.wakeParams)
+  const coast = buildCoastField(elevation, light.sunDir.value)
+  const fleet = rioBayFleet(coast, light.lampPower)
+  const skyDome = createSkyDome(skyMap, time, light)
+  const mirror = waterMirror(scene,768,432)
+  const water = createBayWater(skyMap, waves, streaks, coast, time, light, mirror, fleet.wakePosDir, fleet.wakeParams)
 
   envMap.flipY = true
   envMap.mapping = THREE.EquirectangularReflectionMapping
   envMap.colorSpace = THREE.SRGBColorSpace
   scene.environment = envMap
   scene.add(skyDome, water, fleet.group)
+  const last = new THREE.Vector3(), forward = new THREE.Vector3(), current = new THREE.Vector3()
+  let lastLight = -1, fov = 0, aspect = 0
   return {
+    reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      const position = current.setFromMatrixPosition(camera.matrixWorld)
+      const moved = last.distanceToSquared(position) > 1.5
+      current.setFromMatrixColumn(camera.matrixWorld,2)
+      const brightness = light.gold.value + light.dusk.value + light.night.value
+      // The waves and vessel glints remain live. The reflected geography
+      // is static and the mirrored camera covers a margin around the frame.
+      if (!moved && forward.dot(current) > .9994 && Math.abs(lastLight-brightness) < .002 &&
+          fov === camera.getEffectiveFOV() && aspect === camera.aspect) return
+      const alpha = renderer.getClearAlpha()
+      try {
+        renderer.setClearAlpha(0)
+        mirror.reflect(renderer,camera)
+      } finally {
+        renderer.setClearAlpha(alpha)
+      }
+      last.setFromMatrixPosition(camera.matrixWorld)
+      forward.copy(current)
+      lastLight = brightness
+      fov = camera.getEffectiveFOV()
+      aspect = camera.aspect
+    },
+    dispose() {
+      lastLight = -1
+      mirror.dispose()
+    },
     update() {
       fleet.update(time.value)
     },

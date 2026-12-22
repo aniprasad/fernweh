@@ -2,13 +2,78 @@ import * as THREE from 'three'
 import { Architecture } from './architecture'
 import { sceneryFiles } from './assets'
 import { soaringBirds } from './birds'
+import { boatyard } from './boatyard'
 import type { Journey } from './journey'
+import { halos } from './lamps'
 import { rioUpper } from './lift'
 import { rioBay } from './rioBay'
 import { corcovado, neighborhoods } from './rioCity'
-import { rioHazeGlsl, rioLand } from './rioLand'
+import { rioLand } from './rioLand'
+import { rioLighting, rioHazeGlsl, type RioRig } from './rioLight'
 import type { createRioStations } from './rioStops'
 import { bystanders } from './walkers'
+
+// From the upper line you can look down on departures from Santos Dumont.
+// A small, unbranded silhouette banking out over the bay, not live traffic.
+function overflight() {
+  const { face, geometry } = boatyard()
+  const white = 0xf6f3e7, blue = 0x1f6178
+  const sections = [[-18,.23,1.58],[-11,1.64,.14],[-6,1.86,0],[13,1.86,0],[16.53,1.08,-.24],[18,.08,-.59]]
+  const ring = (i: number,j: number) => {
+    const [z,r,y] = sections[i], a = Math.PI*j/6
+    return new THREE.Vector3(Math.sin(a)*r,y+Math.cos(a)*r,z)
+  }
+  for (let i=1;i<sections.length;i++) {
+    for (let j=0;j<12;j++) {
+      const a = ring(i-1,j), b = ring(i-1,j+1), c = ring(i,j+1), d = ring(i,j)
+      const paint = (j===2 || j===9) && i<5 ? 0x314656 : j>=4 && j<=7 ? 0x738598 : white
+      face(a,b,c,paint)
+      face(a,c,d,paint)
+    }
+  }
+  const body = new Architecture()
+  for (const side of [-1,1]) {
+    const wing = (root: number, width: number, span: number, sweep: number, y: number) => {
+      const a = new THREE.Vector3(0,y,root), b = new THREE.Vector3(0,y,root+width)
+      const c = new THREE.Vector3(side*span,y+1.4,root-sweep)
+      const d = new THREE.Vector3(side*span,y+1.4,root-sweep+1.57)
+      face(a,b,c,white)
+      face(c,b,d,white)
+    }
+    wing(-4.6,8.4,17,4.81,-.64)
+    wing(-17,4,6.26,1.3,1.28)
+    body.rod(blue,[side*5,-1.61,.2],[side*5,-1.61,4.31],1.15)
+    body.rod(0x24292b,[side*5,-1.61,4.32],[side*5,-1.61,4.51],1.07)
+  }
+  face(new THREE.Vector3(0,.7,-11),new THREE.Vector3(0,7.8,-18),new THREE.Vector3(0,1.4,-18),blue)
+  const jet = body.finish()
+  jet.name = 'Santos Dumont · Guanabara'
+  const power = { value: 0 }
+  jet.add(new THREE.Mesh(geometry(),new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})),
+    halos([[0,-1,16,0xffedc8,.73,1.6],[-17,.76,-8.6,0xff5337,.52],[17,.76,-8.6,0x39d098,.52]],power))
+  const path = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-258,12,-3930), new THREE.Vector3(-95,109,-2730),
+    new THREE.Vector3(280,191,-1775), new THREE.Vector3(1250,319,-1160),
+    new THREE.Vector3(4200,740,-840), new THREE.Vector3(12900,1630,-1320),
+  ])
+  const duration = path.getLength()/83
+  const heading = new THREE.Vector3()
+  return {
+    jet,
+    update(t: number) {
+      const age = (t+8)%320
+      jet.visible = age<duration
+      if (!jet.visible) return
+      const u = age/duration
+      path.getPointAt(u,jet.position)
+      path.getTangentAt(u,heading)
+      const bank = THREE.MathUtils.smoothstep(age,10,24)*(1-THREE.MathUtils.smoothstep(age,25,43))
+      jet.rotation.set(-Math.asin(heading.y),Math.atan2(heading.x,heading.z),-.39*bank,'YXZ')
+      power.value = THREE.MathUtils.smoothstep(age,0,2)*(1-THREE.MathUtils.smoothstep(u,.53,1))
+      jet.scale.setScalar(THREE.MathUtils.smoothstep(age,0,1)*(1-THREE.MathUtils.smoothstep(u,.76,1)))
+    },
+  }
+}
 
 // Lightweight silhouettes for the menu and the midspan preview.
 function terminal(upper: boolean) {
@@ -98,27 +163,31 @@ function terminal(upper: boolean) {
   return hall
 }
 
-export async function rio(scene: THREE.Scene, passing: THREE.Group, sun: THREE.Vector3,
+export async function rio(scene: THREE.Scene, passing: THREE.Group, rig: RioRig,
   progress: (amount: number) => void) {
   const time = { value: 0 }
-  const [{ elevation, terrain }, blocks] = await Promise.all([
-    rioLand(scene, time, sun), sceneryFiles('rio').binary('blocks.bin'),
+  const lighting = rioLighting(scene,rig)
+  const light = lighting.uniforms
+  const files = sceneryFiles('rio')
+  const [{ elevation, terrain, canopyHeight }, blocks, lamps] = await Promise.all([
+    rioLand(scene, time, light), files.binary('blocks.bin'), files.binary('lamps.bin'),
   ])
   progress(.55)
-  const bay = await rioBay(scene, time, sun, elevation)
+  const bay = await rioBay(scene, time, light, elevation)
   progress(.8)
   scene.fog = new THREE.FogExp2(0xb2c5d2, .00013)
   scene.environmentIntensity = .85
   const roofs = new THREE.Group()
   roofs.add(terminal(false), terminal(true))
-  scene.add(neighborhoods(blocks, elevation, sun), corcovado(elevation), roofs)
+  scene.add(neighborhoods(blocks, lamps, elevation, light), corcovado(elevation,light), roofs)
   let stations: Awaited<ReturnType<typeof createRioStations>> | undefined
   const flock = soaringBirds(time, `${rioHazeGlsl}
     varying vec3 world;
     vec3 aerial(vec3 color) { return rioAerial(color, world); }
   `, 'vulture')
-  flock.birds.material.uniforms.sunDir = { value: sun }
-  scene.add(flock.birds)
+  Object.assign(flock.birds.material.uniforms,light)
+  const flight = overflight()
+  scene.add(flock.birds,flight.jet)
   const passengers = bystanders([
     [-1.14,.02,-1.8,-2,4], [-1.19,.02,-.96,-1.2,12], [.12,.02,2.2,-.35,29],
     [.95,.02,-1.62,1.87,16], [1.12,.02,1.45,1.42,23], [1.14,.02,.71,1.17,11],
@@ -127,13 +196,16 @@ export async function rio(scene: THREE.Scene, passing: THREE.Group, sun: THREE.V
   passing.add(passengers.group)
   progress(1)
   return {
+    reflect: bay.reflect,
+    dispose: bay.dispose,
     async loadStations() {
       if (stations) return
       const { createRioStations } = await import('./rioStops')
-      stations = await createRioStations(sun, terrain)
+      stations = await createRioStations(light, terrain, canopyHeight)
       scene.add(stations.group)
     },
     update(seconds: number, trip: Journey, eye: THREE.Vector3) {
+      lighting.update(trip)
       roofs.visible = trip.quick
       if (stations) {
         stations.group.visible = !trip.quick
@@ -142,6 +214,7 @@ export async function rio(scene: THREE.Scene, passing: THREE.Group, sun: THREE.V
       time.value = seconds
       passengers.update(seconds)
       flock.update(seconds)
+      flight.update(seconds)
       bay.update()
     },
   }

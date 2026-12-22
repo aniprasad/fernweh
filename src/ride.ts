@@ -37,6 +37,7 @@ export class Ride {
   private readonly bounce = new THREE.DirectionalLight(0xe0edff, .45)
   private readonly hemisphere = new THREE.HemisphereLight(0xe3edff, 0xcac5b4, 1.28)
   private readonly blueHour = { value: false }
+  private readonly cabinLight = { value: 0 }
   private readonly sunlight = new THREE.Vector3(9, 11, 5).normalize()
   private readonly reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shadowRadius = 0
@@ -65,7 +66,7 @@ export class Ride {
       this.hemisphere.groundColor.setHex(0x88a49a)
       this.bounce.position.set(2, 3, 7)
     }
-    this.passenger = createPassengerCar(route, this.blueHour, this.sunlight)
+    this.passenger = createPassengerCar(route, this.cabinLight, this.sunlight)
     this.other = createPassingCar(route)
     this.passenger.car.add(this.camera)
     this.scene.add(this.passenger.car, this.other.car, createLift(route), this.sun, this.sun.target,
@@ -74,8 +75,9 @@ export class Ride {
 
   private cityLight(evening: boolean) {
     this.blueHour.value = evening
-    this.passenger.lighting?.setEvening(evening)
-    this.other.lighting?.setEvening(evening)
+    this.cabinLight.value = Number(evening)
+    this.passenger.lighting?.setLevel(this.cabinLight.value)
+    this.other.lighting?.setLevel(this.cabinLight.value)
     // Keep a single shader variant when the menu swaps light. The night
     // sky casts no sharp shadow, so it doesn't need a new map every frame.
     this.sun.shadow.autoUpdate = !evening
@@ -97,7 +99,9 @@ export class Ride {
       this.city = await eastRiver(this.scene, this.other.car, progress, this.blueHour)
     } else if (this.route === 'rio') {
       const { rio } = await import('./rio')
-      this.coast = await rio(this.scene, this.other.car, this.sunlight, progress)
+      this.coast = await rio(this.scene, this.other.car, {
+        direction: this.sunlight, key: this.sun, fill: this.hemisphere, bounce: this.bounce, lamps: this.cabinLight,
+      }, progress)
     } else {
       this.landscape = await addScenery(this.scene, progress)
     }
@@ -135,6 +139,7 @@ export class Ride {
     })
     geometries.forEach(geometry => geometry.dispose())
     this.city?.dispose()
+    this.coast?.dispose()
     textures.forEach(texture => {
       if (!texture.renderTarget) texture.dispose()
     })
@@ -204,16 +209,16 @@ export class Ride {
     this.sampleSeconds = this.sampleFrames = 0
   }
 
-  cover(blueHour = this.trip.blueHour) {
+  cover(evening = this.trip.blueHour || this.trip.sunset) {
     const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
-    this.trip = new Journey('quick', this.route, blueHour)
+    this.trip = new Journey('quick', this.route, evening)
     this.trip.seconds = this.trip.duration / 2 + .63
     this.trip.x = -1.07
     this.trip.z = -1.4
     this.trip.pitch = -.18 - narrow * .25
     this.trip.yaw = 1.35 - narrow * .24
     if (this.route === 'nyc') {
-      this.cityLight(blueHour)
+      this.cityLight(evening)
       this.trip.seconds = 30.88 - .25 * narrow
       this.trip.clock = this.trip.seconds
       this.trip.x = -1.42
@@ -243,7 +248,7 @@ export class Ride {
     }
     if (mode === 'round') await this.coast?.loadStations()
     await this.waitForGraphics()
-    this.trip = new Journey(mode, this.route, this.trip.blueHour)
+    this.trip = new Journey(mode, this.route, this.trip.blueHour || this.trip.sunset)
     this.motionPixels = pixelBudget
     this.zoom = 1
     this.resize()
@@ -324,7 +329,11 @@ export class Ride {
     const time = sway ? trip.clock : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
     this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds)
-    this.coast?.update(time, trip, eye)
+    if (this.coast) {
+      this.coast.update(time, trip, eye)
+      this.passenger.lighting?.setLevel(this.cabinLight.value)
+      this.other.lighting?.setLevel(this.cabinLight.value)
+    }
     this.passenger.setDoorOpening(trip)
     if (this.stations) {
       this.stations.group.visible = !trip.quick
@@ -342,6 +351,7 @@ export class Ride {
     }
     this.sun.position.copy(eye).addScaledVector(this.sunlight, radius * 2.5)
     this.city?.reflect(this.renderer, this.camera)
+    this.coast?.reflect(this.renderer, this.camera)
     this.renderer.render(this.scene, this.camera)
   }
 

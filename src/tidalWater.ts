@@ -244,36 +244,24 @@ const optics = `
     gl_FragColor = vec4(mix(aerial(water),atmosphere(),smoothstep(1860.,3210.,range)),1.);
   }`
 
-export function tidalWater(scene: THREE.Scene, sky: string, time: THREE.IUniform<number>, wakes: {course: THREE.Vector4, scale: number}[],
-  ripples: THREE.Texture, banks: ArrayBuffer, shadowHeights: THREE.Texture, car: THREE.Vector3, other: THREE.Vector3,
-  blueHour: THREE.IUniform<boolean>) {
+// Only layer 1 contributes to the reflection. The caller decides when the
+// mirrored view needs refreshing; all tiles of a print use the same pass.
+export function waterMirror(scene: THREE.Scene, width: number, height: number) {
   const mirror = new THREE.PerspectiveCamera()
   mirror.layers.set(1)
   mirror.matrixAutoUpdate = false
   const flip = new THREE.Matrix4().makeScale(1,-1,1)
   const projected = new THREE.Matrix4()
   const depthScale = new THREE.Vector2()
-  const target = new THREE.WebGLRenderTarget(768, 432, {
-    depthTexture: new THREE.DepthTexture(768, 432),
+  const target = new THREE.WebGLRenderTarget(width, height, {
+    depthTexture: new THREE.DepthTexture(width, height),
     generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
   })
-  const { map, grid } = waterline(banks)
-  ripples.wrapS = ripples.wrapT = THREE.RepeatWrapping
-  const surface = new THREE.Mesh(new THREE.RingGeometry(0,1,136,132).rotateX(-Math.PI/2), new THREE.ShaderMaterial({
-    uniforms: {
-      time, blueHour, projected: { value: projected }, depthScale: { value: depthScale }, waves: { value: swell },
-      reflected: { value: target.texture }, depthMap: { value: target.depthTexture }, ripples: { value: ripples },
-      banks: { value: map }, grid: { value: grid }, shadowHeights: { value: shadowHeights },
-      wakes: { value: wakes }, car: { value: car }, other: { value: other },
-    },
-    defines: { BOATS: wakes.length, SWELLS: swell.length },
-    vertexShader: vertex, fragmentShader: sky + optics,
-  }))
-  surface.name = 'East River tide'
-  surface.renderOrder = 2
-  surface.frustumCulled = false
-  scene.add(surface)
   return {
+    uniforms: {
+      projected: { value: projected }, depthScale: { value: depthScale },
+      reflected: { value: target.texture }, depthMap: { value: target.depthTexture },
+    },
     reflect(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       mirror.matrix.copy(flip).multiply(camera.matrixWorld).multiply(flip)
       mirror.updateMatrixWorld(true)
@@ -297,4 +285,26 @@ export function tidalWater(scene: THREE.Scene, sky: string, time: THREE.IUniform
     },
     dispose() { target.dispose() },
   }
+}
+
+export function tidalWater(scene: THREE.Scene, sky: string, time: THREE.IUniform<number>, wakes: {course: THREE.Vector4, scale: number}[],
+  ripples: THREE.Texture, banks: ArrayBuffer, shadowHeights: THREE.Texture, car: THREE.Vector3, other: THREE.Vector3,
+  blueHour: THREE.IUniform<boolean>) {
+  const mirror = waterMirror(scene,768,432)
+  const { map, grid } = waterline(banks)
+  ripples.wrapS = ripples.wrapT = THREE.RepeatWrapping
+  const surface = new THREE.Mesh(new THREE.RingGeometry(0,1,136,132).rotateX(-Math.PI/2), new THREE.ShaderMaterial({
+    uniforms: {
+      ...mirror.uniforms, time, blueHour, waves: { value: swell }, ripples: { value: ripples },
+      banks: { value: map }, grid: { value: grid }, shadowHeights: { value: shadowHeights },
+      wakes: { value: wakes }, car: { value: car }, other: { value: other },
+    },
+    defines: { BOATS: wakes.length, SWELLS: swell.length },
+    vertexShader: vertex, fragmentShader: sky + optics,
+  }))
+  surface.name = 'East River tide'
+  surface.renderOrder = 2
+  surface.frustumCulled = false
+  scene.add(surface)
+  return mirror
 }

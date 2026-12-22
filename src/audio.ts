@@ -307,6 +307,11 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
   const doorMotor = addBand(ctx, swishSource, doorway, "bandpass", 740, 2, 0);
   const doorDrive = addBand(ctx, rumbleSource, doorway, "bandpass", 190, 5, 0);
   let nextCall = 0;
+  let nextChirrup = 0;
+  let gateReady = true;
+  const trees = ctx.createStereoPanner();
+  trees.connect(exterior);
+  const leaves = addBand(ctx, swishSource, trees, "bandpass", 3350, .62, 0);
 
   // Wengen village fountain at (-16.5, 7.6): localized stereo stream & trough pour.
   const fountainPanner = ctx.createStereoPanner();
@@ -549,13 +554,41 @@ function createSoundGraph(ctx: AudioContext, initiallyMuted: boolean, fxRand: ()
       doorMotor.filter.frequency.setTargetAtTime(390 + sliding * 450, now, .04);
       doorDrive.gain.gain.setTargetAtTime(.104 * sliding + .19 * seating, now, .025);
       doorDrive.filter.frequency.setTargetAtTime(154 + 78 * sliding - 56 * seating, now, .035);
-      if (rio && outside > .75 && now > nextCall) {
+      const twilight = smoothstep(385, 682, trip.sunsetSeconds);
+      const foliage = rio ? outside * (1-.66*praia) : 0;
+      const gust = .68 + .17*Math.sin(t*.86) + .12*Math.cos(t*1.54);
+      leaves.gain.gain.setTargetAtTime(foliage * (.057 + twilight*.031) * gust, now, .23);
+      leaves.filter.frequency.setTargetAtTime(2980 + 830*gust, now, .15);
+      trees.pan.setTargetAtTime(.49*rightX + .23*rightZ, now, .14);
+      if (foliage * twilight > .1 && now > nextChirrup) {
+        nextChirrup = now + .65 + 2.1*fxRand();
+        const pitch = 2800 + fxRand()*1150;
+        for (const delay of [0,.058,.119,.179]) {
+          playTap(ctx, trees, now + delay, {
+            type: 'sine', f0: pitch*.963, f1: pitch, glide: .033, attack: .008,
+            peak: .0024*foliage*twilight, decay: .044, stop: .05,
+          });
+        }
+      }
+      // One quiet confirmation as the passenger passes the reader. Re-arm
+      // only outside the gates, not on every footstep or pause.
+      if (!rio || trip.phase !== 'station' || Math.abs(rx-9.48) > 1.3) gateReady = true;
+      else if (gateReady && trip.walking && Math.abs(rx-9.48) < .31) {
+        gateReady = false;
+        playTap(ctx, exterior, now, {
+          type: 'sine', f0: 997, f1: 998, glide: .03, attack: .008, peak: .013, decay: .104, stop: .12,
+        });
+        playBurst(ctx, transientBuffer, exterior, now+.08, 0, {
+          freq: 728, q: 2, attack: .004, peak: .033, decay: .07, duration: .09,
+        });
+      }
+      if (rio && outside > .75 && now > nextCall && twilight < .89) {
         nextCall = now + 9 + fxRand() * 12;
         const pitch = 1230 + fxRand() * 310;
         for (const [delay, tone] of [[0, 1.4], [.2, 1.25], [.55, .91], [.68, 1.23]]) {
           playTap(ctx, exterior, now + delay, {
             type: 'sine', f0: pitch * tone, f1: pitch * (tone - .24),
-            glide: .105, attack: .026, peak: .006, decay: .165, stop: .19,
+            glide: .105, attack: .026, peak: .006*(1-twilight), decay: .165, stop: .19,
           });
         }
       } else if (alps && outside > .55 && progress < .5 && now > nextCall) {

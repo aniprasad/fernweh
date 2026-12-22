@@ -4,6 +4,8 @@ import { createPassengerCar } from './cabin'
 import { routes, type Journey } from './journey'
 import { createLift, parkAtUrca, rioLower, rioUpper } from './lift'
 import { createPraia } from './praia'
+import { stationClock, stationLights } from './rioFixtures'
+import type { RioLight } from './rioLight'
 import { summitRise, urcaDeck } from './rioWalk'
 import { bystanders, trail, type BystanderSite } from './walkers'
 
@@ -314,8 +316,11 @@ function entrance(shell: Architecture, k: Architecture, s: Surfaces) {
   shell.box(s.concrete,-17.46,-3.1,0,11.54,6.1,12.12)
   shell.box(mosaic(),-17.46,-.066,0,11.54,.132,12.12)
   const welcome = board(praia, 'AVENIDA PASTEUR    /    URCA', '01')
-  shell.box(green,-23.02,1.95,0,.38,3.9,12.02)
-  k.panel(welcome,-22.82,2.15,0,5.2,1.18,quarterTurn)
+  shell.box(s.stone,-23.02,1.95,0,.38,3.9,12.02)
+  for (let j=-18;j<=18;j++) k.box(s.timberDark,-22.76,1.95,j*.31,.11,3.81,.115)
+  k.box(dark,-22.64,2.15,0,.14,1.25,5.26)
+  k.panel(welcome,-22.55,2.15,0,5.2,1.18,quarterTurn)
+  for (const z of [-2,-.65,.65,2]) k.box(s.light,-22.51,2.89,z,.08,.047,1.12)
   const open = sign(384,144,ctx => {
     ctx.fillStyle = '#18302b'
     ctx.fillRect(0,0,384,144)
@@ -324,6 +329,18 @@ function entrance(shell: Architecture, k: Architecture, s: Surfaces) {
     ctx.fillText('ABERTO',120,92)
     ctx.beginPath(); ctx.arc(65,71,21,0,Math.PI*2); ctx.fill()
   }, { emissive: .65 })
+  const timetable = lineMap()
+  const pane = s.glass.clone()
+  pane.opacity = .126
+  pane.color.setHex(0x8aafaa)
+  const brochure = sign(288,384,ctx => {
+    ctx.fillStyle = '#f2ecd4'; ctx.fillRect(0,0,288,384)
+    ctx.fillStyle = '#f1ac34'; ctx.beginPath(); ctx.arc(146,161,101,0,2*Math.PI);ctx.fill()
+    ctx.fillStyle = '#11473d'; ctx.beginPath()
+    ctx.moveTo(0,261);ctx.bezierCurveTo(172,282,121,-14,231,174)
+    ctx.lineTo(288,234); ctx.lineTo(288,287); ctx.lineTo(0,287); ctx.fill()
+    ctx.font = 'bold 34px Inter, Arial'; ctx.fillText('Pão de Açúcar',20,343,248)
+  })
   for (const side of [-1,1]) {
     const z = side*5.85
     rail(k,[-22.87,0,z],[-11.62,0,z])
@@ -332,18 +349,31 @@ function entrance(shell: Architecture, k: Architecture, s: Surfaces) {
     shell.box(green,-16.92,5.21,z,12.7,.31,.32)
     k.box(s.steel,-16.38,4.95,side*5,12.62,.19,.11)
     k.box(s.light,-16.38,4.83,side*5,11.26,.058,.082)
-    k.box(s.plaster,-13.72,1.47,side*4.84,3.62,2.94,1.41)
-    k.box(0x273c41,-13.72,1.77,side*4.72,3.78,1.68,1.36)
-    k.box(wood,-13.72,.93,side*4.53,3.88,.113,1.74)
-    for (const x of [-14.86,-13.72,-12.58]) {
-      k.box(s.metal,x,1.04,side*3.97,.44,.09,.36)
-      k.box(slate,x,1.41,side*3.98,.078,.64,.046)
-      k.box(dark,x,1.26,side*3.93,.21,.068,.15)
-      k.panel(open,x,2.18,side*3.99,.54,.20,side<0 ? 0 : halfTurn)
+    const facing = side<0 ? 0 : halfTurn
+    k.box(s.timber,-13.72,.455,side*4.35,3.83,.91,.65)
+    k.box(s.timberDark,-13.72,.94,side*4.18,3.92,.124,.72)
+    k.box(s.steel,-13.72,.875,side*3.96,3.84,.09,.084)
+    for (let i=0;i<24;i++) k.box(wood,-15.58+i*.16,.44,side*4.01,.061,.82,.071)
+    k.box(0x7c9688,-13.72,1.67,side*5.74,3.83,3.34,.16)
+    k.box(s.timberDark,-13.72,3.2,side*4.78,4.1,.22,2.17)
+    k.box(s.light,-13.72,2.99,side*4.87,3.4,.047,.085)
+    k.panel(timetable,-13.7,2.1,side*5.63,2.86,1.04,facing)
+    k.box(pane,-13.72,1.73,side*4.08,3.82,1.24,.012)
+    for (const x of [-15.63,-11.81]) k.box(green,x,1.57,side*4.87,.13,3.14,1.73)
+    for (const [i,x] of [-14.86,-13.72,-12.58].entries()) {
+      k.box(s.metal,x,1.021,side*3.97,.4,.034,.29)
+      k.box(slate,x+.21,1.12,side*4.25,.051,.28,.08)
+      k.box(0x17292a,x+.21,1.26,side*4.27,.37,.25,.04,-side*.12)
+      k.box(0x7c9c96,x+.21,1.26,side*4.297,.32,.2,.01,-side*.12)
+      k.rod(s.metal,[x-.32,1.47,4.02*side],[x-.32,1.47,4.12*side],.063,12)
+      if (i===1 || (side<0 && i===0)) k.panel(open,x,2.18,side*3.99,.54,.20,facing)
+      else k.panel(brochure,x,1.73,side*4.04,.39,.52,facing)
     }
+    k.panel(brochure,-15.71,1.68,side*4.84,.88,1.18,-quarterTurn)
+    k.contactPad(-13.8,.01,side*4.13,5.54,1.49)
     k.box(green,-13.72,2.78,side*4.02,3.83,.86,.17)
-    k.panel(board(side < 0 ? 'Bilheteria' : 'Informações', side < 0 ? 'INGRESSOS' : 'ATENDIMENTO'),
-      -13.72,2.78,side*3.92,3.67,.83,side < 0 ? 0 : halfTurn)
+    k.panel(board(side < 0 ? 'Bilheteria' : 'Informações', side < 0 ? 'INGRESSOS' : 'ATENDIMENTO',side < 0 ? 'B' : 'i'),
+      -13.72,2.78,side*3.92,3.67,.83,facing)
     for (let i = 0; i < 4; i++) k.box(cream,-15.38+1.11*i,1.79,side*4.01,.051,1.63,.09)
   }
   for (let j = 0; j < 28; j++) {
@@ -419,22 +449,35 @@ function summit(shell: Architecture, k: Architecture, s: Surfaces) {
 }
 
 // A wooden, open-sided 1912-style cabin on display, not a third live line.
-function historicCar(k: Architecture) {
+function historicCar(k: Architecture, s: Surfaces) {
   const x = 7.2, z = 35
   k.box(0x524c3d,x,.19,z,3.53,.35,6.17)
-  k.box(wood,x,.56,z,2.64,.25,5.03)
-  k.box(0x572f1e,x,3,z,2.91,.22,5.26)
+  k.box(s.timberDark,x,.56,z,2.64,.25,5.03)
+  k.box(s.timberDark,x,3,z,2.91,.22,5.26)
+  k.box(0xe5ac5a,x,2.923,z,2.95,.036,5.3)
+  for (const dz of [-1.34,0,1.34]) {
+    k.box(s.timber,x,1.13,z+dz,2.35,.09,.41)
+    for (const side of [-1,1]) k.box(s.steel,x+.91*side,.9,z+dz,.061,.46,.32)
+  }
   for (let i=0;i<18;i++) k.box(i%2 ? 0xa65b2c : wood,x,3.14,z-2.43+i*.286,2.94,.085,.27)
   for (const side of [-1,1]) {
     const col = x+side*1.23
     for (let j=0;j<8;j++) {
       const bay = z-2.38+j*.68
-      k.box(0x764121,col,1.79,bay,.082,2.42,.094)
+      k.box(s.timberDark,col,1.79,bay,.082,2.42,.094)
+      k.box(s.bronze,col,1.41,bay,.102,.18,.116)
+      k.box(0xc08b4c,col,2.78,bay,.105,.19,.124)
       if (j < 7) {
-        for (let n=0;n<5;n++) k.box(n%2 ? 0xad672c : 0xc5874b,col,.73+n*.117,bay+.34,.085,.106,.63)
+        for (let n=0;n<5;n++) k.box(s.timber,col,.73+n*.117,bay+.34,.085,.106,.63)
+        k.box(s.timberDark,col,2.74,bay+.34,.076,.23,.629)
+        for (let n=0; n<4; n++) k.box(wood,col+.046*side,2.66+n*.055,bay+.34,.042,.03,.54)
         k.box(0x344d42,col,1.44,bay+.34,.12,.14,.69)
         k.rod(0xb78646,[col,1.65,bay],[col,1.65,bay+.68],.022)
+        k.rod(s.bronze,[col,2.37,bay],[col,2.37,bay+.68],.014)
       }
+      k.rod(s.steel,[x,4.99,z-6.3],[x,4.99,z+6.3],.032)
+      for (const dz of [-6.25,6.25]) k.rod(s.steel,[x,4.94,z+dz],[x,5.56,z+dz],.068)
+      k.contactPad(x,.01,z,5.6,8.16)
     }
     k.box(0x723b1e,x,1.05,z+side*2.39,2.45,.77,.106)
     k.box(wood,x+side*.91,1.07,z,.41,.112,4.63)
@@ -462,28 +505,145 @@ function pavilion(shell: Architecture, k: Architecture, s: Surfaces) {
   shell.box(s.planks,11.2,-.1,36,14.4,.2,36)
   shell.box(0x213e3b,14.4,2.6,36,7,5.3,35)
   shell.box(s.stone,10.12,.15,36,2.67,1.63,35)
-  shell.box(cream,11.4,5.74,36,17.1,.48,37)
+  shell.box(s.concrete,11.4,5.74,36,17.1,.48,37)
+  shell.box(green,2.81,5.74,36,.26,.52,37.4)
+  k.box(wood,2.78,5.45,36,.19,.155,37.4)
+  k.box(s.timberDark,5.1,5.27,36,.38,.43,36.8)
   for (let j=0;j<=9;j++) {
     if (j !== 4) shell.box(cream,5.1,2.77,18.8+j*3.82,.22,5.53,.22)
     k.box(0xb39567,10.77,2.63,18.92+j*3.8,.24,5.29,.13)
     k.box(s.light,8,5.33,18.92+j*3.8,3.3,.085,.11)
   }
-  historicCar(k)
-  const cafe = board('Café da Urca','CAFÉ    /    SUCOS    /    PÃO DE QUEIJO')
-  k.panel(cafe,10.77,3.33,24,4.8,1.08,-quarterTurn)
-  k.box(wood,8.82,.62,24,1.86,1.24,7.8)
+  historicCar(k,s)
+  const mural = sign(1536,424,ctx => {
+    ctx.fillStyle = '#244f48'
+    ctx.fillRect(0,0,1536,424)
+    ctx.fillStyle = '#c8bb8a'
+    ctx.font = 'bold 43px Inter, Arial';ctx.fillText('A HISTÓRIA DO BONDINHO',58,83)
+    ctx.fillRect(58,138,1420,3)
+    for (const [i,[date,label]] of [['1912',urca],['1913',peak],['1972','Nova geração'],['2008','Novas cabines']].entries()) {
+      const x = 66+i*369
+      ctx.beginPath();ctx.arc(x+7,139,11,0,Math.PI*2);ctx.fill()
+      ctx.font = '96px Georgia';ctx.fillText(date,x,284)
+      ctx.font = '34px Inter, Arial';ctx.fillText(label,x,355)
+    }
+  },{emissive:.15})
+  k.panel(mural,10.55,3.59,35,11.66,3.22,-quarterTurn)
+  k.box(s.timberDark,10.6,3.58,35,.08,3.31,11.8)
+  for (const z of [29,35,41]) {
+    k.box(s.steel,7,5.09,z,4,.082,.11)
+    for (const x of [5.3,6.3,7.3,8.3]) {
+      k.rod(s.steel,[x,5.12,z],[x+.14,4.78,z],.11)
+      k.rod(s.light,[x+.14,4.78,z],[x+.16,4.746,z],.092)
+    }
+  }
+  const cafe = sign(960,232,ctx => {
+    ctx.fillStyle = '#183933';ctx.fillRect(0,0,960,232)
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#ffdc99'
+    ctx.font = 'italic bold 103px Georgia';ctx.fillText('Café da Urca',480,119)
+    ctx.fillStyle = '#f8eacd'
+    ctx.font = '500 31px Inter, Arial';ctx.fillText('CAFÉ    /    SUCOS    /    PÃO DE QUEIJO',480,189)
+  }, { emissive: .39 })
+  k.box(s.timberDark,10.47,3.49,24,.15,1.26,5.04)
+  k.panel(cafe,10.38,3.49,24,4.9,1.18,-quarterTurn)
+  k.box(s.timberDark,8.82,.62,24,1.86,1.24,7.8)
   k.box(0xe4c9a2,8.82,1.24,24,2.1,.14,8.11)
   for (let j=0;j<9;j++) {
     k.rod(j%3 ? cream : green,[8.51,1.31,21.8+j*.54],[8.51,1.5,21.8+j*.54],.071)
+    k.box(wood,7.88,.64,20.43+j*.88,.069,1.1,.054)
+    k.rod(j%2 ? 0x984a26 : cream,[10.42,1.94,21+j*.25],[10.42,2.3,21+j*.25],.092)
+  }
+  for (const y of [1.88,2.39]) k.box(s.timber,10.49,y,24,.51,.08,7.16)
+  k.box(s.metal,8.71,1.54,26.26,.76,.47,1.11)
+  k.box(green,8.26,1.56,26.26,.25,.5,1.17)
+  k.box(s.bronze,8.1,1.59,26.26,.04,.038,1.04)
+  for (const z of [26,26.44]) {
+    k.rod(s.steel,[8.51,1.77,z],[8.51,2.08,z],.14,12)
+    k.rod(s.timberDark,[8.51,2.08,z],[8.51,2.34,z],.174,12)
+  }
+  k.box(s.glass,8.5,1.59,22.51,1.05,.52,2.31)
+  k.box(s.timber,8.5,1.33,22.51,1.05,.064,2.31)
+  for (let i=0;i<14;i++) {
+    const x = 8.24+(i%2)*.35, z = 21.62+Math.floor(i/2)*.297
+    k.rod(i%3 ? 0xcd8e48 : 0xa35921,[x,1.36,z],[x,1.44,z],.114)
+  }
+  for (const z of [21.36,23.66]) k.box(s.bronze,8,1.58,z,.044,.58,.04)
+  for (const z of [21,24,27]) {
+    k.rod(s.steel,[8,3.56,z],[8,5.6,z],.023)
+    k.rod(0x9e6233,[8,3.33,z],[8,3.65,z],.34,16)
+    k.rod(s.light,[8,3.31,z],[8,3.33,z],.28,16)
   }
   for (const z of [44,49]) {
     k.rod(slate,[7.7,0,z],[7.7,3.27,z],.042)
     k.rod(wood,[7.7,.85,z],[7.7,.93,z],.87,18)
+    for (const side of [-1,1]) {
+      const x = 7.7+side*1.23
+      k.box(wood,x,.51,z,.48,.065,.52)
+      k.box(wood,x+side*.23,.84,z,.071,.52,.48)
+      for (const leg of [-1,1]) k.box(s.steel,x,.26,z+leg*.21,.41,.49,.042)
+    }
+    k.rod(z===44 ? cream : 0xc76a42,[7.7,2.85,z],[7.7,2.96,z],1.96,12)
     for (let i=0;i<12;i++) {
-      const a = i * Math.PI / 6, dx = Math.cos(a), dz = Math.sin(a)
-      k.beam(i%2 ? cream : 0xd6713e,[7.7,3.33,z],[7.7+1.99*dx,2.85,z+1.99*dz],1.06,.093)
+      const a = i * Math.PI / 6
+      k.rod(s.metal,[7.7,2.43,z],[7.7+1.82*Math.cos(a),2.84,z+1.82*Math.sin(a)],.014)
     }
   }
+}
+
+// Tensioned canvas along the promenade. Fixed corners, scalloped edges
+// and a little belly in each panel cast changing shadows across the planks.
+function shades(k: Architecture, s: Surfaces) {
+  const points: number[] = [], indices: number[] = [], colors: number[] = []
+  const masts = [
+    [-6.16,4.32,12], [3.69,5.36,18], [-6.16,4.03,26], [3.69,4.61,31],
+    [-6.16,4.12,106], [3.67,5.27,112], [-6.16,4.05,121], [3.67,4.92,128],
+  ].map(([x,h,z]) => {
+    const y = urcaDeck.height(z)-urcaDeck.start.y
+    k.rod(s.steel,[x,y,z],[x,y+h+.12,z],.075)
+    k.rod(s.metal,[x,y,z],[x,y+.38,z],.131)
+    k.rod(s.bronze,[x,y+h-.12,z],[x,y+h+.093,z],.097)
+    return new THREE.Vector3(x,y+h,z)
+  })
+  function panel(a: THREE.Vector3,b: THREE.Vector3,c: THREE.Vector3) {
+    const mid = a.clone().add(b).add(c).multiplyScalar(1/3)
+    const steps = 10
+    function vertex(u: number,v: number) {
+      const w = 1-u-v
+      const p = a.clone().multiplyScalar(u).addScaledVector(b,v).addScaledVector(c,w)
+      p.lerp(mid,.08+.41*(u*v+v*w+w*u))
+      p.y -= 9*u*v*w
+      return p
+    }
+    for (const corner of [a,b,c]) {
+      const pin = corner.clone().lerp(mid,.08)
+      k.rod(s.metal,corner.toArray(),pin.toArray(),.022)
+    }
+    for (let row=0;row<=steps;row++) {
+      const side = steps-row
+      for (let i=0;i<=side;i++) {
+        const base = points.length/3
+        points.push(...vertex(row/steps,i/steps).toArray())
+        const thread = row===0 || i===0 || i===side ? .63 : .975+.025*Math.cos(row*2.1)
+        colors.push(thread,thread,thread)
+        if (i<side) {
+          indices.push(base,base+1,base+side+1)
+          if (i+1<side) indices.push(base+1,base+side+2,base+side+1)
+        }
+      }
+    }
+  }
+  for (const first of [0,1,4,5]) panel(masts[first],masts[first+1],masts[first+2])
+  const shape = new THREE.BufferGeometry()
+  shape.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
+  shape.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+  shape.setIndex(indices)
+  shape.computeVertexNormals()
+  const sail = new THREE.Mesh(shape,new THREE.MeshStandardMaterial({
+    color: 0xf1debc, roughness: .94, side: THREE.DoubleSide, vertexColors: true,
+  }))
+  sail.castShadow = sail.receiveShadow = true
+  return sail
 }
 
 function promenade(shell: Architecture, k: Architecture, s: Surfaces) {
@@ -563,10 +723,11 @@ function promenade(shell: Architecture, k: Architecture, s: Surfaces) {
   }
 }
 
-export async function createRioStations(sun: THREE.Vector3, terrain: THREE.BufferGeometry) {
+export async function createRioStations(light: RioLight, terrain: THREE.BufferGeometry, canopyHeight: THREE.Texture) {
   const s = await loadSurfaces()
   const group = new THREE.Group()
-  const square = createPraia(terrain,s)
+  const square = createPraia(terrain,s,light,canopyHeight)
+  const clock = stationClock()
   const stops = [
     [rioLower, rioLower.bottom, praia], [rioLower, rioLower.top, urca],
     [rioUpper, rioUpper.bottom, urca], [rioUpper, rioUpper.top, peak],
@@ -574,12 +735,18 @@ export async function createRioStations(sun: THREE.Vector3, terrain: THREE.Buffe
   const platforms = stops.map(([line, at, name], i) => {
     const shell = new Architecture(), k = new Architecture()
     hall(shell,k,s,i+1)
+    const illuminate = stationLights(k,s,light,i+1)
+    k.box(s.steel,-11.79,2.87,-2.46,.145,.575,2.01)
+    k.panel(clock.material,-11.87,2.87,-2.46,1.91,.54,-quarterTurn)
+    k.panel(clock.material,-11.71,2.87,-2.46,1.91,.54,quarterTurn)
+    for (const z of [-3.2,-1.72]) k.rod(s.steel,[-11.8,2.97,z],[-11.8,3.81,z],.031)
     const plants: Site[] = [[-10.45,0,3.62],[-10.45,0,-3.62]]
     const visitors: BystanderSite[] = [[-5.21,0,3.62,2.14,6+i],[-4.4,0,3.74,-2,22+i],[-8.55,0,-2.95,.35,32+i]]
     if (name === praia) {
       entrance(shell,k,s)
       plants.push([-18.67,0,5.13],[-21.46,0,-4.86],[-16.37,0,-4.8])
       visitors.push([-13.5,0,-3.04,3.1,4],[-14.42,0,-3.23,-2.83,13],[-16.64,0,4.82,.86,27])
+      visitors.push([-13.68,0,-4.79,.13,101],[-14.84,0,-4.86,-.09,36],[-13.66,0,4.79,3.14,5])
     } else if (name === peak) {
       summit(shell,k,s)
       plants.push([-35.25,3,-16.71],[-35.28,3,2.86],[-43.88,3,3.91])
@@ -588,9 +755,11 @@ export async function createRioStations(sun: THREE.Vector3, terrain: THREE.Buffe
     const people = bystanders(visitors,true)
     const leaves = planters(k,plants)
     const detail = k.finish()
-    detail.add(people.group,leaves)
+    detail.add(leaves)
     const station = shell.finish()
     station.add(detail)
+    illuminate(station)
+    detail.add(people.group)
     station.name = `${i+1} · ${name}`
     station.rotation.y = line.heading
     station.position.copy(at)
@@ -599,29 +768,42 @@ export async function createRioStations(sun: THREE.Vector3, terrain: THREE.Buffe
   })
   const shell = new Architecture(), k = new Architecture()
   promenade(shell,k,s)
-  const plants: Site[] = [7,17,29,42,53,63,85,93,112,129,143].map(z => [3.61,urcaDeck.height(z)-urcaDeck.start.y,z])
+  const sail = shades(k,s)
+  const illuminate = stationLights(k,s,light,0)
+  const plants: Site[] = [7,16,29,42,53,63,85,93,109,131,143].map(z => [3.61,urcaDeck.height(z)-urcaDeck.start.y,z])
   plants.push([-14,0,67.1], [-14,0,82.9])
   const leaves = planters(k,plants)
   const visitors = bystanders([
     [6.6,0,24,1.25,2], [6.69,0,25,1.82,4], [7.18,0,43,.35,16],
+    [10.09,0,24,-1.6,101], [7.4,0,47.8,.18,60], [6.6,0,47.4,1.08,36],
     [-6.13,0,40,-1.29,23], [-6.22,0,41.16,-1.88,18], [-14.53,0,80,-1.7,31],
   ],true)
-  const walkers = trail([[5.86,0,19.4],[6.11,0,25],[5.71,0,30.5]],.83,3,[0xd68749,0xa1acb5],[-.2,.87])
+  const walkers = [
+    trail([[5.86,0,19.4],[6.11,0,25],[5.71,0,30.5]],.83,3,[0xd68749,0xa1acb5],[-.2,.87]),
+    trail([[-3.71,0,4.4],[-3.41,0,20],[-3.48,0,41],[-4.23,0,63.5]],1.13,16,[0x905148,0xc6b99c],[.56,-.69]),
+    trail([[-3.4,0,86],[-3.57,-1.33,104],[-4.12,-2.66,122],[-3.82,-4,140]],.94,26,
+      [0x2a6261,0xcc9d50],[.56,-.69]),
+  ]
   const terrace = shell.finish()
   const detail = k.finish()
-  detail.add(leaves,visitors.group,walkers.group)
-  terrace.add(detail)
+  detail.add(leaves)
+  terrace.add(detail,sail)
+  illuminate(terrace)
+  detail.add(visitors.group,...walkers.map(pair=>pair.group))
   terrace.position.copy(urcaDeck.start)
   terrace.rotation.y = urcaDeck.heading
   terrace.name = 'Morro da Urca · Praça dos Bondes'
-  const waiting = createPassengerCar('rio',{ value: false },sun)
+  const waiting = createPassengerCar('rio',light.lampPower,light.sunDir.value)
+  if (waiting.lighting) waiting.car.remove(waiting.lighting.lamp)
   waiting.setDoorOpening({ phase: 'station', doorPlug: 1, doorSlide: 1 })
   group.add(terrace,createLift('praia'),waiting.car,square.group)
   return {
     group,
     update(time: number, trip: Journey, eye: THREE.Vector3) {
+      clock.update(trip.stationSeconds)
       square.update(time,eye)
       parkAtUrca(waiting,!trip.upperLine)
+      waiting.lighting?.setLevel(light.lampPower.value)
       waiting.car.visible = eye.distanceToSquared(waiting.car.position) < 215 ** 2
       for (const stop of platforms) {
         stop.detail.visible = eye.distanceToSquared(stop.at) < 175 ** 2
@@ -630,7 +812,7 @@ export async function createRioStations(sun: THREE.Vector3, terrain: THREE.Buffe
       detail.visible = eye.distanceToSquared(urcaDeck.start) < 275 ** 2
       if (detail.visible) {
         visitors.update(time)
-        walkers.update(time)
+        for (const pair of walkers) pair.update(time)
       }
     },
   }

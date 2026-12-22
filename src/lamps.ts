@@ -82,7 +82,7 @@ export function lightPaving(material: THREE.MeshStandardMaterial, lighting: Stre
 
 // Project the entire halo, not a point sprite: a lamp outside a print tile
 // can still cast light across its edge. World depth hides lamps behind steel.
-export function halos(lamps: Lamp[], blueHour: THREE.IUniform<boolean>) {
+export function halos(lamps: Lamp[], power: THREE.IUniform<boolean | number>) {
   const geo = new THREE.InstancedBufferGeometry()
   const quad = new THREE.PlaneGeometry(2, 2)
   geo.setAttribute('position', quad.getAttribute('position'))
@@ -98,11 +98,11 @@ export function halos(lamps: Lamp[], blueHour: THREE.IUniform<boolean>) {
   geo.setAttribute('source', new THREE.InstancedBufferAttribute(new Float32Array(sources), 4))
   geo.setAttribute('tint', new THREE.InstancedBufferAttribute(new Float32Array(colors), 4))
   const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    uniforms: { blueHour },
+    uniforms: { brightness: { get value() { return Number(power.value) } } },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       attribute vec4 source, tint;
-      uniform bool blueHour;
+      uniform float brightness;
       varying vec3 light;
       varying vec2 offset;
       void main() {
@@ -113,8 +113,8 @@ export function halos(lamps: Lamp[], blueHour: THREE.IUniform<boolean>) {
         at.xyz *= 1. - min(.25,core * 1.24 / max(d,.01));
         offset = position.xy * 10.;
         at.xy += offset * radius;
-        light = tint.rgb * tint.a * min(1., 3.45*core/radius) * exp(-.00058*d);
-        gl_Position = blueHour ? projectionMatrix * at : vec4(2.,2.,2.,1.);
+        light = tint.rgb * tint.a * brightness * min(1., 3.45*core/radius) * exp(-.00058*d);
+        gl_Position = brightness > .001 ? projectionMatrix * at : vec4(2.,2.,2.,1.);
       }`,
     fragmentShader: `
       varying vec3 light;

@@ -5,6 +5,7 @@ import { Frustum, Group, Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { Journey } from '../src/journey.ts'
 import { hangerHeight, placeCar } from '../src/lift.ts'
 import { buildCoastField } from '../src/rioBayCoast.ts'
+import { rioSun } from '../src/rioLight.ts'
 import { printSize } from '../src/postcard.ts'
 import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
@@ -150,6 +151,68 @@ test('Quick Ride is still the original one-minute middle section, not a sped-up 
   assert.equal(trip.phase, 'complete')
   assert.equal(trip.fraction, .6)
   assert.equal(trip.doors, 0)
+})
+
+test('the sunset follows the passenger across Urca and keeps changing while both cars wait', () => {
+  const trip = new Journey('round','rio',true)
+  const start = trip.stationSeconds
+  const departure = rioSun(trip)
+  assert.equal(start,17*3600+20*60)
+  assert.ok(departure.up > 0 && !departure.lights)
+  walk(trip)
+  trip.advance(15)
+  trip.interact()
+  trip.advance(125)
+  walk(trip,80)
+  trip.advance(67)
+  const terrace = rioSun(trip)
+  trip.interact()
+  assert.equal(trip.upperLine,true)
+  assert.deepEqual(rioSun(trip),terrace,'switching cabin frames must not reset the light')
+  for (let i=0; i<1600 && trip.guided; i++) trip.move(.05,0,0,false)
+  trip.advance(68)
+  trip.interact()
+  trip.advance(125)
+  walk(trip,45)
+  trip.advance(34)
+  const summit = rioSun(trip)
+  assert.equal(trip.photoPlace,'Pão de Açúcar · Mirante')
+  assert.ok(summit.up > 0 && summit.up < terrace.up && terrace.up < departure.up)
+  assert.ok(summit.lights > terrace.lights && summit.lights < 1)
+  trip.move(95,0,0,true)
+  assert.deepEqual(rioSun(trip),summit)
+  trip.advance(190)
+  const late = rioSun(trip)
+  assert.equal(trip.stationSeconds,start+624)
+  assert.ok(late.up < 0 && !late.direct && late.lights > summit.lights)
+  assert.equal(trip.doors,1)
+  walk(trip,45)
+  trip.interact()
+  trip.advance(62.4)
+  assert.equal(trip.fraction,.5)
+  assert.equal(trip.photoPlace,'Pão de Açúcar → Morro da Urca')
+  assert.ok(rioSun(trip).night > late.night)
+})
+
+test('the upper sunset excerpt shares the full ride clock without changing daylight or other places', () => {
+  const preview = new Journey('quick','rio',true)
+  const full = new Journey('round','rio',true)
+  const day = new Journey('round','rio')
+  const afternoon = rioSun(day)
+  full.advance(preview.stationSeconds-full.stationSeconds)
+  assert.ok(full.clock>4*60 && full.clock<6*60)
+  for (const t of [0,15,15]) {
+    preview.advance(t)
+    full.advance(t)
+    assert.equal(preview.stationSeconds,full.stationSeconds)
+    assert.deepEqual(rioSun(preview),rioSun(full))
+  }
+  assert.equal(preview.phase,'complete')
+  day.advance(1200)
+  assert.deepEqual(rioSun(day),afternoon)
+  assert.equal(day.stationSeconds,16*3600+54*60)
+  assert.equal(new Journey('round','nyc',true).sunset,false)
+  assert.equal(new Journey('quick','wengen',true).sunset,false)
 })
 
 test('the Rio preview still starts on the upper midspan and passes over the saddle in 30 seconds', () => {
