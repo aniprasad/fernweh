@@ -21,7 +21,11 @@ On slower devices, East River, Sugarloaf and Polar Night can lower the resolutio
 
 ## Sources and licences
 
-Keep the [Swiss and New York sources and licences](../public/credits.txt), [Rio notices](../public/rio/credits.txt), [Tromsø notices](../public/tromso/credits.txt) and [station and visitor notices](../public/tromso/stops/credits.txt) with the scenery. Each route links to its notices under **Controls → Sources, changes and licences**. Full journeys use adapted [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) adult models, textures and motion clips. Each model pack embeds the MIT licence. Visitors, gestures and props are fictional.
+The [MIT licence](../LICENSE) covers Fernweh's original code, not the third-party materials below. When hosting the game, serve the entire `dist` directory, including `LICENSE.txt`, `third-party-licenses.txt` and all four `credits.txt` files. These notices also apply to the corresponding assets in earlier revisions.
+
+Keep the [Swiss and New York sources and licences](../public/credits.txt), [Rio notices](../public/rio/credits.txt), [Tromsø notices](../public/tromso/credits.txt) and [station and visitor notices](../public/tromso/stops/credits.txt) with the scenery. Each route links to its notices under **Controls → Sources, changes and licences**. When sharing a photo, postcard or recording, retain the visible credit and include the applicable notices with the image or in its accompanying description.
+
+Full journeys use adapted [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) adult models, textures and motion clips. Each model pack embeds the [upstream MIT licence](https://github.com/microsoft/Microsoft-Rocketbox/blob/0943055db6ec570bcef9f2c8b41c9e5467c808f9/LICENSE.md). Keep that notice with the model files, texture atlases and simplified Tromsø passengers. Visitors, gestures and props are fictional.
 
 ### Swiss Alps
 
@@ -43,7 +47,7 @@ The route interprets [both sections of the Sugarloaf cableway](https://bondinho.
 
 Terrain is based on [Copernicus DEM GLO-30](https://doi.org/10.5270/ESA-c5d3d65), with local corrections for steep rock profiles, the two station pads and urban areas. Contains modified Copernicus Sentinel data 2026. Land cover uses [ESA WorldCover 2021](https://doi.org/10.5281/zenodo.7254221) and [Data.Rio](https://www.data.rio/). The IPP 2013 building survey supplies nearby footprints and heights. Distant neighborhoods use grouped [Google Research Open Buildings v3](https://sites.research.google/gr/open-buildings/) centres and areas with estimated dimensions. The bay, boats, trees, roof details and facades are rendered locally.
 
-Keep the [Rio data credits, licences and liability notices](../public/rio/credits.txt) with the scenery and derived media. The static build includes this document under **Controls → Sources, changes and licences**.
+Keep the [Rio data credits, licences and liability notices](../public/rio/credits.txt) with the scenery and derived media. The [WorldDEM-30 licence, Article 6](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf) requires attribution, a liability notice and passing those obligations on to subsequent users. No data provider endorses this game.
 
 The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings. Moving wind patches, wakes and shore breaks use the ride clock. Scans from [Poly Haven](https://polyhaven.com/license) supply the street, grass, bark, leaves, rock and beach detail. The one-metre canopy shade, nearby roofs, gardens, boats and café are interpretations, not records of what was there on a particular day.
 

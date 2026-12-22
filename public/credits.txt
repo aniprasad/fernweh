@@ -4,7 +4,12 @@ Scenery sources, changes and licences
 These are independent interpretations, not official simulations, timetables
 or navigation aids. Stations, cabins, timing, people, planting, traffic,
 lighting and sound are illustrative. Nothing is streamed from the sources
-below during play. For Sugarloaf see rio/credits.txt.
+below during play. For Sugarloaf see rio/credits.txt. For Polar Night see
+tromso/credits.txt and tromso/stops/credits.txt.
+
+The static site includes LICENSE.txt for Fernweh's original code and
+third-party-licenses.txt for Three.js and Inter. The code licence does
+not replace the source-specific terms for scenery, models or images.
 
 FIRST LIFT / WENGEN TO MAENNLICHEN
 
@@ -32,24 +37,28 @@ https://api3.geo.admin.ch/rest/services/ech/MapServer/ch.bav.seilbahnen-bundesko
 
 EAST RIVER / MANHATTAN TO ROOSEVELT ISLAND
 
-Terminal positions: Roosevelt Island Operating Corporation transit feed.
+Terminal coordinates only: Roosevelt Island Operating Corporation transit
+feed. The feed, timetables and operator maps are not distributed.
 https://data.trilliumtransit.com/gtfs/rooseveltisland-ny-us/rooseveltisland-ny-us.zip
 Length and crossing time reference: POMA.
 https://www.poma.net/en/work/airtram-roosevelt-island/
 
-NYC Open Data, Office of Technology and Innovation:
+NYC Open Data, December 2026 extracts. Office of Technology and Innovation:
 Building footprints and heights: https://data.cityofnewyork.us/d/5zhs-2jue
 Hydrography: https://data.cityofnewyork.us/d/pjs3-c3z5
 Roadbeds: https://data.cityofnewyork.us/d/i36f-5ih7
 Street centerlines: https://data.cityofnewyork.us/d/inkn-q76z
 Open space: https://data.cityofnewyork.us/d/y6ja-fw4f
-NYC Parks, 2015 Street Tree Census: https://data.cityofnewyork.us/d/uvpi-gqnh
+NYC Department of Parks and Recreation, 2015 Street Tree Census:
+https://data.cityofnewyork.us/d/uvpi-gqnh
 Terms: https://data.cityofnewyork.us/stories/s/Terms-of-Use/k9k7-3cje
 
 Projected and simplified to build local blocks, shorelines, streets,
 shadows, park surfaces and tree positions. Facades, tree species, pavement
 wear, bridge details, pier and elevated river walk are interpretations.
 Wind, reflections, wave slopes and ferry wakes are simulated locally.
+The City does not warrant the accuracy, completeness or fitness of the
+data and is not responsible for this application or its adaptations.
 
 SURFACE AND PLANT SCANS
 

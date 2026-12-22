@@ -40,7 +40,9 @@ The opening screen uses stills from the game. Three.js and the selected scenery 
 
 `npm test` runs the journey tests. `npm run build` type-checks the project and creates a static site in `dist`. Use `npm run preview` to serve it locally. Opening `index.html` directly from disk won't work.
 
-## Scenery and credits
+## License and credits
+
+Fernweh's original game code, tests and scenery tools are available under the [MIT License](LICENSE). That grant does not relicense third-party software, fonts, models, geographic data, scenery or images derived from them.
 
 These are independent interpretations of real places. The [scenery guide](docs/scenery.md) explains what comes from surveys, what was imagined, and how to rebuild the assets.
 

@@ -19,6 +19,7 @@ Keep this credit with the derived scenery and images or film made from it.
 Data are provided as is. Kartverket is not responsible for this adaptation.
 
 National elevation model, terrain (DTM) and surface (DOM):
+https://kartkatalog.geonorge.no/metadata/91bd03b1-54b5-4393-9fd0-3c927b4bb608
 https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer
 https://hoydedata.no/arcgis/rest/services/NHM_DOM_25833/ImageServer
 Cropped, resampled, simplified and locally graded around the lift. Snow,
