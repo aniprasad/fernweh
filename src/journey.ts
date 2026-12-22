@@ -1,41 +1,13 @@
+import { supports } from './lift.ts'
 import { moveOnDeck, summitRise, urcaDeck } from './rioWalk.ts'
+import { quickDuration, routes, type Route } from './routes.ts'
 
+export { quickDuration, routes, type Route }
 export type Mode = 'quick' | 'round'
-export const routes = {
-  wengen: {
-    title: 'First Lift', number: '01', region: 'Bernese Oberland', country: 'Switzerland',
-    from: 'Wengen', to: 'Männlichen', minutes: 5, start: 8 * 3600 + 15 * 60,
-    approach: -24, overlook: -34.5, finish: 'Above Wengen',
-    credit: '©swisstopo',
-  },
-  nyc: {
-    title: 'East River', number: '02', region: 'New York City', country: 'United States',
-    from: 'Manhattan', to: 'Roosevelt Island', minutes: 3, start: 17 * 3600 + 40 * 60,
-    eveningStart: 20 * 3600 + 42 * 60,
-    approach: -18, overlook: -19, finish: 'Above the East River',
-    credit: 'NYC Open Data',
-  },
-  rio: {
-    title: 'Sugarloaf', number: '03', region: 'Rio de Janeiro', country: 'Brazil',
-    from: 'Praia Vermelha', via: 'Morro da Urca', to: 'Pão de Açúcar', minutes: 2, start: 16 * 3600 + 34 * 60,
-    eveningStart: 17 * 3600 + 20 * 60,
-    approach: -20, overlook: -40, previewSeconds: 30, finish: 'Above Guanabara Bay',
-    credit: 'Copernicus · ESA · IPP/Rio · Google Open Buildings',
-  },
-  tromso: {
-    title: 'Polar Night', number: '04', region: 'Tromsø', country: 'Norway',
-    from: 'Tromsdalen', to: 'Storsteinen', minutes: 4, start: 14 * 3600 + 5 * 60,
-    eveningStart: 18 * 3600 + 40 * 60,
-    approach: -18.5, overlook: -19.5, finish: 'Above Tromsø',
-    credit: '©Kartverket',
-  },
-} as const
-export type Route = keyof typeof routes
 export type Station = (typeof routes)[Route]['from' | 'to'] | typeof routes.rio.via
 type Phase = 'station' | 'closing' | 'moving' | 'opening' | 'complete'
 type Point = [x: number, z: number]
 
-export const quickDuration = 60
 const ramp = 12
 const doorSeconds = 2.4
 const plugTravel = .18
@@ -69,6 +41,7 @@ export class Journey {
   readonly aurora: boolean
   readonly duration: number
   readonly route: Route
+  readonly supports: readonly number[]
   readonly line: (typeof routes)[Route]
   phase: Phase
   origin: Station
@@ -91,6 +64,7 @@ export class Journey {
 
   constructor(mode: Mode, route: Route = 'wengen', evening = false) {
     this.route = route
+    this.supports = supports[route]
     this.blueHour = route === 'nyc' && evening
     this.sunset = route === 'rio' && evening
     this.aurora = route === 'tromso' && evening

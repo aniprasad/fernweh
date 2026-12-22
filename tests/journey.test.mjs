@@ -14,6 +14,7 @@ import { parseElevation } from '../src/rioLand.ts'
 import { rioSun } from '../src/rioLight.ts'
 import { rioVisitors } from '../src/rioVisitors.ts'
 import { ferryService } from '../src/riverLife.ts'
+import { departureUrl, destinations, readDeparture, routes } from '../src/routes.ts'
 import { printSize } from '../src/postcard.ts'
 import { parseRidge } from '../src/tromsoLand.ts'
 import { placeRiders, winterCast } from '../src/tromsoVisitors.ts'
@@ -28,6 +29,33 @@ function walk(trip, seconds = 30) {
   for (let i = 0; i < 60 * seconds && trip.guided; i++) trip.move(1 / 60, 0, 0, false)
   assert.ok(!trip.guided, 'the passenger reached the end of the path')
 }
+
+test('a shared departure opens the same station clock, even below a project subpath', () => {
+  const base = 'https://example.org/fernweh/?lang=en#ride'
+  for (const id of destinations) {
+    const line = routes[id]
+    for (const evening of 'late' in line ? [false, true] : [false]) {
+      const url = departureUrl(base, id, evening)
+      assert.equal(url.pathname, '/fernweh/')
+      assert.equal(url.searchParams.get('lang'), 'en')
+      assert.equal(url.hash, '#ride')
+      const choice = readDeparture(url.searchParams)
+      assert.equal(choice.route, id)
+      const trip = new Journey('round', choice.route, choice.evening)
+      assert.equal(trip.stationSeconds, evening ? line.eveningStart : line.start)
+    }
+  }
+})
+
+test('switching places drops an unrelated time and an unknown route returns to First Lift', () => {
+  const late = 'https://example.org/?route=tromso&time=aurora'
+  assert.deepEqual(readDeparture(new URL(late).searchParams), { route: 'tromso', evening: true })
+  const rio = departureUrl(late, 'rio', false)
+  assert.equal(rio.search, '?route=rio')
+  assert.deepEqual(readDeparture(new URLSearchParams('route=rio&time=aurora')), { route: 'rio', evening: false })
+  assert.deepEqual(readDeparture(new URLSearchParams('route=unknown&time=sunset')), { route: 'wengen', evening: false })
+  assert.equal(departureUrl(late, 'wengen', false).search, '')
+})
 
 test('a full lap waits at both stops, opens only after stopping and can be repeated', () => {
   const trip = new Journey('round')

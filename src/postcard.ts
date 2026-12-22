@@ -1,4 +1,4 @@
-import { routes, type Route } from './journey.ts'
+import { routes, type Route } from './routes.ts'
 
 export interface Print {
   route: Route
@@ -17,7 +17,7 @@ export function printSize(width: number, height: number) {
   return { width: Math.floor(width * scale), height: Math.floor(height * scale) }
 }
 
-function postmark(ctx: CanvasRenderingContext2D, route: Route) {
+export function postmark(ctx: CanvasRenderingContext2D, route: Route) {
   ctx.save()
   ctx.rotate(-.15)
   const city = route === 'nyc'

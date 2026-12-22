@@ -1,5 +1,4 @@
 import type { Journey } from './journey';
-import { supports } from './lift';
 
 const PASS_HALF_WINDOW = 8;
 const TRANSIENT_DURATION = 0.25;
@@ -901,7 +900,7 @@ export class RideAudio {
     ) {
       const prev = this.lastFraction;
       if (Math.abs(fraction - prev) <= MAX_TOWER_STEP && trip.clock - this.lastTowerTime > TOWER_COOLDOWN) {
-        const crossed = supports[trip.route].some(tower =>
+        const crossed = trip.supports.some(tower =>
           (prev < tower && fraction >= tower) || (prev > tower && fraction <= tower));
         if (crossed) {
           this.lastTowerTime = trip.clock;

@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#19272b">
-    <title>Fernweh — First Lift, Wengen to Männlichen</title>
-    <meta name="description" content="Ride cable cars in the Swiss Alps, New York, Rio de Janeiro and Tromsø in first person. Take photos from your cabin and save postcards.">
+    <title>Fernweh — Take a window seat</title>
+    <meta name="description" content="Four first-person cable car journeys in the Swiss Alps, New York, Rio and Tromsø. Step off, explore at your own pace and take home a postcard you framed yourself.">
     <link rel="icon" type="image/svg+xml" href="./lift.svg">
     <link id="font-license" rel="license" title="Inter font license">
     <link rel="stylesheet" href="./src/style.css">
@@ -32,54 +32,68 @@
       <symbol id="gondola" viewBox="0 0 32 32"><path d="m1 10 30-8m-20 7 10-2.6M16 8v6M7 26V17a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3Zm0-3h18m-12-9v9m6-9v9"/></symbol>
     </svg>
     <main>
-      <canvas id="scene" aria-label="First-person view of the Wengen–Männlichen cableway. Drag to look, WASD to walk, E to use the suggested action."></canvas>
+      <canvas id="scene" aria-label="First-person cable car ride"></canvas>
+      <img id="cover" alt="" fetchpriority="high">
       <div id="boot" role="status">
         <svg><use href="#gondola"/></svg>
-        <span id="load-message">Preparing First Lift</span>
-        <progress max="1" value="0"></progress>
-        <button class="pill" id="retry" hidden>Reload</button>
+        <span id="load-message">Preparing journeys</span>
+        <progress max="1" aria-labelledby="load-message"></progress>
+        <div id="recovery" hidden>
+          <button class="pill" id="retry">Try again</button>
+          <button class="pill" id="back">All journeys</button>
+        </div>
         <noscript>Fernweh requires JavaScript and WebGL 2.</noscript>
       </div>
       <div id="overlay">
         <header>
-          <nav id="destinations" aria-label="Choose a journey">
-            <button id="wengen" aria-pressed="true"><span class="flag" aria-hidden="true"></span>Swiss Alps</button>
-            <button id="nyc" aria-pressed="false"><span class="ny-mark" aria-hidden="true">NY</span>New York</button>
-            <button id="rio" aria-pressed="false"><span class="rio-mark" aria-hidden="true"></span>Rio</button>
-            <button id="tromso" aria-pressed="false"><span class="no-mark" aria-hidden="true"></span>Tromsø</button>
-          </nav>
-          <div class="location" id="location">Bernese Oberland, Switzerland</div>
+          <div class="brand"><svg aria-hidden="true"><use href="#gondola"/></svg>Fernweh<span>Take a window seat. Bring home a postcard.</span></div>
+          <div class="location" id="location"></div>
           <div class="instruments riding">
             <svg><use class="mountains" href="#mountain"/><use class="city-only" href="#gondola"/></svg><span id="place"></span><span id="altitude"></span>
           </div>
           <div class="actions">
-            <button class="circle help" title="Controls (?)" aria-label="Controls"><svg><use href="#keyboard"/></svg></button>
+            <button class="circle help" title="Controls (?)" aria-label="Controls"><svg><use href="#keyboard"/></svg><span>Controls</span></button>
             <button class="circle" id="audio" title="Mute sound (M)" aria-label="Mute sound"><svg><use href="#sound"/></svg></button>
             <button class="circle" id="fullscreen" title="Full screen (F)" aria-label="Full screen"><svg><use href="#expand"/></svg></button>
           </div>
         </header>
-        <section id="welcome" aria-label="Fernweh">
-          <p class="edition"><span id="number">01</span><i></i><span id="title">First Lift</span></p>
-          <h1>Fernweh</h1>
-          <p class="route"><span id="from">Wengen</span><svg viewBox="0 0 40 20" aria-label="to"><path d="M1 10h36m-8-8 8 8-8 8"/></svg><span id="to">Männlichen</span></p>
-          <div id="departures" role="group" aria-label="New York departure time">
-            <button id="daylight" aria-pressed="true"><svg aria-hidden="true"><use href="#sun"/></svg><span id="early-label">Daylight</span></button>
-            <button id="blue-hour" aria-pressed="false"><svg aria-hidden="true"><use href="#twilight"/></svg>Blue hour</button>
-            <button id="sunset" aria-pressed="false"><svg aria-hidden="true"><use href="#twilight"/></svg>Sunset</button>
-            <button id="aurora" aria-pressed="false"><svg aria-hidden="true"><use href="#lights"/></svg>Aurora</button>
+        <section id="welcome" aria-label="Fernweh departures">
+          <div class="ticket">
+            <div aria-live="polite" aria-atomic="true">
+              <p class="edition"><span id="number"></span><i></i><span id="region"></span></p>
+              <h1 id="title"></h1>
+              <p class="route"><span id="from"></span><svg viewBox="0 0 40 20" aria-label="to"><path d="M1 10h36m-8-8 8 8-8 8"/></svg><span id="to"></span></p>
+              <p class="pace" id="pace"></p>
+            </div>
+            <div id="departures" role="group" aria-label="Departure time">
+              <button id="daylight"><svg aria-hidden="true"><use href="#sun"/></svg><span id="early-label"></span><time></time></button>
+              <button id="blue-hour"><svg aria-hidden="true"><use href="#twilight"/></svg>Blue hour<time></time></button>
+              <button id="sunset"><svg aria-hidden="true"><use href="#twilight"/></svg>Sunset<time></time></button>
+              <button id="aurora"><svg aria-hidden="true"><use href="#lights"/></svg>Aurora<time></time></button>
+            </div>
+            <div class="buttons">
+              <button class="pill primary" id="start" title="Start at the station, explore both stops and ride back"><svg aria-hidden="true"><use href="#gondola"/></svg>Full journey</button>
+              <button class="pill" id="quick"><svg aria-hidden="true"><use href="#play"/></svg>Preview<span id="quick-length" class="length"></span></button>
+            </div>
           </div>
-          <div class="buttons">
-            <button class="pill primary" id="start"><svg><use href="#gondola"/></svg><span id="start-label">Start journey</span></button>
-            <button class="pill" id="quick"><svg><use href="#play"/></svg><span id="quick-label">Quick Ride</span><span id="quick-length" class="length">1 min</span></button>
-          </div>
-          <p class="pace" id="pace">Round trip · 5 min each way, plus time to explore</p>
+          <nav id="destinations" aria-label="Choose a journey">
+            <button id="wengen"><img src="./postcards/01.webp" alt=""><span>Swiss Alps</span><canvas aria-hidden="true"></canvas></button>
+            <button id="nyc"><img src="./postcards/02.webp" alt=""><span>New York</span><canvas aria-hidden="true"></canvas></button>
+            <button id="rio"><img src="./postcards/03.webp" alt=""><span>Rio de Janeiro</span><canvas aria-hidden="true"></canvas></button>
+            <button id="tromso"><img src="./postcards/04.webp" alt=""><span>Tromsø</span><canvas aria-hidden="true"></canvas></button>
+          </nav>
+          <small class="sources">
+            <a href="./credits.txt" target="_blank" rel="noopener">©swisstopo · NYC Open Data</a> ·
+            <a href="./rio/credits.txt" target="_blank" rel="noopener">Copernicus · ESA · IPP/Rio · Google Open Buildings</a> ·
+            <a href="./tromso/credits.txt" target="_blank" rel="noopener">©Kartverket</a>
+          </small>
         </section>
         <section id="finish">
           <p class="eyebrow" id="end-label">End of the one-minute ride</p>
           <h2 id="end-title">Above Wengen</h2>
           <div class="buttons">
             <button class="pill primary" id="replay"><svg><use href="#play"/></svg>Ride again</button>
-            <button class="pill" id="return">Back to start</button>
+            <button class="pill" id="return">All journeys</button>
           </div>
         </section>
         <div id="journey" class="riding">
@@ -124,9 +138,10 @@
     <dialog id="controls" aria-labelledby="control-title">
       <button class="circle close" aria-label="Close controls"><svg><use href="#close"/></svg></button>
       <h2 id="control-title">Controls</h2>
-      <p class="stations-only">Walk through the open doors or follow the suggested action. The cabin waits for you at both stops. Quick Ride starts in midair.</p>
-      <p class="rio-only">Change cabins at Morro da Urca. Walk to the terrace, then follow the signs to the next cabin. Both cars wait for you. At sunset, stay on the summit to watch the lights come on. Upper line is a 30-second preview in midair.</p>
+      <p>Full journey starts at the station. Follow the prompts or walk on your own. The cabin waits for you. Preview starts in midair.</p>
+      <p class="rio-only">Change cabins at Morro da Urca. Walk to the terrace, then follow the signs to the next cabin. At sunset, stay on the summit to watch the lights come on. The 30-second preview takes the upper line.</p>
       <p class="tromso-only">Ride Fjellheisen above Tromsø. Walk to the terrace at Storsteinen and look out over the bridge. Choose Aurora before boarding for a later departure. The lookout portrays the station before renovation.</p>
+      <p>Press C to frame a photo, then Space to take it. Open the thumbnail to save a photo or a stamped postcard.</p>
       <dl>
         <div><dt>Look around</dt><dd>Drag or arrow keys</dd></div>
         <div><dt>Walk freely</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>

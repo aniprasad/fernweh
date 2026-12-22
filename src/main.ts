@@ -1,11 +1,15 @@
 import { RideAudio } from './audio'
-import { routes, type Mode, type Route } from './journey'
-import { createRenderer, Ride } from './ride'
-import { drawPostcard, type Print } from './postcard'
+import type { Mode } from './journey'
+import type { createRenderer, Ride } from './ride'
+import { drawPostcard, postmark, type Print } from './postcard'
+import { departureUrl, destinations, quickDuration, readDeparture, routes, type Route } from './routes'
 import fontLicense from '@fontsource-variable/inter/LICENSE?url&inline'
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!
 const canvas = get<HTMLCanvasElement>('scene')
+const cover = get<HTMLImageElement>('cover')
+const departures = get('departures')
+const progress = document.querySelector('progress')!
 const body = document.body
 const audio = new RideAudio()
 const keys = new Set<string>()
@@ -25,7 +29,6 @@ const timeline = document.querySelector<HTMLElement>('.timeline')!
 const hint = get('hint')
 const action = get<HTMLButtonElement>('action')
 const actionName = action.querySelector('span')!
-const destinations = ['wengen', 'nyc', 'rio', 'tromso'] as const
 const telescope = get<HTMLButtonElement>('telescope')
 const riverWalk = get<HTMLButtonElement>('river-walk')
 const summit = get('summit-pin')
@@ -35,6 +38,8 @@ const home = get<HTMLButtonElement>('home')
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let renderer: ReturnType<typeof createRenderer>
 let ride: Ride
+let loadedRoute: Route | undefined
+let destination: Route
 let lastTime = 0
 let animation = 0
 let paused = false
@@ -44,8 +49,7 @@ let muted = false
 let selected = 0
 let messageTimer = 0
 let viewChanged = false
-const evenings = { nyc: false, rio: false, tromso: false }
-const lateDeparture = { nyc: 'blue-hour', rio: 'sunset', tromso: 'aurora' } as const
+const evenings = { wengen: false, nyc: false, rio: false, tromso: false }
 
 function riding() {
   return body.dataset.state === 'riding'
@@ -59,12 +63,19 @@ function notice(text: string) {
 
 function failure(error: unknown) {
   console.error(error)
+  cancelAnimationFrame(animation)
+  loadedRoute = undefined
+  camera = false
+  keys.clear()
   body.dataset.state = 'loading'
   body.className = ''
+  home.hidden = true
+  get('notice').textContent = ''
   if (ride) audio.update(ride.trip, false, 0)
   get('load-message').textContent = 'The ride could not load. Check your connection and WebGL 2 support, then try again.'
-  document.querySelector('progress')!.hidden = true
-  get('retry').hidden = false
+  progress.hidden = true
+  get('recovery').hidden = false
+  get('retry').focus()
 }
 
 function icon(id: string, symbol: string, label: string, shortcut: string) {
@@ -262,23 +273,23 @@ async function snap() {
   }
 }
 
-function leave(destination: 'finished' | 'ready') {
+function leave(state: 'finished' | 'ready') {
   cancelAnimationFrame(animation)
   keys.clear()
-  body.dataset.state = destination
+  body.dataset.state = state
   viewfinder(false)
   home.hidden = true
   get('notice').textContent = ''
   audio.update(ride.trip, false, 0)
-  if (destination === 'ready') ride.cover()
-  else ride.draw()
+  if (state === 'finished') ride.draw()
+  else get(destination).focus({ preventScroll: true })
 }
 
 function updateDisplay() {
   const { trip } = ride
   const station = trip.phase === 'station'
   const here = station ? trip.origin : trip.phase === 'opening' ? trip.destination : `To ${trip.destination}`
-  const label = trip.quick ? (trip.route === 'rio' ? trip.line.title : 'Quick Ride') : here
+  const label = trip.quick ? trip.line.title : here
   if (place.textContent !== label) place.textContent = label
   const altitude = `${ride.altitude.toLocaleString('en-US')} m`
   if (altitudeLabel.textContent !== altitude) altitudeLabel.textContent = altitude
@@ -334,11 +345,33 @@ function frame(now: number) {
 async function start(mode: Mode) {
   if (body.dataset.state !== 'ready' && body.dataset.state !== 'finished') return
   body.dataset.state = 'loading'
-  get('load-message').textContent = mode === 'round' ? `Preparing ${ride.trip.line.from} station` : 'Preparing Quick Ride'
-  document.querySelector('progress')!.removeAttribute('value')
+  const line = routes[destination]
+  const message = get('load-message')
+  message.textContent = `Preparing ${line.title}`
+  progress.hidden = false
+  progress.value = 0
+  get('recovery').hidden = true
+  get('retry').onclick = () => {
+    body.dataset.state = 'ready'
+    void start(mode)
+  }
+  // Unlock sound in the click handler, before downloading the scene.
   sound(!muted, true)
   try {
-    await ride.begin(mode)
+    if (loadedRoute !== destination) {
+      const { createRenderer, Ride } = await import('./ride')
+      renderer ??= createRenderer(canvas)
+      ride?.releaseGraphics()
+      const next = new Ride(renderer, destination)
+      ride = next
+      await next.load(fraction => {
+        if (ride === next) progress.value = fraction
+      })
+      loadedRoute = destination
+    }
+    message.textContent = mode === 'round' ? `Preparing ${line.from} station` : 'Preparing preview'
+    progress.removeAttribute('value')
+    await ride.begin(mode, evenings[destination])
     body.dataset.state = 'riding'
     home.hidden = false
     togglePause(document.hidden)
@@ -359,7 +392,7 @@ function interact() {
 
 function openDialog(dialog: HTMLDialogElement) {
   keys.clear()
-  audio.update(ride.trip, false, 0)
+  if (riding()) audio.update(ride.trip, false, 0)
   dialog.showModal()
 }
 
@@ -374,22 +407,24 @@ async function fullscreen() {
 }
 
 function bindControls() {
-  for (const destination of destinations) {
-    get(destination).onclick = () => {
-      if (body.dataset.state === 'ready' && destination !== ride.route) {
-        loadRoute(destination).catch(failure)
-      }
+  for (const route of destinations) {
+    get(route).onclick = () => {
+      if (body.dataset.state === 'ready' && route !== destination) showDeparture(route)
     }
   }
-  for (const id of ['daylight', ...Object.values(lateDeparture)]) {
-    get(id).onclick = () => {
-      if (body.dataset.state !== 'ready' || ride.route === 'wengen') return
-      const evening = id !== 'daylight'
-      if (evenings[ride.route] === evening) return
-      evenings[ride.route] = evening
-      showDeparture()
+  for (const button of departures.querySelectorAll('button')) {
+    button.onclick = () => {
+      const evening = button.id !== 'daylight'
+      if (body.dataset.state !== 'ready' || evenings[destination] === evening) return
+      evenings[destination] = evening
+      showDeparture(destination)
     }
   }
+  get('back').onclick = () => {
+    body.dataset.state = 'ready'
+    get(destination).focus({ preventScroll: true })
+  }
+  cover.onerror = () => notice('The window view could not load. You can still choose a journey.')
   get('start').onclick = () => start('round')
   get('quick').onclick = get('replay').onclick = () => start('quick')
   get('return').onclick = () => leave('ready')
@@ -490,7 +525,7 @@ function bindControls() {
     else if (key === 'KeyF' && document.fullscreenEnabled) void fullscreen()
     else if (event.key === '?') openDialog(controls)
     else if (!riding()) {
-      if (key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+      if (key === 'Enter' && !(event.target instanceof HTMLElement && event.target.closest('button, a'))) {
         void start(body.dataset.state === 'finished' ? 'quick' : 'round')
       }
     } else if (key === 'KeyT') visitTelescope()
@@ -514,89 +549,78 @@ function bindControls() {
     }
   }
   const resize = new ResizeObserver(() => {
-    if (!canvas.clientWidth || !canvas.clientHeight || body.dataset.state === 'loading') return
+    if (!riding() && body.dataset.state !== 'finished') return
+    if (!canvas.clientWidth || !canvas.clientHeight) return
     if (!ride.resize()) return
-    if (body.dataset.state === 'ready') ride.cover()
-    else ride.draw()
+    ride.draw()
     if (camera) showResolution()
     if (ride.trip.usingTelescope) showPeak()
   })
   resize.observe(canvas)
 }
 
-function showDeparture() {
-  const evening = ride.route !== 'wengen' && evenings[ride.route]
-  const slot = ride.route === 'wengen' ? undefined : lateDeparture[ride.route]
-  const arctic = ride.route === 'tromso'
-  ride.cover(evening)
-  get('early-label').textContent = arctic ? 'Polar dusk' : 'Daylight'
-  get('daylight').querySelector('use')!.setAttribute('href', arctic ? '#twilight' : '#sun')
-  get('daylight').setAttribute('aria-pressed', String(!evening))
-  for (const id of Object.values(lateDeparture)) get(id).setAttribute('aria-pressed', String(evening && id === slot))
-  const line = ride.trip.line
-  if (slot && 'eveningStart' in line) {
-    get('departures').setAttribute('aria-label', `${line.region} departure time`)
-    const title = (seconds: number) => `Depart at ${new Date(seconds * 1000).toISOString().slice(11, 16)}`
-    get('daylight').title = title(line.start)
-    get(slot).title = title(line.eveningStart)
-  }
-  const time = ride.trip.aurora ? ' · Aurora' : ride.trip.sunset ? ' at sunset' : ride.trip.blueHour ? ' at blue hour' : ''
-  document.title = `Fernweh — ${line.title}${time}, ${line.from} to ${line.to}`
-  const url = new URL(location.href)
-  if (ride.route !== 'wengen') url.searchParams.set('route', ride.route)
-  else url.searchParams.delete('route')
-  if (evening && slot) url.searchParams.set('time', slot)
-  else url.searchParams.delete('time')
-  history.replaceState(null, '', url)
-}
-
-async function loadRoute(route: Route) {
+function showDeparture(route: Route) {
+  destination = route
   const line = routes[route]
-  const previous = ride?.route
-  body.dataset.state = 'loading'
+  const evening = evenings[route]
+  const slot = 'late' in line ? line.late : undefined
+  const view = evening && slot ? slot : route
   body.dataset.route = route
-  get('load-message').textContent = `Preparing ${line.title}`
-  const bar = document.querySelector('progress')!
-  bar.hidden = false
-  bar.value = 0
-  get('retry').hidden = true
-  // A failed switch can be recovered without reloading the tab and
-  // discarding the user's pictures from the previous journey.
-  const retry = get('retry')
-  retry.textContent = previous && previous !== route ? `Return to ${routes[previous].title}` : 'Try again'
-  retry.onclick = () => loadRoute(previous ?? route).catch(failure)
-  renderer ??= createRenderer(canvas)
-  ride?.releaseGraphics()
-  const next = new Ride(renderer, route)
-  ride = next
-  await next.load(fraction => {
-    if (ride === next) bar.value = fraction
-  })
+  cover.src = `./postcards/${view}.webp`
   for (const id of destinations) get(id).setAttribute('aria-pressed', String(id === route))
   get('title').textContent = line.title
   get('number').textContent = line.number
   get('from').textContent = line.from
   get('to').textContent = line.to
-  get('location').textContent = `${line.region}, ${line.country}`
+  get('region').textContent = get('location').textContent = `${line.region}, ${line.country}`
   get('end-title').textContent = line.finish
+  get('early-label').textContent = route === 'tromso' ? 'Polar dusk' : route === 'wengen' ? 'Morning' : 'Daylight'
+  get('daylight').querySelector('use')!.setAttribute('href', route === 'tromso' ? '#twilight' : '#sun')
+  departures.setAttribute('aria-label', `${line.region} departure time`)
+  for (const button of departures.querySelectorAll('button')) {
+    const early = button.id === 'daylight'
+    button.hidden = !early && button.id !== slot
+    button.setAttribute('aria-pressed', String(button.id === (evening ? slot : 'daylight')))
+    if (button.hidden) continue
+    button.disabled = !slot
+    const seconds = !early && 'eveningStart' in line ? line.eveningStart : line.start
+    button.querySelector('time')!.textContent = new Date(seconds * 1000).toISOString().slice(11, 16)
+  }
   const transfer = 'via' in line
-  get('quick-label').textContent = transfer ? 'Upper line' : 'Quick Ride'
-  get('quick-length').textContent = transfer ? `${line.previewSeconds} sec` : '1 min'
-  get('pace').textContent = transfer ? `Via ${line.via} · ${2 * line.minutes} min each way, plus the walk`
-    : `Round trip · ${line.minutes} min each way, plus time to explore`
+  get('quick').title = transfer ? 'Start in midair on the upper line' : 'Start in midair'
+  get('quick-length').textContent = transfer ? `${line.previewSeconds} sec` : `${quickDuration / 60} min`
+  get('pace').textContent = transfer ? `${2 * line.minutes} min each way · Change cars at ${line.via}`
+    : `${line.minutes} min each way, plus time to explore`
   get('end-label').textContent = transfer ? 'End of the preview' : 'End of the one-minute ride'
   get('credit').textContent = line.credit
   canvas.setAttribute('aria-label', `${line.from} to ${line.to}. Drag to look, WASD to walk, E to use the suggested action.`)
-  ride.resize()
-  showDeparture()
-  body.dataset.state = 'ready'
+  const time = view === 'aurora' ? ' · Aurora' : view === 'sunset' ? ' at sunset' : view === 'blue-hour' ? ' at blue hour' : ''
+  document.title = `Fernweh — ${line.title}${time}, ${line.from} to ${line.to}`
+  history.replaceState(null, '', departureUrl(location.href, route, evening))
 }
 
-async function init() {
+function stampCards() {
+  const scale = devicePixelRatio / 2
+  for (const route of destinations) {
+    const stamp = get(route).querySelector('canvas')!
+    stamp.width = 232 * scale
+    stamp.height = 112 * scale
+    const ctx = stamp.getContext('2d')
+    if (!ctx) {
+      console.warn('Postmarks unavailable on this display.')
+      return
+    }
+    ctx.scale(scale, scale)
+    ctx.translate(177, 56)
+    postmark(ctx, route)
+  }
+}
+
+function init() {
   get<HTMLLinkElement>('font-license').href = fontLicense
   canvas.addEventListener('webglcontextlost', () => {
     ride?.releaseGraphics()
-    if (body.dataset.state === 'loading') return
+    if (!riding() && body.dataset.state !== 'finished') return
     if (riding()) togglePause(true)
     keys.clear()
     notice('Graphics interrupted. Restoring your view…')
@@ -607,10 +631,11 @@ async function init() {
     }).catch(failure)
   })
   bindControls()
-  const query = new URLSearchParams(location.search)
-  const route = destinations.find(id => id === query.get('route')) ?? 'wengen'
-  if (route !== 'wengen') evenings[route] = query.get('time') === lateDeparture[route]
-  await loadRoute(route)
+  const { route, evening } = readDeparture(new URLSearchParams(location.search))
+  evenings[route] = evening
+  showDeparture(route)
+  body.dataset.state = 'ready'
+  void document.fonts.ready.then(stampCards)
 }
 
-init().catch(failure)
+init()

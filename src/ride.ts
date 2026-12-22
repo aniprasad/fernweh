@@ -87,8 +87,7 @@ export class Ride {
     this.cabinLight.value = Number(evening)
     this.passenger.lighting?.setLevel(this.cabinLight.value)
     this.other.lighting?.setLevel(this.cabinLight.value)
-    // Keep a single shader variant when the menu swaps light. The night
-    // sky casts no sharp shadow, so it doesn't need a new map every frame.
+    // The night sky casts no sharp shadow, so it doesn't need a new map every frame.
     this.sun.shadow.autoUpdate = !evening
     this.sun.shadow.intensity = evening ? 0 : 1
     this.sun.shadow.needsUpdate = this.sun.shadow.map === null
@@ -219,41 +218,7 @@ export class Ride {
     this.sampleSeconds = this.sampleFrames = 0
   }
 
-  cover(evening = this.trip.evening) {
-    const narrow = clamp((1.47 - this.camera.aspect) / .95, 0, 1)
-    this.trip = new Journey('quick', this.route, evening)
-    this.trip.seconds = this.trip.duration / 2 + .63
-    this.trip.x = -1.07
-    this.trip.z = -1.4
-    this.trip.pitch = -.18 - narrow * .25
-    this.trip.yaw = 1.35 - narrow * .24
-    if (this.route === 'nyc') {
-      this.cityLight(evening)
-      this.trip.seconds = 30.88 - .25 * narrow
-      this.trip.clock = this.trip.seconds
-      this.trip.x = -1.42
-      this.trip.z = -1.64
-      this.trip.yaw = 1.28 - .20 * narrow
-      this.trip.pitch = -.14 - .154 * narrow
-    } else if (this.route === 'rio') {
-      this.trip.seconds = 24.8
-      this.trip.clock = this.trip.seconds
-      this.trip.x = .18
-      this.trip.z = -2.29
-      this.trip.yaw = -.42 + .21 * narrow
-      this.trip.pitch = -.175 - .1 * narrow
-    } else if (this.route === 'tromso') {
-      this.trip.seconds = this.trip.clock = 36.3 + 3.4 * narrow
-      this.trip.x = .17
-      this.trip.z = -2.32
-      this.trip.yaw = .24 - .23 * narrow
-      this.trip.pitch = (evening ? -.166 : -.232) - .11 * narrow
-    }
-    this.zoom = 1
-    this.draw()
-  }
-
-  async begin(mode: Mode) {
+  async begin(mode: Mode, evening: boolean) {
     if (mode === 'round' && this.route === 'wengen' && !this.stations) {
       if (!this.landscape) throw new Error('Landscape not loaded.')
       const { createStations } = await import('./stations')
@@ -269,7 +234,8 @@ export class Ride {
       await this.city?.loadCommuters()
     }
     await this.waitForGraphics()
-    this.trip = new Journey(mode, this.route, this.trip.evening)
+    this.trip = new Journey(mode, this.route, evening)
+    if (this.city) this.cityLight(evening)
     this.motionPixels = pixelBudget
     this.zoom = 1
     this.resize()
