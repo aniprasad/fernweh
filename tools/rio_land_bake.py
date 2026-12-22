@@ -1012,8 +1012,11 @@ def build_adaptive_mesh(
     pts = np.unique(pts, axis=0)
     print(f"Initial mesh seed vertices: {len(pts):,}")
 
-    # Refine the largest apparent errors from three points along the cable.
+    # Include the low Praia window and Urca rail: ridges hidden from the
+    # upper car form the horizon when looking out of the first one.
     eyes = [
+        np.array([-671., 59., 528.]),
+        np.array([-422., 222., 193.]),
         np.array([-340.0, 228.0, 114.0]),
         np.array([4.0, 286.0, 27.0]),
         np.array([355.0, 400.0, -61.0]),
@@ -1055,6 +1058,27 @@ def build_adaptive_mesh(
     pts = refine_grid(pts, H_near, land_near, x0_n, z0_n, step_n, 48000, 0.72, 0.0, 2020.0, 3)
     pts = refine_grid(pts, H_mid, land_mid, x0_m, z0_m, step_m, 63000, 0.68, 1200.0, 6300.0, 3)
     pts = refine_grid(pts, H_far, land_far, x0_f, z0_f, step_f, 74000, 0.58, 5000.0, 21800.0, 3)
+
+    # A small height error along a skyline reads very differently from the
+    # same error inside a hill. Restore the highest surveyed angle in each
+    # bearing bin, separately for headlands, the opposite shore and back range.
+    crests = [pts]
+    for grid, x0, z0, step, start, end in [
+        (H_near, x0_n, z0_n, step_n, 580, 1820),
+        (H_mid, x0_m, z0_m, step_m, 1820, 5550),
+        (H_far, x0_f, z0_f, step_f, 5550, 13100),
+    ]:
+        row, col = np.where(grid > 18)
+        x, z = x0 + step * col, z0 + step * row
+        radius = np.hypot(x, z)
+        ok = (radius > start) & (radius <= end)
+        x, z, y = x[ok], z[ok], grid[row[ok], col[ok]]
+        for ex, ey, ez in eyes[:2]:
+            bearing = np.rint(np.arctan2(z-ez, x-ex) / .00165)
+            order = np.argsort((ey-y) / np.hypot(x-ex, z-ez))
+            pick = order[np.unique(bearing[order], return_index=True)[1]]
+            crests.append(np.column_stack((x[pick], z[pick])).astype(np.int32))
+    pts = np.vstack(crests)
 
     # Split triangles cutting across coves.
     pts = np.unique(np.clip(pts, -22000, 22000), axis=0)

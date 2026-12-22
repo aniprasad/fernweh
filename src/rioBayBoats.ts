@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { boatyard } from './boatyard'
-import { halos, type Lamp } from './lamps'
+import { boatyard } from './boatyard.ts'
+import { halos, type Lamp } from './lamps.ts'
 import type { CoastField } from './rioBayCoast'
 
 // Subtle Atlantic/Guanabara swell shared between water shader and hull motion.
@@ -25,7 +25,7 @@ export function rioWaveHeight(x: number, z: number, time: number): number {
   return height
 }
 
-export const MAX_WAKES = 12
+export const MAX_WAKES = 13
 
 function createVesselBuilder() {
   const { shell, face: tri, geometry } = boatyard()
@@ -108,6 +108,30 @@ const SAIL_HULL_PLAN: [number, number][] = [
   [0.9, 0.28],
   [1, 0.02],
 ]
+
+function buildCoaster() {
+  const b = createVesselBuilder()
+  const hull = 0x27313a, paint = 0xe5dfd0
+  b.shell(0,0,18.7,118,HULL_PLAN,[
+    [-2,.92,-.67,0x743723],[1.86,.97,-.23,0xb55737],[7,1,0,hull],[7.23,1,0,0x7c6c58],
+  ])
+  for (const z of [-21,2,25]) {
+    b.box(0,8.1,z,13.1,1.89,19.4,0x784c39)
+    b.box(0,9.17,z,13.4,.39,19.4,0x9c6749)
+    b.box(-3.6,14,z+10,.71,14,.89,0xdac68c)
+    b.box(-3.6,20.46,z+1,.65,.96,19,0xccb88d)
+  }
+  b.box(0,12.37,-41,12.1,10.29,12,paint)
+  b.box(0,17.79,-41,17.41,2.1,9.11,0x363f43)
+  b.box(0,19.06,-41,17.62,.82,9.52,paint)
+  b.box(0,23.05,-41,.56,9.1,.68,paint)
+  b.box(0,24.3,-41,6.44,.52,.67,paint)
+  b.box(0,14,-51,5,14,5.8,0x933726)
+  b.box(0,20,-51,5.1,2.68,5.86,hull)
+  const group = new THREE.Group()
+  group.add(b.finish())
+  return group
+}
 
 function buildFerryMesh(stripe: number): THREE.Group {
   const b = createVesselBuilder()
@@ -332,7 +356,7 @@ function isLoopClear(
   sinA: number,
   clearance: number,
 ): boolean {
-  const samples = 44
+  const samples = Math.ceil(2*Math.PI*Math.max(rx,rz)/12)
   for (let i = 0; i < samples; i++) {
     const theta = (i / samples) * Math.PI * 2
     const [x, z] = ellipsePoint(cx, cz, rx, rz, cosA, sinA, theta)
@@ -429,12 +453,14 @@ export function rioBayFleet(coast: CoastField, lights: THREE.IUniform<number>): 
   ) {
     const route = resolveLoop(coast, spec)
     if (!route) return
-    const mast = length > 12 ? 9.5 : heelRad ? 10 : length > 8 ? 5.7 : 2.1
+    const mast = length > 40 ? 27.6 : length > 12 ? 9.5 : heelRad ? 10 : length > 8 ? 5.7 : 2.1
     const running: Lamp[] = [
       [0,mast,0,0xfff3da,.62,1.7],
       [-beam*.85,1.86,0,0x60e4a6,.33,1.05], [beam*.85,1.86,0,0xff3924,.33,1.05],
     ]
-    if (length > 12) {
+    if (length>40) {
+      for (const x of [-6.13,6.13]) running.push([x,16.1,-40,0xffd8ab,1.31,2.28])
+    } else if (length > 12) {
       for (const x of [-4.21,4.21]) for (let z=-11;z<=9;z+=2.5) running.push([x,3.7,z,0xffbc70,.78,1.12])
     }
     body.add(halos(running,lights))
@@ -484,8 +510,13 @@ export function rioBayFleet(coast: CoastField, lights: THREE.IUniform<number>): 
   )
   addVessel(
     buildCruiserMesh(0x1c4a52, 0xe0d9c8),
-    { cx: -180, cz: 1220, rx: 580, rz: 240, angle: -0.12, dir: -1, speed: 7.8, phase: 5.55, clearance: 95 },
-    9, 2.6, 0, 0.025, 0.88, 0.82, 0.82,
+    { cx: -140, cz: 550, rx: 160, rz: 51, angle: .12, dir: 1, speed: 4.4, phase: 1.38, clearance: 60 },
+    9, 2.6, 0, 0.017, .72, .83, .88,
+  )
+  addVessel(
+    buildCoaster(),
+    { cx:412, cz:2390, rx:546, rz:159, angle:.01, dir:1, speed:5.1, phase:3.11, clearance:245 },
+    58,9.3,0,0,2.64,2.06,.39,
   )
 
   // Smaller launches are faster and leave narrower wakes.
@@ -506,11 +537,11 @@ export function rioBayFleet(coast: CoastField, lights: THREE.IUniform<number>): 
   )
   addVessel(
     buildSpeedboatMesh(0xd97d32),
-    { cx: 480, cz: 940, rx: 480, rz: 210, angle: 0.22, dir: 1, speed: 12.4, phase: 4.1, clearance: 80 },
+    { cx: 365, cz: 1460, rx: 125, rz: 320, angle: .09, dir: 1, speed: 10.4, phase: 4.1, clearance: 80 },
     5.6, 1.7, 0, 0.055, 0.8, 0.7, 0.9,
   )
 
-  // Reserve the last two wakes for sails nearest the line.
+  // Reserve two wakes for sails nearest the line.
   const sailSpecs: [number, number, number, RouteSpec, number][] = [
     [0x1d405c, 0xfaf6ec, 0xf5efe2, { cx: -520, cz: -780, rx: 250, rz: 150, angle: 0.12, dir: 1, speed: 3.6, phase: 1.9, clearance: 65 }, 0.36],
     [0x7d2d31, 0xfbf8f0, 0xf4ede0, { cx: 360, cz: -1180, rx: 340, rz: 210, angle: -0.25, dir: -1, speed: 3.8, phase: 4.3, clearance: 70 }, 0.36],
@@ -518,6 +549,8 @@ export function rioBayFleet(coast: CoastField, lights: THREE.IUniform<number>): 
     [0x243b57, 0xfbf8f1, 0xf5f0e4, { cx: -1820, cz: -1240, rx: 320, rz: 220, angle: -0.18, dir: -1, speed: 3.5, phase: 3.1, clearance: 65 }, 0],
     [0xf0ece2, 0xfbf8f1, 0xf5efe3, { cx: -680, cz: -1620, rx: 380, rz: 240, angle: 0.2, dir: 1, speed: 3.9, phase: 5.2, clearance: 75 }, 0],
     [0x1c4866, 0xfaf7ee, 0xf3ede0, { cx: 1020, cz: 760, rx: 340, rz: 230, angle: -0.3, dir: 1, speed: 3.7, phase: 2.4, clearance: 85 }, 0],
+    [0x78462c,0xfff1d5,0xeab76d,{cx:200,cz:700,rx:222,rz:66,angle:.17,dir:1,speed:3.1,phase:.37,clearance:84},0],
+    [0x153455,0xfaf9ef,0xeee8da,{cx:825,cz:1050,rx:173,rz:160,angle:.3,dir:-1,speed:3.7,phase:4.2,clearance:98},0],
   ]
 
   for (const [hullColor, mainTint, jibTint, spec, wakeAmt] of sailSpecs) {

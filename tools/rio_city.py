@@ -85,7 +85,9 @@ def distant_blocks(points):
     points = points[(x < lower[0]) | (x > upper[0]) | (z > lower[1]) | (z < upper[1])]
     x, z, area = points.T
     distance = np.hypot(x, z)
-    step = np.where(distance < 6400, 42, 76)
+    # The far batches are one face per roof group, not boxes. Preserve
+    # smaller blocks in Niteroi and the narrow gaps between waterfront towers.
+    step = np.select([distance < 3600, distance < 6400], [42, 24], default=44)
     cells = np.stack((x // step, z // step, step), axis=1)
     order = np.argsort(-area, kind="stable")
     keep = order[np.unique(cells[order], axis=0, return_index=True)[1]]

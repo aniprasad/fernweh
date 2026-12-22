@@ -30,10 +30,12 @@ export interface RioRig {
   lamps: THREE.IUniform<number>
 }
 
-export function rioLighting(scene: THREE.Scene, { direction, key, fill, bounce, lamps }: RioRig) {
+export function rioLighting(scene: THREE.Scene, { direction, key, fill, bounce, lamps }: RioRig,
+  windTime: THREE.IUniform<number>) {
   const horizonMap: THREE.IUniform<THREE.Texture | null> = { value: null }
+  const weather: THREE.IUniform<THREE.Texture | null> = { value: null }
   const uniforms = {
-    horizonMap,
+    horizonMap, weather, windTime,
     sunDir: { value: direction }, gold: { value: 0 }, direct: { value: 1 },
     dusk: { value: 0 }, night: { value: 0 }, lampPower: lamps,
   }
@@ -74,8 +76,16 @@ export type RioLight = ReturnType<typeof rioLighting>['uniforms']
 // Three's sRGB transfer a second time, or grade emissive windows as terrain.
 export const rioHazeGlsl = `
   uniform vec3 sunDir;
-  uniform float gold, direct, dusk, night, lampPower;
-  uniform sampler2D horizonMap;
+  uniform float gold, direct, dusk, night, lampPower, windTime;
+  uniform sampler2D horizonMap, weather;
+  // One moving coastal wind field crosses cliffs, foliage, roofs and sea.
+  // The layer is high and soft, so it modulates direct light, not the AO.
+  float cloudSun(vec3 p) {
+    vec2 q = p.xz - sunDir.xz*p.y*1.24 - vec2(-6.3,2.8)*windTime;
+    vec2 a = textureLod(weather,q/4130.,3.3).rg;
+    float b = textureLod(weather,(q.yx+310.*a)/1634.,2.7).r;
+    return 1.-.42*smoothstep(.44,.69,.49*a.x+.27*a.y+.24*b);
+  }
   vec3 district(vec2 p) {
     vec2 uv = (p+vec2(4544.,3772.))/6144.;
     float weight = 1.-smoothstep(.475,.50,max(abs(uv.x-.5),abs(uv.y-.5)));
@@ -122,10 +132,11 @@ export const rioHazeGlsl = `
     float hAvg = .5*(max(0.,cameraPosition.y)+max(0.,worldPos.y));
     float marine = .53 + .47*exp(-hAvg*.0047);
     float halo = pow(sunAlign,6.);
-    float haze = 1. - exp(-d*.000133*marine*(1.+.43*halo+.2*gold));
+    float haze = 1. - exp(-d*.000115*marine*(1.+.51*halo+.28*gold));
     vec3 air = mix(vec3(.54,.675,.807),vec3(.394,.345,.522),dusk);
     air = mix(air,vec3(.092,.138,.24),night);
     air = mix(air,horiz, (.21+.35*gold)*halo+.37*smoothstep(1600.,12600.,d));
+    air *= 1.-.105*smoothstep(42.,475.,worldPos.y)*(1.-dusk);
     vec3 result = mix(rgb,air,haze);
     result += vec3(1.,.395,.112) * pow(sunAlign,86.) * gold * (1.-night) * haze * .315;
     return mix(result,horiz,smoothstep(16000.,19200.,d));

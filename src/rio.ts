@@ -166,10 +166,10 @@ function terminal(upper: boolean) {
 export async function rio(scene: THREE.Scene, passing: THREE.Group, rig: RioRig,
   progress: (amount: number) => void) {
   const time = { value: 0 }
-  const lighting = rioLighting(scene,rig)
+  const lighting = rioLighting(scene,rig,time)
   const light = lighting.uniforms
   const files = sceneryFiles('rio')
-  const [{ elevation, terrain, canopyHeight }, blocks, lamps] = await Promise.all([
+  const [{ elevation, terrain, canopyHeight, ground }, blocks, lamps] = await Promise.all([
     rioLand(scene, time, light), files.binary('blocks.bin'), files.binary('lamps.bin'),
   ])
   progress(.55)
@@ -201,7 +201,8 @@ export async function rio(scene: THREE.Scene, passing: THREE.Group, rig: RioRig,
     async loadStations() {
       if (stations) return
       const { createRioStations } = await import('./rioStops')
-      stations = await createRioStations(light, terrain, canopyHeight)
+      stations = await createRioStations(light, terrain, canopyHeight, ground)
+      passing.add(stations.riders.group)
       scene.add(stations.group)
     },
     update(seconds: number, trip: Journey, eye: THREE.Vector3) {
@@ -209,10 +210,15 @@ export async function rio(scene: THREE.Scene, passing: THREE.Group, rig: RioRig,
       roofs.visible = trip.quick
       if (stations) {
         stations.group.visible = !trip.quick
-        if (!trip.quick) stations.update(seconds, trip, eye)
+        stations.riders.group.visible = !trip.quick
+        if (!trip.quick) {
+          stations.update(seconds, trip, eye)
+          stations.riders.update(seconds,eye)
+        }
       }
       time.value = seconds
-      passengers.update(seconds)
+      passengers.group.visible = trip.quick
+      if (trip.quick) passengers.update(seconds)
       flock.update(seconds)
       flight.update(seconds)
       bay.update()

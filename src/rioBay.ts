@@ -13,11 +13,12 @@ const RIO_ATMOSPHERE = `
   vec2 rioSkyUV(vec3 dir) {
     // Keep clouds on the sky, not attached to the descending sun.
     float sunU = atan(-.26, -.86) / 6.2831853;
-    float facing = max(0., dot(dir, sunDir));
-    // Gentle high-cloud drift purely from ride time; keep sun and horizon anchored.
-    float drift = .055 * sin(time * .0045) * (1. - smoothstep(.72, .99, facing));
-    vec3 ray = normalize(dir + vec3(.84, 0., -.54) * drift * max(0., dir.y));
+    // A moving cloud base above the sea breeze. Keep a separate solar disk
+    // and a fixed geographic horizon, including during a long station wait.
+    float drift = .125*sin(.021*time)+.046*sin(.032*time);
+    vec3 ray = normalize(dir+vec3(.89,0.,-.45)*drift*max(0.,dir.y));
     float u = atan(ray.z, ray.x) / 6.2831853 + (.595 - sunU);
+    u += .000142*time;
     float v = 1. - asin(clamp(ray.y, 0., 1.)) * .6366198;
     return vec2(u, v);
   }
@@ -56,7 +57,7 @@ const RIO_ATMOSPHERE = `
     vec3 roll = .89 + .11 * (1. - exp(-max(vec3(0.), sky - .89) / .11));
     sky = mix(sky, roll, step(vec3(.89), sky));
 
-    float mist = 1. - exp(-h * 5.0);
+    float mist = 1. - exp(-h * 7.15);
     vec3 horizon = rioHorizon(dir);
     sky = mix(horizon, sky, mist);
     if (gold > 0.) {
@@ -130,6 +131,7 @@ function createBayWater(
   skyMap: THREE.Texture,
   waves: THREE.Texture,
   streaks: THREE.Texture,
+  swash: THREE.Texture,
   coast: CoastField,
   time: THREE.IUniform<number>,
   light: RioLight,
@@ -150,6 +152,7 @@ function createBayWater(
       skyMap: { value: skyMap },
       waves: { value: waves },
       streaks: { value: streaks },
+      swash: { value: swash },
       coastMap: { value: coast.texture },
       coastBounds: { value: coast.bounds },
       swell: { value: RIO_SWELL },
@@ -194,7 +197,7 @@ function createBayWater(
       }`,
     fragmentShader: `
       ${RIO_ATMOSPHERE}
-      uniform sampler2D waves, streaks, coastMap;
+      uniform sampler2D waves, streaks, coastMap, swash;
       uniform vec4 coastBounds;
       uniform vec4 swell[SWELLS];
       uniform vec4 wakePosDir[MAX_WAKES];
@@ -243,7 +246,8 @@ function createBayWater(
         float span,
         inout vec2 slope,
         inout float foam,
-        inout float hullAO
+        inout float hullAO,
+        inout vec2 vessel
       ) {
         float intensity = wp.z;
         if (intensity <= .001) return;
@@ -257,11 +261,29 @@ function createBayWater(
         float wScale = wp.y;
         float kappa = wp.w;
 
+        // The geography reflection is cached while the player stands still.
+        // Project moving hulls separately, using the same slopes as the wake.
+        if (dot(rel,rel) < 13000.*lScale*lScale) {
+          vec3 eye = normalize(cameraPosition-world);
+          float height = lScale>2. ? 12. : lScale>1. ? 5.8 : lScale<.5 ? 9.5 : 2.42;
+          vec2 toEye = eye.xz/max(.063,eye.y);
+          float reach = clamp(dot(rel,toEye)/max(.01,dot(toEye,toEye)),0.,height);
+          vec2 hit = rel-reach*(toEye+2.7*slope);
+          vec2 edge = abs(vec2(dot(hit,across),dot(hit,fwd)))-vec2(3.4*wScale,10.1*lScale);
+          float value = 1.-smoothstep(-.25,1.64+span*.35,max(edge.x,edge.y));
+          float reflected = value*(.34+.38*foamNoise)*(1.-smoothstep(.6,7.6,span));
+          vessel = max(vessel,reflected*vec2(1.,smoothstep(.28,.81,reach/height)));
+        }
+
         float back = 11. * lScale - dot(rel, fwd);
         if (back < -9. * lScale || back > 250. * lScale) return;
 
         float t = max(0., back);
         // Bend wake centerline gently along curved vessel trajectory.
+        // A Taylor approximation of the track is only local. Stop the
+        // trail before a tight turn would fold it through the foreshore.
+        float turning = 1.-smoothstep(.58,1.27,abs(kappa)*t);
+        intensity *= turning;
         float lateral = dot(rel, across) - .5 * kappa * t * t;
         float side = abs(lateral);
         float arm = 2.6 * wScale + .315 * t + .38 * sqrt(t * wScale);
@@ -313,27 +335,31 @@ function createBayWater(
         float inCoast = edgeMask.x * edgeMask.y;
         vec4 cData = texture2D(coastMap, clamp(cuv, .002, .998));
         float shoreDist = mix(1., cData.r, inCoast);
+        vec2 tideline = p/3072.+.5;
+        float fineShore = texture2D(swash,tideline).r * (127.5/520.);
+        float fineCoverage = 1.-smoothstep(.45,.499,max(abs(tideline.x-.5),abs(tideline.y-.5)));
+        shoreDist = mix(shoreDist,fineShore,fineCoverage*(1.-smoothstep(.137,.24,fineShore)));
         float depth = mix(1., cData.g, inCoast);
         float cliff = mix(0., cData.b, inCoast);
         float sunLit = mix(1., cData.a, inCoast);
-        sunLit = mix(sunLit,sunlightAt(district(p).r),gold);
+        sunLit = mix(sunLit,sunlightAt(district(p).r),gold)*cloudSun(world);
 
         // Large-scale organic gusts and elongated Rio SE->NW sea-breeze wind streaks.
         // Incommensurate scales and rotations completely suppress tiling across 20+ km.
         const mat2 breezeRot = mat2(.848, -.530, .530, .848);
         const mat2 gustRot = mat2(.755, .656, -.656, .755);
-        vec2 macroGustUV = (gustRot * p - vec2(1.4, .6) * time) / 1680.;
+        vec2 macroGustUV = (gustRot * p - vec2(4.2, 1.4) * time) / 1680.;
         vec3 macroGust = texture2D(streaks, macroGustUV).rgb;
         vec3 ultraMacro = texture2D(streaks, (p + vec2(.7, -.4) * time) / 4950. + .37).rgb;
 
         // Domain-warped wind-streak ribbons: calm glassy slicks alternating with ruffled breeze lanes.
         vec2 streakCoord = breezeRot * p;
         vec2 streakWarp = (macroGust.rg - .5) * 145. + (ultraMacro.gr - .5) * 210.;
-        vec2 streakUV = (streakCoord + streakWarp - vec2(.9, .15) * time) / vec2(560., 148.);
+        vec2 streakUV = (streakCoord + streakWarp - vec2(3.4, .65) * time) / vec2(560., 148.);
         vec3 streakSamp = texture2D(streaks, streakUV).rgb;
         vec3 streakSamp2 = texture2D(streaks, (streakCoord * 1.63 - streakWarp * .7 - vec2(.5, -.1) * time) / vec2(430., 195.)).rgb;
 
-        float slick = smoothstep(.38, .76, .64 * streakSamp.r + .36 * streakSamp2.r);
+        float slick = smoothstep(.32, .71, .64 * streakSamp.r + .36 * streakSamp2.r);
         float leeCalm = 1. - .38 * cliff * (1. - shoreDist);
         float breeze = clamp((.64 + .52 * macroGust.g + .28 * ultraMacro.g - .44 * slick) * leeCalm, .22, 1.35);
 
@@ -356,14 +382,23 @@ function createBayWater(
         vec3 wC = texture2D(waves, (rotC * wp + adv * .72) / 9.3).rgb - .5;
         vec3 wD = texture2D(waves, (rotD * wp - adv * .48) / 3.45).rgb - .5;
 
-        float fA = 1. - smoothstep(2.2, 11.5, span);
+        float fA = 1. - smoothstep(3.2, 14.5, span);
         float fB = 1. - smoothstep(.85, 4.4, span);
         float fC = 1. - smoothstep(.26, 1.85, span);
         float fD = 1. - smoothstep(.05, .48, span);
+        // At grazing angles the along-view pixel footprint can be dozens
+        // of metres. Resolve wind lanes across the view even after short
+        // waves have filtered away along it.
         float farSoft = 1. - .45 * smoothstep(3200., 14500., range);
+        vec2 windSea = (rotA*p - vec2(3.46,1.61)*time)/346.;
+        vec2 swellUV = (rotC*p + vec2(4.12,-1.28)*time)/724.;
+        vec3 train = texture2D(waves,windSea).rgb-.5;
+        vec3 swellBand = texture2D(waves,swellUV).rgb-.5;
+        float exposed = smoothstep(.02,.28,shoreDist)*(1.-smoothstep(21.,166.,span));
+        float fetch = exposed*(1.-.59*slick)*breeze;
 
         vec2 slope = vec2(0.);
-        float swellCalm = smoothstep(.03, .24, shoreDist) * (1. - smoothstep(900., 2200., range));
+        float swellCalm = smoothstep(.02, .2, shoreDist) * (1. - smoothstep(1300., 3050., range));
         for (int i = 0; i < SWELLS; i++) {
           vec4 w = swell[i];
           float phase = dot(w.xy, p) - w.z * time + 1.9 * float(i);
@@ -372,17 +407,19 @@ function createBayWater(
         }
         // Subtle natural facet slopes tuned for 245-365 m aerial perspective.
         slope += breeze * farSoft * (
-          .145 * (wA.xy * rotA) * fA +
+          .199 * (wA.xy * rotA) * fA +
           .135 * (wB.xy * rotB) * fB +
           .105 * (wC.xy * rotC) * fC +
           .068 * (wD.xy * rotD) * fD
         );
+        slope += fetch*(.112*(train.xy*rotA)+.074*(swellBand.xy*rotC));
 
         // Apply boat Kelvin V-wakes and prop wash.
         float foam = 0.;
         float hullAO = 1.;
+        vec2 vessel = vec2(0.);
         for (int i = 0; i < MAX_WAKES; i++) {
-          applyWake(p, wakePosDir[i], wakeParams[i], foamNoise, span, slope, foam, hullAO);
+          applyWake(p,wakePosDir[i],wakeParams[i],foamNoise,span,slope,foam,hullAO,vessel);
         }
 
         vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
@@ -390,16 +427,16 @@ function createBayWater(
 
         // Rich blue-green Guanabara Bay vs deep sapphire-teal Atlantic, grading to turquoise near shore.
         float bayZone = (1. - smoothstep(-850., 750., p.y)) * (1. - smoothstep(200., 2800., p.x));
-        vec3 deepOcean = vec3(.020, .148, .212);
-        vec3 deepBay = vec3(.034, .214, .236);
+        vec3 deepOcean = vec3(.029, .169, .243);
+        vec3 deepBay = vec3(.034, .219, .247);
         vec3 deepWater = mix(deepOcean, deepBay, bayZone * .78);
         // Subtle macro current & water-clarity variation across kilometres.
-        deepWater *= .90 + .18 * ultraMacro.g + .12 * macroGust.g;
+        deepWater *= .75 + .31 * ultraMacro.g + .23 * macroGust.g;
 
         float shallowAmt = 1. - smoothstep(.01, .52, depth);
         float sandyAmt = (1. - cliff * .78);
-        vec3 shallowTurquoise = mix(vec3(.068, .278, .292), vec3(.112, .378, .368), sandyAmt);
-        vec3 beachEdge = vec3(.205, .445, .410);
+        vec3 shallowTurquoise = mix(vec3(.063, .279, .278), vec3(.095, .425, .397), sandyAmt);
+        vec3 beachEdge = vec3(.229, .511, .431);
         vec3 body = mix(deepWater, shallowTurquoise, shallowAmt * .84);
         body = mix(body, beachEdge, (1. - smoothstep(0., .10, shoreDist)) * sandyAmt * .64);
 
@@ -410,7 +447,7 @@ function createBayWater(
 
         // Clean cool blue-teal in mountain shadows, warm sunlit clarity in open bay.
         body *= mix(vec3(.48, .69, .82), vec3(1.01, .99, .95), sunLit);
-        body *= 1. + .09 * wA.z * fA + .06 * wB.z * fB - .11 * slick;
+        body *= 1. + .18*wA.z*fA+.11*wB.z*fB-.17*slick + fetch*(.29*train.z+.22*swellBand.z);
         body *= hullAO*skyTint()*mix(vec3(1.),vec3(.71,.76,1.12),dusk);
 
         // Single-pass sky-dome reflection with roughness driven by wind streaks & distance.
@@ -425,8 +462,11 @@ function createBayWater(
 
         // Calm wind slicks show clearer sky sheen ribbons from 300 m up.
         float fresnel = .024 + .86 * pow(1. - cosine, 4.75);
-        fresnel = clamp(fresnel + slick * .095 * (1. - cosine), 0., .95);
+        fresnel *= 1.-.37*breeze*smoothstep(.23,.82,1.-cosine);
+        fresnel = clamp(fresnel + slick*.133*(1.-cosine)+.025*fetch, 0., .95);
         vec3 water = sqrt(mix(body * body, skyRefl * skyRefl, fresnel));
+        water = water*(1.-.57*vessel.x)+vec3(.46,.49,.51)*skyTint()*vessel.y;
+        water *= 1.-.28*(1.-sunLit)+.13*fetch*(train.z+.76*swellBand.z);
 
         // Natural late-afternoon golden sun path & sparkling Cox-Munk facet glints.
         vec3 halfRay = normalize(eye + sunDir);
@@ -469,12 +509,20 @@ function createBayWater(
           }
         }
 
-        // Delicate animated white shoreline surf / swash along beaches and granite headlands.
-        float surfZone = 1. - smoothstep(.002, .028 + .022 * sandyAmt, shoreDist);
-        float surge = .55 + .45 * sin(time * 1.15 - shoreDist * 110. + foamNoise * 5.2);
-        float surfMask = surfZone * smoothstep(.34, .74, foamNoise * .85 + surge * .45);
-        float shoreLine = (1. - smoothstep(0., .018, shoreDist)) * (.65 + .35 * foamNoise);
-        foam = max(foam, max(surfMask * .62, shoreLine * .75) * (1. - .55*bayZone));
+        // Offshore whitecaps break up at the ends of gusts. Near land,
+        // separate breaker fronts travel *toward* the surveyed beach.
+        float breaking = .83*train.z+.61*wA.z*fA+.35*swellBand.z+.53*(foamNoise-.53);
+        float caps = smoothstep(.251,.527,breaking)*fetch;
+        foam = max(foam,.71*caps);
+        float metres = max(0.,shoreDist*520.+(foamNoise-.5)*7.1);
+        float shoal = texture2D(streaks,(p+vec2(.72,-.13)*time)/239.).b;
+        float wave = metres/(14.+6.*sandyAmt)+time*.149+.53*macroGust.b+.46*shoal+.26*train.z;
+        float surge = 1.-smoothstep(.02,.29,abs(fract(wave)-.5));
+        float front = smoothstep(.34,.76,shoal+.42*swellBand.z+.47*train.z);
+        float surf = (1.-smoothstep(2.,12.+23.*sandyAmt,metres))*surge*front;
+        float shoreLine = 1.-smoothstep(0.,6.7+2.3*sin(time*.92+streakSamp2.g*7.),metres);
+        float white = max(.83*surf,.73*shoreLine)*smoothstep(.26,.73,foamNoise+.33*train.z);
+        foam = max(foam,white*(1.-.69*bayZone));
 
         vec3 foamColor = mix(vec3(.58, .66, .74), vec3(.935, .945, .91), sunLit);
         water = mix(water, foamColor*skyTint(), foam);
@@ -485,7 +533,7 @@ function createBayWater(
 
   const mesh = new THREE.Mesh(geometry, material)
   mesh.name = 'Rio bay water'
-  mesh.renderOrder = 1
+  mesh.renderOrder = 3
   mesh.frustumCulled = false
   return mesh
 }
@@ -499,18 +547,20 @@ export async function rioBay(
   const sharedSky = sceneryFiles('wengen')
   const bayAssets = sceneryFiles('rio/bay')
 
-  const [skyMap, waves, streaks, envMap] = await Promise.all([
+  const [skyMap, waves, streaks, swash, envMap] = await Promise.all([
     sharedSky.photo('sky.webp'),
     bayAssets.photo('waves.png', 4),
     bayAssets.photo('streaks.png', 2),
+    bayAssets.photo('swash.png', 2),
     bayAssets.photo('env.webp'),
   ])
 
   const coast = buildCoastField(elevation, light.sunDir.value)
+  light.weather.value = streaks
   const fleet = rioBayFleet(coast, light.lampPower)
   const skyDome = createSkyDome(skyMap, time, light)
   const mirror = waterMirror(scene,768,432)
-  const water = createBayWater(skyMap, waves, streaks, coast, time, light, mirror, fleet.wakePosDir, fleet.wakeParams)
+  const water = createBayWater(skyMap,waves,streaks,swash,coast,time,light,mirror,fleet.wakePosDir,fleet.wakeParams)
 
   envMap.flipY = true
   envMap.mapping = THREE.EquirectangularReflectionMapping

@@ -44,8 +44,8 @@ export function stationLights(k: Architecture, s: Surfaces, light: RioLight, sta
   if (deck) {
     const floor = (z: number) => urcaDeck.height(z)-urcaDeck.start.y
     for (let z=-5; z<=160; z+=10.5) {
-      if (z<66 || z>84) lightPost(-6.23,floor(z),z,1.61)
-      if (z>7 && z<146 && Math.abs(z+4-75)>6) lightPost(3.78,floor(z+4),z+4,2.93)
+      if ((z<66 || z>84) && Math.abs(z-48.37)>2) lightPost(-6.23,floor(z),z,1.61)
+      if (z>51 && z<146 && Math.abs(z+4-75)>6) lightPost(3.78,floor(z+4),z+4,2.93)
     }
     for (const z of [67.1,82.9]) lightPost(-12.18,0,z,1.56)
     for (let i=0;i<10;i++) {
@@ -55,6 +55,14 @@ export function stationLights(k: Architecture, s: Surfaces, light: RioLight, sta
       lamps.push([6.38,5.25,z,0xffd494,.068,.9])
     }
     for (const z of [24,34,36,44,49,75]) pool(5,z,6.6,5.35,.69)
+    for (const z of [44,49]) {
+      pool(7.18,z,2.42,1.83,.62,true)
+      pool(7.18,z,1.19,.86,.51,true)
+    }
+    for (const z of [20.6,23.8,26.9]) pool(8.53,z,2.9,3.5,.74,true)
+    for (const z of [32.8,35,37.2]) pool(7.26,z,3.12,2.62,.9,true)
+    for (const z of [14,55,64,145]) pool(3.53,z,.96,2.12,.73,true)
+    for (const z of [16,28,51,86,106,125]) pool(3.62,z,1.86,3.2,.67,true)
     pool(7,35,4,5.7,.9,true)
     pool(3.5,75,4.3,9,.51,true)
     for (let z=94; z<130; z+=6.3) {
@@ -112,6 +120,7 @@ export function stationLights(k: Architecture, s: Surfaces, light: RioLight, sta
   const ramp = deck ? new THREE.Vector4(0,1/54,-86/54,-4)
     : new THREE.Vector4(-1/24,0,-11/24,station === 4 ? 3 : 0)
   const finishes = new Map<THREE.MeshStandardMaterial,THREE.MeshStandardMaterial>()
+  const local = new THREE.Matrix4()
   function shade(source: THREE.MeshStandardMaterial) {
     const material = source.clone()
     if (!finishes.size) material.addEventListener('dispose', () => map.dispose())
@@ -123,8 +132,12 @@ export function stationLights(k: Architecture, s: Surfaces, light: RioLight, sta
       shader.uniforms.floorMap = { value: atlas }
       shader.uniforms.grade = { value: ramp }
       shader.uniforms.power = light.lampPower
-      shader.vertexShader = 'varying vec3 localSite;\n'+shader.vertexShader.replace(
-        '#include <begin_vertex>', '#include <begin_vertex>\n localSite = position;')
+      shader.uniforms.worldToStop = { value: local }
+      // Sample the same light pools on moving people and their surroundings.
+      // Skinned vertices are in the actor's bind frame until <skinning_vertex>.
+      shader.vertexShader = 'varying vec3 localSite;\nuniform mat4 worldToStop;\n'+shader.vertexShader.replace(
+        '#include <project_vertex>', `#include <project_vertex>
+        localSite = (worldToStop * modelMatrix * vec4(transformed,1.)).xyz;`)
       shader.fragmentShader = `
         varying vec3 localSite;
         uniform sampler2D pools;
@@ -135,7 +148,7 @@ export function stationLights(k: Architecture, s: Surfaces, light: RioLight, sta
         float level = grade.w*clamp(dot(localSite.xz,grade.xy)+grade.z,0.,1.);
         float y = localSite.y-level;
         float falloff = smoothstep(-1.4,0.,y)*(1.-smoothstep(2.3,5.7,y));
-        float shadow = 1. - .64*glow.r*falloff;
+        float shadow = 1. - .71*glow.r*falloff*(1.-.78*smoothstep(.05,1.12,y));
         float spotRim = .006*glow.b+.012*power*glow.g;
         vec3 bulbs = vec3(1.,.625,.321)*(.36*glow.g+.39*glow.b);
         outgoingLight *= 1.-.22*falloff;
@@ -147,6 +160,8 @@ export function stationLights(k: Architecture, s: Surfaces, light: RioLight, sta
     return material
   }
   return (group: THREE.Group) => {
+    group.updateMatrix()
+    local.copy(group.matrix).invert()
     group.traverse(obj => {
       if (!(obj instanceof THREE.Mesh)) return
       const mat = obj.material

@@ -1,11 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Frustum, Group, Matrix4, PerspectiveCamera, Vector3 } from 'three'
+import { Frustum, Group, Matrix4, PerspectiveCamera, Texture, Vector3 } from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Journey } from '../src/journey.ts'
-import { hangerHeight, placeCar } from '../src/lift.ts'
+import { hangerHeight, placeCar, rioLower } from '../src/lift.ts'
+import { clearOfRoad, onPraiaRoad, ring } from '../src/praiaRoads.ts'
+import { rioBayFleet } from '../src/rioBayBoats.ts'
 import { buildCoastField } from '../src/rioBayCoast.ts'
+import { parseElevation } from '../src/rioLand.ts'
 import { rioSun } from '../src/rioLight.ts'
+import { rioVisitors } from '../src/rioVisitors.ts'
 import { printSize } from '../src/postcard.ts'
 import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
@@ -399,6 +404,62 @@ test('the Rio turn holds when paused and yields to free look, walking, the camer
     trip.move(.04, 0, 0, false)
     assert.deepEqual(pose(trip), manual)
   }
+})
+
+test('both lanes around the square exclude trees in the local garden and the Rio forest', () => {
+  const up = new Vector3(0,1,0)
+  for (let i=0;i<120;i++) {
+    const p = ring.getPointAt(i/120)
+    const right = ring.getTangentAt(i/120).cross(up)
+    for (const side of [-1,1]) {
+      const lane = p.clone().addScaledVector(right,side*3.9)
+      assert.ok(!clearOfRoad(lane.x,lane.z,6))
+      lane.applyAxisAngle(up,rioLower.heading).add(rioLower.bottom)
+      assert.ok(onPraiaRoad(lane.x,lane.z))
+    }
+  }
+  const lawn = new Vector3(-65,0,99).applyAxisAngle(up,rioLower.heading).add(rioLower.bottom)
+  assert.ok(!onPraiaRoad(lawn.x,lawn.z))
+})
+
+function rioData(file) {
+  const bytes = readFileSync(new URL(`../public/rio/${file}`,import.meta.url))
+  return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)
+}
+
+test('a boat crosses the Praia view and the coasting ship and wakes stay off mapped land', () => {
+  const elevation = parseElevation(rioData('land/elev.bin'))
+  const coast = buildCoastField(elevation,new Vector3(-.86,.5,-.26).normalize())
+  const fleet = rioBayFleet(coast,{value:0})
+  let launch = false, ship = false
+  for (let t=0;t<=800;t+=2) {
+    fleet.update(t)
+    for (const [i,{x,y:z}] of fleet.wakePosDir.entries()) {
+      const params = fleet.wakeParams[i]
+      if (!params.z) continue
+      const large = params.x>2
+      assert.ok(elevation(x,z)<0 && coast.shoreDistance(x,z)>(large?120:22))
+      if (x < -180 && z>435 && z<650 && t<90) launch = true
+      if (large && z>1900) ship = true
+    }
+  }
+  assert.ok(launch && ship)
+  coast.texture.dispose()
+})
+
+test('the terrace photographer raises a camera to eye level and the same clock restores the pose', async () => {
+  const models = await new GLTFLoader().parseAsync(rioData('visitors.glb'),'')
+  const people = rioVisitors(models,new Texture())([['stripes','picture',-6,0,40,-1.27,0]])
+  function pose(t) {
+    people.update(t,new Vector3(-4,1.62,39))
+    const hand = people.group.getObjectByName('m_Bip01_R_Hand')
+    const prop = hand.children.find(o=>o.isGroup)
+    return prop.getWorldPosition(new Vector3())
+  }
+  const lowered = pose(0), raised = pose(2.7)
+  assert.ok(lowered.y < 1 && raised.y > 1.48 && raised.y < 1.75)
+  assert.ok(pose(14).y < 1)
+  assert.ok(pose(2.7).distanceTo(raised) < 1e-6)
 })
 
 test('the bay measures clearance from land and moves a near-shore course into open water', () => {

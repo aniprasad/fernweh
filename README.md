@@ -45,7 +45,7 @@ npm run dev
 
 Open the local URL printed by Vite. `npm test` exercises the journey and walking rules. `npm run build` type-checks the game and creates a static site in `dist`. Use `npm run preview` to serve that build locally. Assets use relative URLs, so a project subpath works. Opening the HTML directly from disk does not work.
 
-First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 12 MB, each loaded only when selected. Rio’s four boarding platforms, street traffic and just under 1 MB of shared surface textures load only for the full journey. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
+First Lift is about 26 MB, including scenery, textures, and fonts. The Alpine stations, nearby meadow and close-up imagery load only when you start the full journey. East River adds about 6.2 MB of scenery, and Sugarloaf about 14.2 MB, each loaded only when selected. Rio’s four platforms, street traffic, 6.2 MB of visitor and garden assets and just under 1 MB of shared surface textures load only for the full journey. All three places share materials, sky, movement and camera code. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter. No backend, account, API key or live map service is needed.
 
 ## Controls
 
@@ -92,7 +92,9 @@ Terrain is based on [Copernicus DEM GLO-30](https://doi.org/10.5270/ESA-c5d3d65)
 
 Keep the [Rio data credits, licences and liability notices](public/rio/credits.txt) with the scenery and derived media. The static build includes this document under **Controls → Sources, changes and licences**.
 
-The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings, distorted by the wave slopes. One-metre canopy shadows help seat the vegetation against the ground. Nearby roofs, beach furniture, visitors, the aircraft over Guanabara and individual lamps are procedural details, not records of what was there on a particular day.
+The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings. Moving wind patches, wakes and shore breaks use the ride clock. Scans from [Poly Haven](https://polyhaven.com/license) supply the street, grass, bark, leaves, rock and beach detail. The one-metre canopy shade, nearby roofs, gardens, boats and café are interpretations, not records of what was there on a particular day.
+
+On the full journey, staff and visitors at the stops and in the passing car use adapted [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) adult meshes, textures and animation clips (MIT). The preview keeps its lighter passengers. The full licence is included in the Rio notices and visitor model.
 
 ### Shared materials
 
@@ -110,7 +112,9 @@ Use `python -m tools.newyork` to rebuild only the city files. This uses the shar
 
 The river reflects the skyline, bridge, trees and ferries. The same long waves set the height of the water and tilt the boats. A locally generated tile of smaller wave slopes (`ripples.png`) breaks up the reflections without needing to animate individual ripples on the CPU.
 
-`python -m tools.rio_land_bake` rebuilds `public\rio\land` using the same Python packages, the public survey and satellite sources listed in the credits, and the shared CC0 cliff texture. The elevation samples are nested at 4, 16 and 88 m spacing; the short spacing interpolates the source data, not a 4 m survey. Regenerate the relief and canopy shadow maps if the sun direction changes.
+`python -m tools.rio_land_bake` rebuilds the Rio terrain, relief and forest placement from the public survey and satellite sources listed in the credits and the shared CC0 cliff texture. The elevation samples are nested at 4, 16 and 88 m spacing; the short spacing interpolates the source data, not a 4 m survey. Regenerate the relief and canopy shadow maps if the sun direction changes.
+
+After changing the terrain, run `python -m tools.rio_surfaces` to trace the shore break from the rendered triangles and pack the CC0 scans, leaf atlases and distant forest relief. `python -m tools.rio_visitors` uses the same Python environment and the project's Three.js installation to rebuild the full-ride visitor atlas, indexed skins and motion from a pinned Rocketbox revision. The raw FBX and TGA sources take about 450 MB on first download and stay in `.cache\cast`. Ship the generated assets and credits, not the source cache.
 
 `python -m tools.rio_city` rebuilds the street map and `public\rio\blocks.bin` from IPP and Open Buildings point tiles `0099` and `009b` (about 145 MB for the two tiles on first run). Each record stores two signed 16-bit offsets in metres followed by four bytes for width and depth in half metres, orientation in 1/256 of a half turn, and height in metres. The bay uses generated wave and wind textures, a reflection map derived from the shared Poly Haven sky, and the local terrain to position boats and shade the water.
 

@@ -5,7 +5,9 @@ This independent interpretation of both cableways is not for navigation.
 Route reference: https://bondinho.com.br/en/institucional
 
 Terrain: Copernicus DEM GLO-30. The surface model has been resampled,
-simplified and locally reshaped at the peaks, stations and coast.
+simplified and locally reshaped at the peaks, stations and coast. Ridge
+samples along the lower crossing and terrace retain the skyline. A local
+distance field derived from the mesh guides the shore break.
 https://doi.org/10.5270/ESA-c5d3d65
 https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
 
@@ -58,6 +60,53 @@ Kloofendal 48d Partly Cloudy (Pure Sky), Greg Zaal and Jarod Guest:
 https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
 Marble Cliff 04, Amal Kumar: https://polyhaven.com/a/marble_cliff_04
 Concrete Pavement and Concrete Wall 007, Brown Planks 03 and Oak Wood Planks.
-The panorama, cliff and shared building materials were adapted for the sky,
-reflections, rock detail, walkways and stations. Foliage and water textures
-are generated.
+Rob Tuytel: Aerial Asphalt 01 and Aerial Beach 01.
+https://polyhaven.com/a/aerial_asphalt_01
+https://polyhaven.com/a/aerial_beach_01
+Charlotte Baglioni and Dario Barresi: Asphalt 01.
+https://polyhaven.com/a/asphalt_01
+Charlotte Baglioni: Grass Ground, Leafy Grass, Pebble Embedded Pavement.
+https://polyhaven.com/a/grass_ground
+https://polyhaven.com/a/leafy_grass
+https://polyhaven.com/a/pebble_embedded_pavement
+Dimitrios Savva: Rock Face 04.
+https://polyhaven.com/a/rock_face_04
+Dimitrios Savva and Rico Cilliers: Palm Tree Bark.
+https://polyhaven.com/a/palm_tree_bark
+Rob Tuytel and Rico Cilliers: Island Tree 01 and Fern 02.
+https://polyhaven.com/a/island_tree_01
+https://polyhaven.com/a/fern_02
+Rico Cilliers: Shrub 03 and Grass Bermuda 01.
+https://polyhaven.com/a/shrub_03
+https://polyhaven.com/a/grass_bermuda_01
+The panorama and surface scans were adapted for the sky, reflections,
+walkways, slopes and streets. Leaf textures and masks were cropped and
+rearranged into foliage and forest crowns. Wind and waves are generated.
+
+Microsoft Rocketbox (MIT): https://github.com/microsoft/Microsoft-Rocketbox
+Revision 0943055db6ec570bcef9f2c8b41c9e5467c808f9.
+The full journey uses adapted adult meshes, clothing, textures, skeletons
+and motion clips. Repacked and simplified for local playback. The visitors
+are fictional, not representations of any passengers or operator staff.
+
+MIT License
+
+Copyright (c) 2020 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -104,7 +104,7 @@ const facades = `
       emission += bulb*windowMask*filtered*(.79+.74*seed);
       emission += vec3(.48,.253,.093)*street.g*lampPower*exp(-.15*panel.y*size.y);
     }
-    float sun = max(0.,dot(normal,sunDir))*mix(.27,1.,sunlightAt(street.r));
+    float sun = max(0.,dot(normal,sunDir))*mix(.27,1.,sunlightAt(street.r))*cloudSun(at);
     float side = .185 * dot(normal, vec3(.36, .25, .71));
     vec3 rgb = albedo*((vec3(.46,.51,.587)+side)*skyTint()+sunTint()*sun*vec3(.91,.74,.55))*ao;
     rgb = rgb*(1.-.33*street.b)+emission;
@@ -134,10 +134,12 @@ function skyline(light: RioLight) {
       varying vec2 face;
       varying float seed;
       void main() {
-        vec3 tint = mix(vec3(.238,.296,.365),vec3(.595,.594,.556),seed);
-        float side = smoothstep(.51,.53,face.x);
-        float band = smoothstep(.83,.97,face.y);
-        vec3 lit = tint*(.68+.21*side+.27*face.y+.28*band)*skyTint();
+        float split = .26+.52*fract(seed*21.13);
+        float side = smoothstep(split-.035,split+.035,face.x);
+        float band = smoothstep(.84,.97,face.y);
+        vec3 tint = mix(vec3(.222,.277,.322),vec3(.71,.697,.612),seed);
+        float facade = .55+.44*face.y+.19*band;
+        vec3 lit = tint*facade*(.78*skyTint()+(.16+.39*side)*sunTint()*cloudSun(world));
         float occupancy = fract(49.11*seed);
         float floors = .51+.49*sin(face.y*23.+seed*17.);
         lit += vec3(.73,.45,.26)*lampPower*occupancy*occupancy*(.28+.4*floors);
@@ -322,6 +324,7 @@ export function neighborhoods(data: ArrayBuffer, posts: ArrayBuffer, elevation: 
   streets.layers.enable(1)
   group.add(roofs.finish(),streets)
   group.name = 'Guanabara neighborhoods'
+  group.renderOrder = 2
   return group
 }
 

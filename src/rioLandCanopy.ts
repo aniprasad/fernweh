@@ -1,6 +1,7 @@
 import * as THREE from 'three'
-import { rioLower, rioUpper } from './lift'
-import { overlapsStation } from './rioWalk'
+import { rioLower, rioUpper } from './lift.ts'
+import { onPraiaRoad } from './praiaRoads.ts'
+import { overlapsStation, urcaDeck } from './rioWalk.ts'
 import type { RioLight } from './rioLight'
 
 const TAU = Math.PI * 2
@@ -8,8 +9,8 @@ const GOLDEN = 2.399963229728653
 
 // Atlantic forest crown palette, in display space.
 const SPECIES_COLOR: ReadonlyArray<readonly [number, number, number]> = [
-  [.157, .245, .148], [.217, .290, .146], [.119, .199, .146], [.222, .286, .202],
-  [.418, .369, .162], [.351, .246, .259], [.170, .273, .129],
+  [.129,.215,.127], [.17,.253,.123], [.092,.178,.127], [.164,.239,.152],
+  [.272,.26,.132], [.252,.197,.168], [.139,.231,.094],
 ]
 
 function makeRng(seed: number): () => number {
@@ -22,271 +23,20 @@ function makeRng(seed: number): () => number {
   }
 }
 
-/**
- * Procedural 512x512 2x2 broadleaf tropical foliage cluster atlas (zero external assets).
- *   R: leaf luminance & interior crown AO
- *   G, B: curved outward cluster normal (XZ packed 0..1)
- *   A: crisp scalloped broadleaf cluster silhouette alpha
- * Uses 8-pass zero-bleed dilation so mipmaps stay rich emerald without pale fringes.
- */
-function createBroadleafAtlas(): THREE.DataTexture {
-  const size = 512
-  const tile = 256
-  const data = new Uint8Array(size * size * 4)
-  const rng = makeRng(441927)
-  const lum = new Float32Array(tile * tile)
-  const nxb = new Float32Array(tile * tile)
-  const nzb = new Float32Array(tile * tile)
-  const alp = new Float32Array(tile * tile)
-  const valid = new Uint8Array(tile * tile)
-  const tL = new Float32Array(tile * tile)
-  const tX = new Float32Array(tile * tile)
-  const tZ = new Float32Array(tile * tile)
-  const tV = new Uint8Array(tile * tile)
-
-  const paintLeafCluster = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    ang: number,
-    baseL: number,
-    nx0: number,
-    nz0: number,
-    op: number,
-  ) => {
-    const ca = Math.cos(ang), sa = Math.sin(ang)
-    const rad = Math.max(rx, ry) + 2
-    const x0 = Math.max(1, Math.floor(cx - rad))
-    const x1 = Math.min(tile - 2, Math.ceil(cx + rad))
-    const y0 = Math.max(1, Math.floor(cy - rad))
-    const y1 = Math.min(tile - 2, Math.ceil(cy + rad))
-    const salt = (rng() * 65535) | 0
-
-    for (let py = y0; py <= y1; py++) {
-      const dy = py - cy
-      const row = py * tile
-      for (let px = x0; px <= x1; px++) {
-        const dx = px - cx
-        const lx = (dx * ca + dy * sa) / rx
-        const ly = (-dx * sa + dy * ca) / ry
-        const r2 = lx * lx + ly * ly
-        if (r2 >= 1.0) continue
-        const ih = Math.imul(px * 374761393 + py * 668265263 + salt, 1274126177)
-        const grain = 0.67 + ((ih ^ (ih >>> 13)) & 255) * (0.66 / 255)
-        const edge = Math.pow(1.0 - r2, 0.42)
-        const a = Math.min(1.0, edge * 1.45 * op)
-        if (a <= 0.02) continue
-
-        // Dome-like micro-normal across each leaf rosette
-        const cnx = Math.max(-1, Math.min(1, nx0 + lx * 0.55))
-        const cnz = Math.max(-1, Math.min(1, nz0 + ly * 0.55))
-        const leafL = Math.max(0.18, Math.min(0.95, baseL * (0.76 + 0.30 * (1.0 - r2 * 0.65)) * grain))
-
-        const i = row + px
-        const da = alp[i]
-        const oa = a + da * (1.0 - a)
-        const inv = 1.0 / Math.max(oa, 1e-5)
-        const keep = da * (1.0 - a)
-        lum[i] = (leafL * a + lum[i] * keep) * inv
-        nxb[i] = (cnx * a + nxb[i] * keep) * inv
-        nzb[i] = (cnz * a + nzb[i] * keep) * inv
-        alp[i] = oa
-      }
-    }
-  }
-
-  for (let v = 0; v < 4; v++) {
-    lum.fill(0)
-    nxb.fill(0)
-    nzb.fill(0)
-    alp.fill(0)
-    valid.fill(0)
-    const mid = tile * 0.5
-
-    if (v < 3) {
-      // Broadleaf tropical cauliflower rosette clusters (3 distinct variants)
-      // 1. Dark shadowed inner core leaves
-      for (let k = 0; k < 42; k++) {
-        const a = k * GOLDEN + rng() * 0.5
-        const r = Math.sqrt((k + 0.5) / 42) * 76
-        const px = mid + Math.cos(a) * r
-        const py = mid + Math.sin(a) * r
-        paintLeafCluster(
-          px,
-          py,
-          17 + rng() * 14,
-          13 + rng() * 10,
-          a + (rng() - 0.5) * 1.1,
-          0.32 + 0.14 * (r / 80),
-          (px - mid) / 115,
-          (py - mid) / 115,
-          0.92,
-        )
-      }
-      // 2. Mid-layer billowing foliage puffs
-      const nSub = 8 + v
-      for (let s = 0; s < nSub; s++) {
-        const sa = (s / nSub) * TAU + rng() * 0.45
-        const sr = 30 + rng() * 44
-        const sx = mid + Math.cos(sa) * sr
-        const sy = mid + Math.sin(sa) * sr
-        for (let k = 0; k < 14; k++) {
-          const la = k * GOLDEN + rng() * 0.6
-          const lr = Math.sqrt((k + 0.3) / 14) * 32
-          const px = sx + Math.cos(la) * lr
-          const py = sy + Math.sin(la) * lr
-          const radOut = Math.hypot(px - mid, py - mid) / 108
-          if (radOut > 0.96) continue
-          paintLeafCluster(
-            px,
-            py,
-            12 + rng() * 10,
-            8.5 + rng() * 7.5,
-            la + (rng() - 0.5) * 0.9,
-            0.46 + 0.34 * Math.pow(radOut, 0.7) * (0.7 + 0.3 * rng()),
-            (px - mid) / 96,
-            (py - mid) / 96,
-            0.94,
-          )
-        }
-      }
-      // Sunlit tips, with fine branches extending beyond the main rosettes.
-      for (let k = 0; k < 56; k++) {
-        const a = k * GOLDEN + rng() * 0.4
-        const r = Math.sqrt((k + 0.5) / 56) * 86
-        const px = mid + Math.cos(a) * r
-        const py = mid + Math.sin(a) * r
-        paintLeafCluster(
-          px,
-          py,
-          8.5 + rng() * 7.5,
-          5.5 + rng() * 5.0,
-          a + (rng() - 0.5) * 0.7,
-          0.56 + 0.34 * (1.0 - (r / 105) * 0.45) * (0.75 + 0.25 * rng()),
-          (px - mid) / 88,
-          (py - mid) / 88,
-          0.90,
-        )
-      }
-      for (let j = 0; j < 182; j++) {
-        const angle = j * GOLDEN + rng()*.74
-        const radial = Math.sqrt(rng()) * (95 + 21*rng() + 9*Math.sin(5*angle + v))
-        const px = Math.cos(angle)*radial, py = Math.sin(angle)*radial
-        const light = .28 + .47*rng()
-        for (let k = 0; k < 25; k++) {
-          const a = rng()*TAU, r = 18*rng()
-          paintLeafCluster(mid+px+Math.cos(a)*r, mid+py+Math.sin(a)*r,
-            1.7+3.2*rng(), 1.1+2.3*rng(), a, light+.22*rng(),
-            px/135+.46*Math.cos(a), py/135+.46*Math.sin(a), .82)
-        }
-      }
-    } else {
-      // Variant 3: Coastal palm frond rosette (radiating feathery coconut palm fronds)
-      const nFronds = 11
-      for (let f = 0; f < nFronds; f++) {
-        const a0 = (f / nFronds) * TAU + (rng() - 0.5) * 0.22
-        const fLen = 78 + rng() * 34
-        const curve = (rng() - 0.5) * 0.35
-        for (let s = 0; s < 14; s++) {
-          const u = (s + 0.5) / 14
-          const ang = a0 + curve * u
-          const dist = 6 + fLen * u
-          const fx = mid + Math.cos(ang) * dist
-          const fy = mid + Math.sin(ang) * dist
-          const leafSpan = (18 - 11 * Math.abs(u - 0.38)) * (0.85 + 0.3 * rng())
-          for (const side of [-1, 1]) {
-            const la = ang + side * (1.05 - 0.3 * u)
-            paintLeafCluster(
-              fx + Math.cos(la) * leafSpan * 0.45,
-              fy + Math.sin(la) * leafSpan * 0.45,
-              leafSpan * 0.62,
-              3.4,
-              la,
-              0.42 + 0.44 * u,
-              Math.cos(ang) * (0.3 + 0.5 * u),
-              Math.sin(ang) * (0.3 + 0.5 * u),
-              0.94,
-            )
-          }
-        }
-      }
-    }
-
-    let sumL = 0, cntL = 0
-    for (let i = 0; i < tile * tile; i++) {
-      const a = Math.max(0, Math.min(1, (alp[i] - 0.08) / 0.72))
-      alp[i] = a
-      if (a > 0.14) {
-        valid[i] = 1
-        sumL += lum[i]
-        cntL++
-      }
-    }
-    const meanL = (cntL > 0 ? sumL / cntL : 0.50) * 0.88
-
-    // Zero-bleed outward color dilation
-    for (let pass = 0; pass < 8; pass++) {
-      tL.set(lum); tX.set(nxb); tZ.set(nzb); tV.set(valid)
-      for (let py = 1; py < tile - 1; py++) {
-        const row = py * tile
-        for (let px = 1; px < tile - 1; px++) {
-          const i = row + px
-          if (valid[i]) continue
-          let w = 0, sl = 0, sx = 0, sz = 0
-          for (const j of [i - 1, i + 1, i - tile, i + tile]) {
-            if (valid[j]) { w++; sl += lum[j]; sx += nxb[j]; sz += nzb[j] }
-          }
-          if (w > 0) { tL[i] = (sl / w) * 0.96; tX[i] = sx / w; tZ[i] = sz / w; tV[i] = 1 }
-        }
-      }
-      lum.set(tL); nxb.set(tX); nzb.set(tZ); valid.set(tV)
-    }
-
-    const ox = (v % 2) * tile
-    const oy = (v >> 1) * tile
-    for (let py = 0; py < tile; py++) {
-      const dr = (oy + py) * size + ox
-      const sr = py * tile
-      for (let px = 0; px < tile; px++) {
-        const si = sr + px
-        const di = (dr + px) * 4
-        data[di] = Math.round(Math.max(0, Math.min(1, valid[si] ? lum[si] : meanL)) * 255)
-        data[di + 1] = Math.round(((valid[si] ? Math.max(-1, Math.min(1, nxb[si])) : 0) * 0.5 + 0.5) * 255)
-        data[di + 2] = Math.round(((valid[si] ? Math.max(-1, Math.min(1, nzb[si])) : 0) * 0.5 + 0.5) * 255)
-        data[di + 3] = Math.round(alp[si] * 255)
-      }
-    }
-  }
-
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType)
-  tex.flipY = false
-  tex.generateMipmaps = true
-  tex.minFilter = THREE.LinearMipmapLinearFilter
-  tex.magFilter = THREE.LinearFilter
-  tex.anisotropy = 2
-  tex.needsUpdate = true
-  return tex
-}
-
-/**
- * Draping the atlas around a shoulder keeps the silhouette from
- * collapsing when the passenger looks toward the horizon.
- */
+// A fork of foliage rather than an opaque dome. Two inclined sprays hold
+// the silhouette at eye level, the crown spans the view straight down.
 function createCanopyPuffGeometry(): THREE.InstancedBufferGeometry {
   const geo = new THREE.InstancedBufferGeometry()
-  const pos = [0,.46,0], uv = [.5,.5], norm = [0,1,0], indices: number[] = []
-  for (let i = 0; i < 8; i++) {
-    const x = Math.cos(i*TAU/8), z = Math.sin(i*TAU/8)
-    pos.push(1.12*x, -.22, 1.12*z)
-    norm.push(x,.24,z)
-    uv.push(.5+.54*x, .5+.54*z)
-    indices.push(0, (i+1)%8 + 1, i+1)
-  }
+  const pos = [
+    -1,.02,-1, 1,-.13,-1, -1,-.17,1, 1,.01,1, 0,.33,0,
+    -1,-.64,.26, 1,-.58,.42, -.88,.53,-.42, .78,.48,-.23,
+    -.42,-.53,-1, -.29,-.59,1, .33,.49,-.83, .46,.61,.91,
+  ]
+  const corners = [0,1,1,1,0,0,1,0]
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3))
-  geo.setIndex(indices)
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute([...corners,.5,.5,...corners,...corners],2))
+  geo.setAttribute('normal',new THREE.Float32BufferAttribute(pos.map((v,i) => i%3===1 ? .72+v : v),3))
+  geo.setIndex([0,1,4,1,3,4,3,2,4,2,0,4,5,6,7,7,6,8,9,10,11,11,10,12])
   return geo
 }
 
@@ -318,8 +68,8 @@ function distantLeaves(atlas: THREE.Texture, haze: string, light: RioLight) {
         vec2 r = normalize(iPos.zx - vec2(140.,-235.))*vec2(1.,-1.);
         world = iPos + vec3(r.x,0.,r.y)*position.x*iScaleTilt.x;
         world.y += position.y*iScaleTilt.y;
-        color = iColor * (.73+.29*position.y+.13*cos(iMeta.x));
-        tex = .5*(uv+vec2(mod(iMeta.y,2.),floor(iMeta.y*.5)));
+        color = iColor * (.82+.24*position.y+.1*cos(iMeta.x));
+        tex = .5*(vec2(uv.x,1.-uv.y)+vec2(mod(iMeta.y,2.),floor(iMeta.y*.5)));
         fade = 1.-smoothstep(2330.,2920.,length(iPos.xz-vec2(-350.,100.)));
         gl_Position = projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
@@ -331,17 +81,18 @@ function distantLeaves(atlas: THREE.Texture, haze: string, light: RioLight) {
       varying float fade;
       void main() {
         vec4 leaf = texture2D(atlas,tex);
-        if (leaf.a*fade < .28) discard;
-        vec3 rgb = color*(leaf.r+.56)*(.77*skyTint()+.38*sunTint());
+        if (leaf.a*fade < .41) discard;
+        vec3 rgb = color*(leaf.r+.25)*(.68*skyTint()+(.42+.31*leaf.g)*sunTint());
         gl_FragColor = vec4(rioAerial(rgb,world),1.);
       }`,
   })
 }
 
-function distanceToLine(x: number, z: number, { from, to }: typeof rioUpper) {
+function distanceToLine(x: number, y: number, z: number, { from, to, sample }: typeof rioUpper, car: THREE.Vector3) {
   const dx = to.x-from.x, dz = to.z-from.z
   const t = THREE.MathUtils.clamp(((x-from.x)*dx+(z-from.z)*dz)/(dx*dx+dz*dz),0,1)
-  return Math.hypot(x-from.x-dx*t,z-from.z-dz*t)
+  sample(car,t,0)
+  return Math.hypot(x-car.x,y-car.y,z-car.z)
 }
 
 // Short plants in seams below Urca. Use barycentric sites on the actual
@@ -391,6 +142,7 @@ export interface CanopyMaps {
   albedoNear: THREE.Texture
   granite: THREE.Texture
   canopyHeight: THREE.Texture
+  crowns: THREE.Texture
 }
 
 export function tropicalCanopy(
@@ -407,21 +159,23 @@ export function tropicalCanopy(
     throw new Error('Invalid Rio tropical trees buffer.')
   }
   const raw = new Int16Array(buffer, 4, count * 6)
-  const atlas = createBroadleafAtlas()
+  const atlas = maps.crowns
 
   // Spend vertices on the actual sightlines from both lines and the transfer.
-  const close = 145, middle = 615, trunks = 440
+  const close = 124, middle = 514, trunks = 340
   const ranges = new Float32Array(count)
   let puffCount = 0
   let trunkCount = 0
   const cells = new Map<number, number[]>()
+  const car = new THREE.Vector3()
   for (let i = 0; i < count; i++) {
     const x = raw[i * 6] * 0.5
     const z = raw[i * 6 + 1] * 0.5
-    if (overlapsStation(x, z, raw[i * 6 + 4] * .12)) continue
-    ranges[i] = Math.min(distanceToLine(x,z,rioLower),distanceToLine(x,z,rioUpper))
+    if (overlapsStation(x,z,raw[i*6+4]*.12) || onPraiaRoad(x,z)) continue
+    const y = raw[i*6+2]*.1+raw[i*6+3]*.08
+    ranges[i] = Math.min(distanceToLine(x,y,z,rioLower,car),distanceToLine(x,y,z,rioUpper,car))
     const d = ranges[i]
-    const cellSize = d < middle ? 231 : 910
+    const cellSize = d < middle ? 182 : 770
     const key = Math.floor(x/cellSize)*100+Math.floor(z/cellSize)+(d < middle ? 0 : 10000)
     const cell = cells.get(key)
     if (cell) cell.push(i)
@@ -459,7 +213,7 @@ export function tropicalCanopy(
     const x = raw[i * 6] * 0.5
     const z = raw[i * 6 + 1] * 0.5
     const y = raw[i * 6 + 2] * 0.1
-    const h = raw[i * 6 + 3] * 0.1
+    let h = raw[i * 6 + 3] * 0.1
     const r = raw[i * 6 + 4] * 0.1
     const meta = raw[i * 6 + 5]
     const sp = meta & 7
@@ -471,14 +225,22 @@ export function tropicalCanopy(
     const baseCol = SPECIES_COLOR[sp]
     if (!baseCol || h <= 0 || r <= 0) throw new Error('Invalid Rio tree dimensions or species.')
     // Natural per-tree chlorophyll/warmth variation
-    const warm = 0.86 + r1 * 0.30
+    const warm = 0.93 + r1 * 0.18
     const cr = baseCol[0] * (0.90 + r2 * 0.24) * warm
     const cg = baseCol[1] * (0.88 + r3 * 0.26) * (0.92 + r1 * 0.16)
     const cb = baseCol[2] * (0.86 + r2 * 0.22)
     const phase = r1 * TAU
     const d = ranges[i]
+    if (d<90) {
+      const dx = x-urcaDeck.start.x, dz = z-urcaDeck.start.z
+      const c = Math.cos(urcaDeck.heading), s = Math.sin(urcaDeck.heading)
+      const across = dx*c-dz*s, along = dx*s+dz*c
+      if (across < -5 && across > -28 && along > -7 && along < urcaDeck.length+8) {
+        h = Math.min(h,Math.max(1.8,(urcaDeck.height(along)-y-1.65)*.81))
+      }
+    }
     if (d >= middle) {
-      crown([x,y+h*.64,z], [r*1.57,h*.49,0,0], [cr,cg,cb], [phase,seed%3,1,phase])
+      crown([x,y+h*.436,z], [r*1.49,h*.593,0,0], [cr,cg,cb], [phase,seed%3,1,phase])
       return
     }
 
@@ -495,21 +257,21 @@ export function tropicalCanopy(
           [cr, cg, cb], [r2*TAU+k*.65, 3, .88+.12*k, phase])
       }
     } else {
-      crown([x, y+h*.72, z], [r*.96, h*.45, (r2-.5)*.32, (r3-.5)*.32],
+      crown([x, y+h*.69, z], [r*1.03, h*.476, (r2-.5)*.32, (r3-.5)*.32],
         [cr, cg, cb], [phase, seed%3, 1, phase])
       for (let k = 0; k < 3; k++) {
         const ang = phase + k * (TAU / 3) + (r2 - .5)*.45
         const ca = Math.cos(ang), sa = Math.sin(ang)
-        const off = r * (.52 + .13 * ((k + seed) % 2))
-        crown([x+ca*off, y+h*(.56+.076*(k%2)), z+sa*off],
-          [r*(.67+.23*r3), h*.46, ca*.92, sa*.92],
+        const off = r * (.47 + .15 * ((k + seed) % 2))
+        crown([x+ca*off, y+h*(.57+.103*((r2+k*.63)%1)), z+sa*off],
+          [r*(.68+.18*r3), h*.41, ca*.48, sa*.48],
           [cr*(.84+.08*(k%2)), cg*(.86+.08*(k%2)), cb*.88],
           [ang+1.1, (seed+k+1)%3, .72+.10*(k%2), phase+k*.8])
         if (d < close) {
           const tip = phase + k*GOLDEN + r3
-          const reach = r*(.21+.38*((r2+.41*k)%1))
-          crown([x+Math.cos(tip)*reach, y+h*(.78+.094*((r3+.64*k)%1)), z+Math.sin(tip)*reach],
-            [r*(.35+.21*r2), h*.21, ca*.32, sa*.32], [cr*1.09, cg*1.045, cb*.98],
+          const reach = r*(.15+.49*((r2+.41*k)%1))
+          crown([x+Math.cos(tip)*reach, y+h*(.748+.146*((r3+.64*k)%1)), z+Math.sin(tip)*reach],
+            [r*(.39+.25*r2), h*.365, ca*.38, sa*.38], [cr*1.09, cg*1.045, cb*.98],
             [tip, (seed+k+2)%3, .93, phase+k*1.1])
         }
       }
@@ -556,8 +318,8 @@ export function tropicalCanopy(
         p.xz *= rad;
         p.y *= hScale;
         float bough = sin(phase * 2.7 + position.x*6.23 + position.z*8.37);
-        p.xz *= 1. + bough*.18;
-        p.y += bough*hScale*.22;
+        p.xz *= 1. + bough*.106;
+        p.y += bough*hScale*.104;
         p.y -= dot(p.xz, tilt) * 0.65;
         n = normalize(n + vec3(tilt.x * 0.85, 0.25, tilt.y * 0.85));
 
@@ -572,7 +334,7 @@ export function tropicalCanopy(
         vNorm = n;
         vCol = iColor;
         vUv = uv;
-        vShade = iMeta.z * (.88 + .18*position.y + .09*bough);
+        vShade = iMeta.z * (.87 + .28*position.y + .08*bough);
         vTile = iMeta.y;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(wp, 1.0);
       }
@@ -593,14 +355,14 @@ export function tropicalCanopy(
         vec2 grove = world.xz + vec2(.43,-.32)*world.y;
         vec2 detail = texture2D(grain, grove/49.).rb - .5;
         vec2 fine = texture2D(grain, (grove.yx + world.y*.24)/21.).rb - .5;
-        vec2 spread = vUv*.5 + detail*.058 + fine*.032;
+        vec2 spread = vUv*.5 + detail*.023 + fine*.015;
         vec4 tex = textureGrad(atlas, tileOff + clamp(spread,.003,.497), dFdx(vUv)*.5, dFdy(vUv)*.5);
         float d = length(world - cameraPosition);
         // Smooth distance alpha cutoff so mid-range crowns stay lush & never thin out
-        float cut = mix(0.36, 0.22, smoothstep(550.0, 2100.0, d));
+        float cut = mix(.59,.33,smoothstep(38.,550.,d));
         float clusters = fine.r + .6*detail.g;
         float edge = smoothstep(.17,.25,length(spread-.25));
-        if (tex.a < cut + .28*edge - clusters*.94) discard;
+        if (tex.a < cut + .29*edge - clusters*.48) discard;
 
         // Perturb dome normal with leaf rosette micro-normal from atlas GB
         vec2 mn = tex.gb * 2.0 - 1.0;
@@ -625,7 +387,7 @@ export function tropicalCanopy(
         col *= mix(1.0, clamp(.76 + satLum * 1.35, .72, 1.24), .55 * isGreen);
 
         // Crown self-occlusion + leaf cluster detail
-        float leafVal = (.48 + tex.r) * (.60 + .57 * vShade) * max(.3,1. + .84*detail.r + .94*clusters);
+        float leafVal = (.08+tex.r*1.24) * (.44+.85*vShade) * max(.33,1.+.55*detail.r+.66*clusters);
         col *= leafVal;
 
         // Late-afternoon golden Rio sunlight + tropical leaf translucency + Atlantic sky fill
@@ -639,7 +401,7 @@ export function tropicalCanopy(
         vec3 sunlight = vec3(1.22,1.02,.71) * wrapSun;
         vec3 trans = vec3(.51, .44, .18) * backLit * .58;
         vec3 city = district(world.xz);
-        float hill = mix(1.,.23+.77*sunlightAt(city.r),gold);
+        float hill = mix(1.,.23+.77*sunlightAt(city.r),gold)*cloudSun(world);
         vec3 lit = col * (amb*skyTint() + (sunlight + trans)*sunTint()*hill);
         lit += col*vec3(.54,.28,.064)*lampPower*city.g;
         // Gentle specular sheen on waxy tropical leaves
@@ -656,6 +418,7 @@ export function tropicalCanopy(
 
   const group = new THREE.Group()
   group.name = 'rioTropicalCanopy'
+  group.renderOrder = 2
   group.add(ledges(terrain,canopyMat))
   const distant = distantLeaves(atlas,hazeGlsl,light)
   // The cabin can face either way on two different hills. Reject entire

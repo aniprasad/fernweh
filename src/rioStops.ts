@@ -5,9 +5,10 @@ import { routes, type Journey } from './journey'
 import { createLift, parkAtUrca, rioLower, rioUpper } from './lift'
 import { createPraia } from './praia'
 import { stationClock, stationLights } from './rioFixtures'
+import { Garden, gardenMaterials } from './rioGarden'
 import type { RioLight } from './rioLight'
+import { loadRioVisitors, type Visitor } from './rioVisitors'
 import { summitRise, urcaDeck } from './rioWalk'
-import { bystanders, trail, type BystanderSite } from './walkers'
 
 type Site = [x: number, y: number, z: number]
 const green = 0x135749, dark = 0x183932, cream = 0xf1ebd7, brass = 0xf6b842
@@ -99,18 +100,18 @@ function lineMap() {
 
 // A tileable calçada portuguesa. Each small stone follows the wave rather
 // than stamping the motif over a regular square grid.
-function mosaic() {
+function mosaic(repeatX = 5, repeatY = 5) {
   const pavement = sign(512, 512, ctx => {
-    ctx.fillStyle = '#867d6e'
+    ctx.fillStyle = '#887e70'
     ctx.fillRect(0, 0, 512, 512)
     const wave = (x: number) => Math.sin(x * Math.PI / 256) * 56
     for (let row = -6; row < 38; row++) {
       for (let col = -1; col <= 32; col++) {
         const x = 16 * col + (row % 2 ? 8 : 0)
         const y = 16 * row
-        const tint = Math.round((Math.sin(col * 42 + row * 57) + 1) * 10)
-        const v = (row + 32) % 16 < 6 ? 39 + tint : 194 + tint
-        ctx.fillStyle = `rgb(${v + 7},${v + 5},${v - 3})`
+        const tint = Math.round((Math.sin(col * 42 + row * 57) + 1) * 17)
+        const v = (row + 32) % 16 < 5 ? 47 + tint : 157 + tint
+        ctx.fillStyle = `rgb(${v + 13},${v + 8},${v - 1})`
         ctx.beginPath()
         ctx.moveTo(x, y + wave(x))
         ctx.lineTo(x + 15, y + wave(x + 15))
@@ -122,25 +123,27 @@ function mosaic() {
   }, { emissive: 0, metalness: 0, roughness: .88 })
   const map = pavement.map!
   map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.repeat.set(5, 5)
+  map.repeat.set(repeatX,repeatY)
   pavement.bumpMap = map
   pavement.bumpScale = .008
   return pavement
 }
 
-function rail(k: Architecture, a: Site, b: Site) {
+function rail(k: Architecture, a: Site, b: Site, cap?: THREE.Material) {
   const [x, y, z] = a
   const dx = b[0] - x, dy = b[1] - y, dz = b[2] - z
   const bays = Math.ceil(Math.hypot(dx, dz) / 1.65)
   for (let i = 0; i <= bays; i++) {
     const t = i / bays, px = x + dx * t, py = y + dy * t, pz = z + dz * t
     k.box(slate, px, py + .55, pz, .052, 1.1, .052)
-    k.box(silver, px, py + .036, pz, .135, .076, .135)
+    k.box(0x556258, px, py + .028, pz, .144, .056, .144)
+    if (cap) k.box(0x303a32,px,py+1.071,pz,.114,.071,.121)
   }
   for (const h of [.17, .38, .59, .8, 1.03]) {
     k.beam(silver, [x,y+h,z], [b[0],b[1]+h,b[2]], h > 1 ? .037 : .014)
   }
-  k.rod(dark, [x,y+1.105,z], [b[0],b[1]+1.105,b[2]], .045)
+  if (cap) k.beam(cap,[x,y+1.12,z],[b[0],b[1]+1.12,b[2]],.134,.071)
+  else k.rod(dark, [x,y+1.105,z], [b[0],b[1]+1.105,b[2]], .045)
 }
 
 function bench(k: Architecture, x: number, y: number, z: number) {
@@ -153,43 +156,6 @@ function bench(k: Architecture, x: number, y: number, z: number) {
     if (i < 3) k.box(wood, x+.23, y+.61+i*.12, z, .055, .101, 2.35)
   }
   k.contactPad(x,y+.006,z,1.32,3.3)
-}
-
-// Bent, folded leaves for the close planters, where the hillside tree
-// sprites would turn visibly with the passenger's head.
-function planters(k: Architecture, sites: Site[]) {
-  const points: number[] = [], colors: number[] = [], indices: number[] = []
-  for (const [x, y, z] of sites) {
-    k.rod(0x9e5032, [x,y,z], [x,y+.59,z], .48, 16)
-    k.rod(0xbc6c47, [x,y+.52,z], [x,y+.63,z], .525, 16)
-    k.rod(0x3b3826, [x,y+.63,z], [x,y+.64,z], .45, 16)
-    k.contactPad(x,y+.01,z,1.85,1.85)
-    for (let i = 0; i < 33; i++) {
-      const angle = x + z + i * 2.4, dx = Math.sin(angle), dz = Math.cos(angle)
-      const spread = .35 + .75 * (i/33)
-      const h = 1.13 + .27*Math.cos(33*angle) - spread*.41
-      const tint = new THREE.Color([0x44762a,0x235035,0x638a2d,0x27633f,0x74993f][i%5])
-      for (let j = 0; j <= 7; j++) {
-        const t = j / 7, bend = .14 + t * spread, w = .145 * Math.sin(t * Math.PI)
-        const u = x + dx * bend, v = z + dz * bend, up = y + .62 + h * (2*t - (spread+.4)*t*t)
-        const base = points.length / 3
-        for (const s of [-1,0,1]) {
-          points.push(u + dz * s * w, up + (s ? 0 : w * .52), v - dx * s * w)
-          const light = (.31 + t * .75) * (s ? 1 : 1.35)
-          colors.push(tint.r * light, tint.g * light, tint.b * light)
-        }
-        if (j) for (const b of [base, base+1]) indices.push(b-3,b-2,b,b-2,b+1,b)
-      }
-    }
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-  geo.setIndex(indices)
-  geo.computeVertexNormals()
-  const leaves = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }))
-  leaves.castShadow = leaves.receiveShadow = true
-  return leaves
 }
 
 function gate(k: Architecture, s: Surfaces, number: number, next: string, exit: string) {
@@ -419,6 +385,66 @@ function bridge(shell: Architecture, k: Architecture, s: Surfaces, upper: boolea
   k.panel(board('Morro da Urca','MIRANTE    /    CONEXÃO'),-23.34,2.84,0,3.17,.72,quarterTurn)
 }
 
+// Service landings and the planted cut below the first arrival. Scatter
+// in the same triangles as the moving view, never on a flat station plane.
+function urcaBank(k: Architecture, s: Surfaces, terrain: THREE.BufferGeometry,
+  foliage: Awaited<ReturnType<typeof gardenMaterials>>) {
+  for (const [x,w] of [[-6.83,9.34],[5.4,6.12],[14.71,3.26]]) {
+    const left = x-w*.5, right = x+w*.5
+    k.box(s.steel,x,-2.91,-5.11,w,.17,.85)
+    for (const h of [-1.94,-2.38]) k.rod(s.metal,[left,h,-5.49],[right,h,-5.49],.027)
+    for (let p=left;p<=right;p+=1.29) {
+      k.rod(s.steel,[p,-2.87,-5.48],[p,-1.93,-5.48],.036)
+      k.beam(s.steel,[p,-3.67,-4.73],[p,-2.98,-5.44],.068)
+    }
+    for (const h of [-4.5,-6.72,-8.94]) {
+      k.box(0x605d53,x,h,-4.766,w,.037,.033)
+      k.rod(s.metal,[left+.42,h,-4.8],[left+.42,h,-5.12],.164)
+    }
+    for (let p=left+2.1;p<right;p+=2.1) k.box(0x605d53,p,-5.96,-4.756,.032,6.51,.031)
+    k.rod(s.metal,[left+.42,-10.3,-5],[left+.42,-.48,-5],.107,10)
+    k.box(s.steel,right-.58,-4.97,-4.91,.13,8.63,.17)
+    k.box(s.stone,x,-8.72,-4.93,w,2.05,.63)
+    k.box(0x716956,x,-7.71,-5.08,w+.14,.19,.6)
+    k.box(s.metal,right-.58,-4.87,-5.15,.72,1.06,.41)
+    k.box(0x38423d,right-.58,-4.86,-5.37,.53,.85,.06)
+    for (let i=0;i<5;i++) k.box(s.metal,right-.58,-4.64-i*.11,-5.42,.48,.053,.115,.34)
+  }
+  const forest = new Garden(k,foliage)
+  const faces = terrain.getIndex()
+  if (!faces) throw new Error('Missing Urca terrain triangles.')
+  const points = terrain.getAttribute('position')
+  const local = new THREE.Matrix4().makeRotationY(-rioLower.heading)
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), p = new THREE.Vector3()
+  const vertex = (v: THREE.Vector3,i: number) => v.fromBufferAttribute(points,faces.getX(i)).sub(rioLower.top).applyMatrix4(local)
+  let seed = 1913
+  function random() {
+    seed = (Math.imul(seed,1664525)+1013904223)>>>0
+    return seed/4294967296
+  }
+  for (let i=0;i<faces.count;i+=3) {
+    vertex(a,i)
+    if (a.z < -57 || a.z > 9 || a.x < -49 || a.x > 32 || a.y > 0) continue
+    vertex(b,i+1);vertex(c,i+2)
+    const count = Math.abs((b.x-a.x)*(c.z-a.z)-(c.x-a.x)*(b.z-a.z))*.43
+    for (let j=0;j<count;j++) {
+      const u = Math.sqrt(random()), v = u*random()
+      p.copy(a).multiplyScalar(1-u).addScaledVector(b,u-v).addScaledVector(c,v)
+      const {x,y,z} = p
+      if (z > -5.23 || z < -43 || x < -31 || x > 21 || y > -6.5) continue
+      const cable = Math.min(Math.abs(x),Math.abs(x-10.8)) < 2.94
+      const patch = Math.sin(x*.62+z*.13)+Math.cos(z*.83+x*.18)+random()
+      if (patch < .28 && z < -8) continue
+      const r = (cable ? .37 : .86)*(1+.38*patch)*(.46+random()*.57)
+      if (r<.4) forest.tuft(x,y-.076,z,r)
+      else forest.thicket(x,y-.08,z,r,true)
+    }
+  }
+  const bank = forest.finish()
+  bank.castShadow = false
+  return bank
+}
+
 function summit(shell: Architecture, k: Architecture, s: Surfaces) {
   // A short pitched timber walk climbs from the cabin to the 396 m deck.
   shell.beam(s.planks,[-11,-.15,0],[-35,2.85,0],3.52,.3)
@@ -475,9 +501,6 @@ function historicCar(k: Architecture, s: Surfaces) {
         k.rod(0xb78646,[col,1.65,bay],[col,1.65,bay+.68],.022)
         k.rod(s.bronze,[col,2.37,bay],[col,2.37,bay+.68],.014)
       }
-      k.rod(s.steel,[x,4.99,z-6.3],[x,4.99,z+6.3],.032)
-      for (const dz of [-6.25,6.25]) k.rod(s.steel,[x,4.94,z+dz],[x,5.56,z+dz],.068)
-      k.contactPad(x,.01,z,5.6,8.16)
     }
     k.box(0x723b1e,x,1.05,z+side*2.39,2.45,.77,.106)
     k.box(wood,x+side*.91,1.07,z,.41,.112,4.63)
@@ -486,6 +509,9 @@ function historicCar(k: Architecture, s: Surfaces) {
     k.rod(0x494641,[x-.082,4.73,z+side*.51],[x+.082,4.73,z+side*.51],.29,16)
     k.rod(silver,[x-.11,4.73,z+side*.51],[x+.11,4.73,z+side*.51],.09)
   }
+  k.rod(s.steel,[x,4.99,z-6.3],[x,4.99,z+6.3],.032)
+  for (const dz of [-6.25,6.25]) k.rod(s.steel,[x,4.94,z+dz],[x,5.56,z+dz],.068)
+  k.contactPad(x,.01,z,5.6,8.16)
   k.box(0x205240,x,4.44,z,.24,.19,1.78)
   const plaque = sign(768,404,ctx => {
     ctx.fillStyle = '#eee2be'; ctx.fillRect(0,0,768,404)
@@ -500,11 +526,58 @@ function historicCar(k: Architecture, s: Surfaces) {
   for (const dz of [-3.45,-1.81]) k.rod(slate,[4.95,0,z+dz],[4.95,1.4,z+dz],.046)
 }
 
+function coffee(k: Architecture, s: Surfaces, x: number, y: number, z: number) {
+  k.rod(cream,[x,y,z],[x,y+.012,z],.085,14)
+  k.rod(0xe3d5bf,[x,y+.012,z],[x,y+.078,z],.047,14)
+  k.rod(0x391e0f,[x,y+.078,z],[x,y+.079,z],.041,14)
+  k.rod(cream,[x+.051,y+.03,z],[x+.051,y+.068,z],.013)
+  k.rod(s.metal,[x-.053,y+.014,z-.064],[x-.059,y+.015,z+.053],.004)
+}
+
+function cafeTables(k: Architecture, s: Surfaces) {
+  for (const z of [44,49]) {
+    const x = 7.18
+    k.rod(s.steel,[x,0,z],[x,.7,z],.046)
+    k.rod(s.steel,[x,0,z],[x,.035,z],.26,14)
+    k.rod(0x70432b,[x,.694,z],[x,.757,z],.534,24)
+    k.rod(0xb7804a,[x,.748,z],[x,.759,z],.514,24)
+    k.contactPad(x,.009,z,2.39,1.67)
+    for (const side of [-1,1]) {
+      const u = x+side*(side === 1 ? .692 : .804)
+      k.contactPad(u,.008,z,.96,1.03)
+      for (let j=-2;j<=2;j++) {
+        k.box(s.timber,u+j*.084,.423,z,.078,.039,.443)
+        if (j>=0) k.box(s.timber,u+side*(.22+j*.014),.601+j*.092,z,.038,.082,.421)
+      }
+      for (const t of [-1,1]) {
+        for (const a of [-1,1]) k.beam(slate,[u+a*.2,0,z+t*.19],[u-a*.163,.411,z+t*.19],.029)
+        k.beam(slate,[u+side*.17,.406,z+t*.16],[u+side*.27,.847,z+t*.16],.029)
+      }
+      if (z===44) {
+        coffee(k,s,x+side*.29,.76,z-.21)
+        k.rod(s.glass,[x+side*.16,.76,z+.23],[x+side*.16,.92,z+.23],.034,12)
+        k.rod(0xce7924,[x+side*.16,.764,z+.23],[x+side*.16,.884,z+.23],.028,12)
+      }
+    }
+    if (z===44) k.rod(0xc08e46,[x-.02,.761,z+.26],[x-.02,.815,z+.26],.089)
+    const pole = x+1.83
+    k.rod(s.steel,[pole,0,z],[pole,3.17,z],.044)
+    k.rod(s.steel,[pole,3.12,z],[x,3.12,z],.037)
+    k.rod(wood,[x,2.37,z],[x,3.16,z],.037)
+    for (let i=0;i<12;i++) {
+      const angle = i*Math.PI/6, dx = Math.cos(angle), dz = Math.sin(angle)
+      k.rod(s.metal,[x,2.39,z],[x+1.64*dx,2.5,z+1.64*dz],.014)
+    }
+  }
+}
+
 function pavilion(shell: Architecture, k: Architecture, s: Surfaces) {
   shell.box(s.concrete,11.2,-1.72,36,14.4,3.4,36)
   shell.box(s.planks,11.2,-.1,36,14.4,.2,36)
   shell.box(0x213e3b,14.4,2.6,36,7,5.3,35)
-  shell.box(s.stone,10.12,.15,36,2.67,1.63,35)
+  shell.box(s.timberDark,11.4,5.46,36,16.84,.14,36.64)
+  for (let i=0;i<29;i++) k.box(s.timber,3.12+i*.552,5.342,36,.057,.13,36.6)
+  shell.box(s.stone,10.12,.15,41.29,2.67,1.63,24.4)
   shell.box(s.concrete,11.4,5.74,36,17.1,.48,37)
   shell.box(green,2.81,5.74,36,.26,.52,37.4)
   k.box(wood,2.78,5.45,36,.19,.155,37.4)
@@ -547,56 +620,80 @@ function pavilion(shell: Architecture, k: Architecture, s: Surfaces) {
   }, { emissive: .39 })
   k.box(s.timberDark,10.47,3.49,24,.15,1.26,5.04)
   k.panel(cafe,10.38,3.49,24,4.9,1.18,-quarterTurn)
-  k.box(s.timberDark,8.82,.62,24,1.86,1.24,7.8)
-  k.box(0xe4c9a2,8.82,1.24,24,2.1,.14,8.11)
-  for (let j=0;j<9;j++) {
-    k.rod(j%3 ? cream : green,[8.51,1.31,21.8+j*.54],[8.51,1.5,21.8+j*.54],.071)
-    k.box(wood,7.88,.64,20.43+j*.88,.069,1.1,.054)
-    k.rod(j%2 ? 0x984a26 : cream,[10.42,1.94,21+j*.25],[10.42,2.3,21+j*.25],.092)
+  k.box(s.timberDark,8.56,.45,24,1.42,.9,7.8)
+  k.box(s.stone,8.56,.947,24,1.61,.087,8.11)
+  k.box(s.timberDark,9.98,.048,24,1.23,.096,8.03)
+  k.box(s.stone,10.59,.56,24,.62,1.07,7.83)
+  k.box(s.timber,10.55,1.108,24,.76,.06,8.13)
+  k.box(s.bronze,7.74,.958,24,.022,.035,8.12)
+  for (let i=0;i<56;i++) k.box(i%3 ? s.timber : s.timberDark,7.82,.456,20.17+i*.14,.071,.865,.088)
+  for (const z of [24.08,24.42,24.83]) coffee(k,s,9.14,.994,z)
+  for (let j=0;j<18;j++) {
+    const z = 20.74+j*.163
+    const bottle = j%3===0 ? 0x634324 : j%5 ? 0x3c5233 : 0x884928
+    const h = 2.142+.082*Math.sin(j*7)
+    k.rod(bottle,[10.39,1.92,z],[10.39,h,z],.056)
+    k.rod(0xd8c291,[10.39,1.98,z],[10.39,2.05,z],.057)
+    k.rod(bottle,[10.39,h,z],[10.39,h+.083,z],.023)
   }
   for (const y of [1.88,2.39]) k.box(s.timber,10.49,y,24,.51,.08,7.16)
-  k.box(s.metal,8.71,1.54,26.26,.76,.47,1.11)
-  k.box(green,8.26,1.56,26.26,.25,.5,1.17)
-  k.box(s.bronze,8.1,1.59,26.26,.04,.038,1.04)
-  for (const z of [26,26.44]) {
-    k.rod(s.steel,[8.51,1.77,z],[8.51,2.08,z],.14,12)
-    k.rod(s.timberDark,[8.51,2.08,z],[8.51,2.34,z],.174,12)
+  for (const z of [20.84,21.21,21.58,21.95,22.32,25.82,26.19,26.56,26.93]) {
+    for (let i=0;i<(z>25 ? 3 : 2);i++) {
+      const y = 2.43+i*.091
+      k.rod(i%2 ? cream : 0xb6b09a,[10.39,y,z],[10.39,y+.093,z],.066,10)
+      k.rod(cream,[10.39,y+.016,z+.079],[10.39,y+.076,z+.079],.016)
+    }
+    k.box(s.light,10.29,1.829,z,.062,.032,.332)
   }
-  k.box(s.glass,8.5,1.59,22.51,1.05,.52,2.31)
-  k.box(s.timber,8.5,1.33,22.51,1.05,.064,2.31)
+  k.box(s.metal,8.71,1.22,26.26,.76,.47,1.11)
+  k.box(green,8.26,1.24,26.26,.25,.5,1.17)
+  k.box(s.bronze,8.1,1.27,26.26,.04,.038,1.04)
+  for (const z of [26,26.44]) {
+    k.rod(s.steel,[8.51,1.45,z],[8.51,1.76,z],.14,12)
+    k.rod(s.timberDark,[8.51,1.76,z],[8.51,2.02,z],.174,12)
+  }
+  k.box(s.glass,8.5,1.27,22.51,1.05,.52,2.31)
+  k.box(s.timber,8.5,1.02,22.51,1.05,.064,2.31)
+  k.box(s.steel,8.51,1.531,22.51,1.07,.036,2.36)
+  k.box(s.light,8.04,1.506,22.51,.041,.016,2.27)
+  for (const z of [21.94,23.08]) k.box(cream,8.44,1.07,z,.76,.032,1.04)
   for (let i=0;i<14;i++) {
     const x = 8.24+(i%2)*.35, z = 21.62+Math.floor(i/2)*.297
-    k.rod(i%3 ? 0xcd8e48 : 0xa35921,[x,1.36,z],[x,1.44,z],.114)
+    k.rod(i%3 ? 0xc7833f : 0xb97532,[x,1.087,z],[x,1.138,z],.103,10)
+    k.rod(0xe1ac61,[x,1.138,z],[x,1.175,z],.087,10)
+    k.rod(0xf5c77f,[x,1.175,z],[x,1.194,z],.061,9)
   }
-  for (const z of [21.36,23.66]) k.box(s.bronze,8,1.58,z,.044,.58,.04)
+  for (const z of [21.36,23.66]) k.box(s.bronze,8,1.26,z,.044,.58,.04)
   for (const z of [21,24,27]) {
     k.rod(s.steel,[8,3.56,z],[8,5.6,z],.023)
     k.rod(0x9e6233,[8,3.33,z],[8,3.65,z],.34,16)
     k.rod(s.light,[8,3.31,z],[8,3.33,z],.28,16)
   }
-  for (const z of [44,49]) {
-    k.rod(slate,[7.7,0,z],[7.7,3.27,z],.042)
-    k.rod(wood,[7.7,.85,z],[7.7,.93,z],.87,18)
-    for (const side of [-1,1]) {
-      const x = 7.7+side*1.23
-      k.box(wood,x,.51,z,.48,.065,.52)
-      k.box(wood,x+side*.23,.84,z,.071,.52,.48)
-      for (const leg of [-1,1]) k.box(s.steel,x,.26,z+leg*.21,.41,.49,.042)
+  const menu = sign(640,804,ctx => {
+    ctx.fillStyle='#202e28'
+    ctx.fillRect(0,0,640,804)
+    ctx.fillStyle='#f4e5bd'
+    ctx.font='italic 72px Georgia'
+    ctx.fillText('Da casa',55,101)
+    ctx.fillRect(52,147,530,3)
+    ctx.font='46px Georgia'
+    for (const [i,line] of ['Café coado','Pingado','Pão de queijo','Suco de caju','Água de coco'].entries()) {
+      ctx.fillText(line,55,243+i*102)
     }
-    k.rod(z===44 ? cream : 0xc76a42,[7.7,2.85,z],[7.7,2.96,z],1.96,12)
-    for (let i=0;i<12;i++) {
-      const a = i * Math.PI / 6
-      k.rod(s.metal,[7.7,2.43,z],[7.7+1.82*Math.cos(a),2.84,z+1.82*Math.sin(a)],.014)
-    }
-  }
+  },{emissive:.14,metalness:0})
+  k.box(s.timber,7.63,1.02,27.39,.13,1.37,1.12)
+  k.panel(menu,7.56,1.02,27.39,1.04,1.28,-quarterTurn)
+  for (const dz of [-.43,.43]) k.rod(s.timber,[7.42,0,27.39+dz],[7.63,1.32,27.39+dz],.037)
+  for (let i=0;i<19;i++) k.box(s.timberDark,10.83,2.93,42.85+i*.6,.27,4.84,.062)
+  cafeTables(k,s)
 }
 
 // Tensioned canvas along the promenade. Fixed corners, scalloped edges
 // and a little belly in each panel cast changing shadows across the planks.
-function shades(k: Architecture, s: Surfaces) {
-  const points: number[] = [], indices: number[] = [], colors: number[] = []
+function shades(k: Architecture, s: Surfaces, breeze: THREE.IUniform<number>) {
+  const points: number[] = [], indices: number[] = [], colors: number[] = [], slack: number[] = []
   const masts = [
-    [-6.16,4.32,12], [3.69,5.36,18], [-6.16,4.03,26], [3.69,4.61,31],
+    [-6.16,4.32,12], [3.69,5.36,16.51], [-6.16,4.03,26], [3.69,4.61,31],
     [-6.16,4.12,106], [3.67,5.27,112], [-6.16,4.05,121], [3.67,4.92,128],
   ].map(([x,h,z]) => {
     const y = urcaDeck.height(z)-urcaDeck.start.y
@@ -619,6 +716,15 @@ function shades(k: Architecture, s: Surfaces) {
       const pin = corner.clone().lerp(mid,.08)
       k.rod(s.metal,corner.toArray(),pin.toArray(),.022)
     }
+    for (const [p,q] of [[a,b],[b,c],[c,a]]) {
+      let prev = p.clone().lerp(mid,.08)
+      for (let i=1;i<=steps;i++) {
+        const t = i/steps
+        const next = p.clone().lerp(q,t).lerp(mid,.08+.41*t*(1-t))
+        k.rod(0x957b55,prev.toArray(),next.toArray(),.017,5)
+        prev = next
+      }
+    }
     for (let row=0;row<=steps;row++) {
       const side = steps-row
       for (let i=0;i<=side;i++) {
@@ -626,6 +732,7 @@ function shades(k: Architecture, s: Surfaces) {
         points.push(...vertex(row/steps,i/steps).toArray())
         const thread = row===0 || i===0 || i===side ? .63 : .975+.025*Math.cos(row*2.1)
         colors.push(thread,thread,thread)
+        slack.push(27*row*i*(side-i)/steps**3)
         if (i<side) {
           indices.push(base,base+1,base+side+1)
           if (i+1<side) indices.push(base+1,base+side+2,base+side+1)
@@ -634,37 +741,162 @@ function shades(k: Architecture, s: Surfaces) {
     }
   }
   for (const first of [0,1,4,5]) panel(masts[first],masts[first+1],masts[first+2])
+  for (const z of [44,49]) {
+    const color = new THREE.Color(z===44 ? 0xf6efd8 : 0xc55e34)
+    const apex = points.length/3
+    points.push(7.18,3.12,z)
+    colors.push(...color.toArray())
+    slack.push(0)
+    for (let i=0;i<=48;i++) {
+      const a = i*Math.PI/24, dx = Math.cos(a), dz = Math.sin(a)
+      const sag = Math.sin(i*Math.PI/4)**2
+      const top = points.length/3
+      for (const [r,h,shade] of [[.88,2.87-.034*sag,1],[1.66,2.5-.064*sag,.85],
+        [1.66,2.38-.089*sag,.79],[1.66,2.36-.089*sag,1.42]]) {
+        points.push(7.18+r*dx,h,z+r*dz)
+        colors.push(color.r*shade,color.g*shade,color.b*shade)
+        slack.push(.21*sag)
+      }
+      if (i) {
+        indices.push(apex,top,top-4)
+        for (let j=top;j<top+3;j++) indices.push(j-4,j,j+1,j-4,j+1,j-3)
+      }
+    }
+  }
   const shape = new THREE.BufferGeometry()
   shape.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
   shape.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+  shape.setAttribute('slack',new THREE.Float32BufferAttribute(slack,1))
   shape.setIndex(indices)
   shape.computeVertexNormals()
   const sail = new THREE.Mesh(shape,new THREE.MeshStandardMaterial({
     color: 0xf1debc, roughness: .94, side: THREE.DoubleSide, vertexColors: true,
   }))
+  sail.material.onBeforeCompile = shader => {
+    shader.uniforms.breeze = breeze
+    shader.vertexShader = 'attribute float slack; uniform float breeze; varying vec2 canvasPoint;\n'+
+      shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+        canvasPoint = position.xz;
+        transformed.y += slack*(.071*sin(.82*breeze+.77*position.x+.46*position.z)
+          +.033*cos(1.6*breeze+.73*position.z));`)
+    shader.fragmentShader = 'varying vec2 canvasPoint;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float panel = dot(canvasPoint,vec2(.745,.138));
+      float seam = abs(fract(panel)-.5);
+      diffuseColor.rgb *= .976-.27*(1.-smoothstep(.01,.017+fwidth(panel),seam))/(1.+21.*fwidth(panel));
+    `)
+  }
   sail.castShadow = sail.receiveShadow = true
   return sail
 }
 
-function promenade(shell: Architecture, k: Architecture, s: Surfaces) {
+// The actual deck is more than 150 m long. Stagger each board's end joints,
+// fasteners and weathering in metres rather than tiling one huge grey floor.
+function decking(s: Surfaces) {
+  const floor = s.planks.clone()
+  floor.color.setHex(0xffe5c5)
+  floor.bumpScale = .012
+  floor.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec2 deck;\n'+shader.vertexShader.replace('#include <uv_vertex>',`
+      #include <uv_vertex>
+      deck = position.xz;
+      vBumpMapUv = vec2(deck.y*.47,deck.x/1.449);
+      vRoughnessMapUv = vBumpMapUv;
+    `)
+    shader.fragmentShader = 'varying vec2 deck;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      float row = floor(deck.x/.161);
+      vec2 plank = vec2(deck.x/.161, deck.y/3.34+fract(row*.38197));
+      vec2 corner = fract(plank);
+      float id = fract(sin(row*37.31+floor(plank.y)*73.19)*3245.34);
+      vec2 st = vec2(deck.y*.47,plank.x/9.);
+      vec2 dx = dFdx(st), dy = dFdy(st);
+      vec2 strip = vec2(st.x+id,(floor(id*9.)+.21+.58*corner.x)/9.);
+      vec3 grain = textureGrad(map,strip,dx,dy).rgb;
+      vec2 edge = min(corner,1.-corner)*vec2(.161,3.34);
+      float pixel = max(.0004,length(fwidth(deck)));
+      float seam = 1.-smoothstep(0.,pixel+.002,min(edge.x,edge.y));
+      float pin = 1.-smoothstep(.002,.006+pixel,length(edge-vec2(.032,.044)));
+      float shade = 1.-(.89*seam+.84*pin)/(1.+pixel*95.);
+      float salt = smoothstep(2.,6.65,-deck.x);
+      grain = mix(grain,vec3(dot(grain,vec3(.36,.5,.14))),salt*.56);
+      diffuseColor.rgb *= grain*shade*(.84+.38*id+.19*salt);
+    `)
+  }
+  return floor
+}
+
+// A level stone inlay at the turn onto the lookout. North follows the
+// survey, not the direction of the promenade or the player's camera.
+function windRose() {
+  const stone = sign(1024,1024,ctx => {
+    ctx.translate(512,512)
+    ctx.rotate(urcaDeck.heading)
+    ctx.fillStyle = '#5b5144'
+    ctx.fillRect(-730,-730,1460,1460)
+    const circle = Math.PI*2
+    for (let row=1;row<=32;row++) {
+      const r = row*16, count = Math.round(Math.PI*r/8)
+      for (let i=0;i<count;i++) {
+        const a = (i+row*.38)*circle/count, step = circle/count
+        const spoke = Math.cos(a*8) > 0
+        const black = row===30 || row===25 || (row>25 && row<30 && spoke)
+        const tone = Math.round((black ? 56 : 163)+16*Math.cos(31*row+23*i))
+        ctx.fillStyle = `rgb(${tone+12},${tone+5},${tone-8})`
+        ctx.beginPath()
+        ctx.arc(0,0,r-.9,a,a+step*.94)
+        ctx.arc(0,0,r-15,a+step*.94,a,true)
+        ctx.fill()
+      }
+    }
+    for (let i=0;i<16;i++) {
+      const length = i%2 ? 163 : i%4 ? 246 : 313
+      for (const side of [-1,1]) {
+        ctx.fillStyle = side===1 ? '#987849' : '#353e37'
+        ctx.beginPath()
+        ctx.moveTo(0,0);ctx.lineTo(0,-length);ctx.lineTo(42*side,-74);ctx.fill()
+      }
+      if (i%4===0) {
+        ctx.fillStyle = '#3b3830'
+        ctx.textAlign = 'center'
+        ctx.font = 'bold 64px Georgia'
+        ctx.fillText(['N','L','S','O'][i/4],0,-333)
+      }
+      ctx.rotate(circle/16)
+    }
+    for (const r of [52,389,484,506]) {
+      ctx.beginPath();ctx.arc(0,0,r,0,circle)
+      ctx.strokeStyle = '#907145';ctx.lineWidth = 7;ctx.stroke()
+    }
+  },{emissive:0,roughness:.76,metalness:.09})
+  stone.bumpMap = stone.map
+  stone.bumpScale = .008
+  const rose = new THREE.Mesh(new THREE.CircleGeometry(2.08,80).rotateX(-quarterTurn),stone)
+  rose.position.set(-9.83,.008,urcaDeck.lookout)
+  rose.receiveShadow = true
+  return rose
+}
+
+function promenade(shell: Architecture, k: Architecture, s: Surfaces, plants: Garden) {
   const { length, lookout, height } = urcaDeck
   const first = -9.65, last = length+9.65
   const low = lookout-8.7, high = lookout+8.7
   const left = -6.55, right = 4.02
   const y = (z: number) => height(z)-urcaDeck.start.y
   const west = urcaDeck.from(false), east = urcaDeck.from(true)
+  const deck = decking(s)
   for (const [a,b] of [[first,86],[86,140],[140,last]]) {
     const h0 = y(a), h1 = y(b), middle = (left+right)/2
-    shell.beam(s.planks,[middle,h0-.15,a],[middle,h1-.15,b],right-left,.3)
+    shell.beam(deck,[middle,h0-.15,a],[middle,h1-.15,b],right-left,.3)
     for (const x of [left+.38,right-.38]) shell.beam(slate,[x,h0-.56,a],[x,h1-.56,b],.28,.54)
-    for (const x of [1.47,1.58]) k.beam(cream,[x,h0+.006,a],[x,h1+.006,b],.034,.011)
+    for (const x of [left+.17,right-.17]) k.beam(s.timberDark,[x,h0-.016,a],[x,h1-.016,b],.29,.05)
     if (a === first) {
-      rail(k,[left,0,a],[left,0,low])
-      rail(k,[left,0,high],[left,0,b])
+      rail(k,[left,0,a],[left,0,low],s.timber)
+      rail(k,[left,0,high],[left,0,b],s.timber)
       rail(k,[right,0,a],[right,0,west.along(right,-1.65)])
-      rail(k,[right,0,west.along(right,1.65)],[right,0,b])
+      rail(k,[right,0,west.along(right,1.65)],[right,0,18])
+      rail(k,[right,0,54],[right,0,b])
     } else {
-      rail(k,[left,h0,a],[left,h1,b])
+      rail(k,[left,h0,a],[left,h1,b],s.timber)
       if (b === last) {
         rail(k,[right,h0,a],[right,h1,east.along(right,-1.65)])
         rail(k,[right,h1,east.along(right,1.65)],[right,h1,b])
@@ -678,15 +910,65 @@ function promenade(shell: Architecture, k: Architecture, s: Surfaces) {
     shell.box(slate,2.97,y(z)-10.2,z,.52,20,.52)
     if (z+6.75 < last) shell.beam(slate,[-5.96,y(z)-5,z],[-5.96,y(z+6.75)-.52,z+6.75],.2)
   }
-  shell.box(s.planks,-10.86,-.19,lookout,8.62,.38,17.4)
+  shell.box(deck,-10.86,-.19,lookout,8.62,.38,17.4)
   for (const z of [low, high]) {
-    rail(k,[left,0,z],[-15.02,0,z])
+    rail(k,[left,0,z],[-15.02,0,z],s.timber)
     shell.box(0x99876b,-14.1,-12.5,z,.84,24.58,.8)
     shell.beam(slate,[-14.1,-6.61,z],[left,-.43,z],.39)
   }
-  rail(k,[-15.02,0,low],[-15.02,0,high])
+  rail(k,[-15.02,0,low],[-15.02,0,high],s.timber)
+  for (const z of [low+.67,high-.67]) {
+    k.box(s.stone,-9.43,.213,z,4.65,.424,1.01)
+    k.box(s.timber,-9.43,.439,z,4.77,.091,1.087)
+    k.box(0x312819,-9.43,.488,z,4.36,.025,.78)
+    k.contactPad(-9.43,.014,z,6.69,1.96)
+    for (let i=0;i<8;i++) {
+      plants.shrub(-11.34+.54*i,.513,z+.16*Math.sin(i*4),.6+.28*Math.cos(z+i)**2,i%3===0)
+    }
+    plants.tree(-8.74,.51,z,3.67+.27*Math.sin(z))
+  }
+  const guide = sign(1536,280,ctx => {
+    ctx.fillStyle = '#393b32';ctx.fillRect(0,0,1536,280)
+    ctx.fillStyle = '#d4be88'
+    ctx.font = 'italic 52px Georgia';ctx.fillText('Oceano Atlântico',43,75)
+    ctx.font = 'bold 28px Inter, Arial'
+    ctx.fillText('MORRO DA URCA    /    220 m',1023,67)
+    ctx.fillRect(41,171,1450,3)
+    ctx.beginPath()
+    ctx.moveTo(231,172);ctx.quadraticCurveTo(293,89,383,172)
+    ctx.moveTo(854,172);ctx.bezierCurveTo(964,151,952,118,1007,137)
+    ctx.bezierCurveTo(1089,61,1154,148,1310,172);ctx.fill()
+    ctx.font = '34px Georgia'
+    ctx.fillText('Ilha de Cotunduba',169,235)
+    ctx.fillText('Praia Vermelha',613,235)
+    ctx.fillText('Morro da Babilônia',1057,235)
+  },{emissive:.08,roughness:.49,metalness:.32})
+  k.box(s.bronze,-14.97,.815,71.97,.063,.427,2.25)
+  k.panel(guide,-14.934,.815,71.97,2.21,.399,quarterTurn)
 
   pavilion(shell,k,s)
+  shell.box(mosaic(1,14),3.81,-.003,36,2.56,.022,36)
+  for (const x of [2.48,5.15]) k.box(s.timberDark,x,.005,36,.095,.022,36.01)
+  for (const z of [18,54]) k.box(s.timberDark,3.82,.005,z,2.71,.023,.14)
+  for (const [x,z,length,h] of [[3.58,10.84,3.63,4.98],[3.73,18.83,3.85,4.24],
+    [4.11,28.89,3.05,0],[3.91,40.11,3.66,0],[3.94,52.31,3.23,4.76],
+    [-6.12,20.34,3.56,3.61],[-6.12,48.37,3.17,3.38],[3.61,84.33,2.51,4.13]]) {
+    k.box(s.stone,x,.235,z,.81,.47,length)
+    k.box(0x453927,x,.48,z,.73,.032,length-.12)
+    for (const side of [-1,1]) k.box(s.timber,x+side*.389,.485,z,.107,.068,length)
+    k.contactPad(x,.012,z,1.92,length*1.42)
+    if (h) plants.tree(x,.47,z,h)
+    for (let i=0;i<6;i++) {
+      plants.shrub(x+.16*Math.sin(i*7.6),.51,z+length*(i-2.5)*.153,.51+.28*Math.sin(z+i)**2,i%2===0)
+    }
+  }
+  for (const z of [15.86,57.12,62]) {
+    const x = 3.64
+    k.box(s.timberDark,x,.23,z,.41,.46,.41)
+    for (let j=0;j<9;j++) k.box(s.timber,x-.22,.23,z-.16+j*.04,.021,.43,.025)
+    k.rod(slate,[x,.45,z],[x,.64,z],.215,14)
+    k.rod(0x1d2223,[x,.64,z],[x,.65,z],.156,14)
+  }
   // This board faces the lookout so the way back reads from either berth.
   shell.box(s.stone,6.86,-3.55,lookout,4.77,7,22.2)
   k.box(wood,5.31,2.01,lookout,.41,3.89,9.58)
@@ -700,38 +982,61 @@ function promenade(shell: Architecture, k: Architecture, s: Surfaces) {
   }
   const outbound = board(peak, 'ESTAÇÃO 03    /    TRECHO 2')
   const back = board(praia, 'ESTAÇÃO 02    /    TRECHO 1')
-  for (const z of [9,60,132]) {
+  for (const z of [7,135]) {
     const base = y(z)
-    for (const side of [-1,1]) {
-      const x = -1.18+side*5.1
-      shell.box(cream,x,base+1.81,z,.21,3.62,.21)
-      k.beam(green,[x,base+2.12,z],[x-side*1.52,base+3.46,z],.19)
-    }
-    k.box(green,-1.18,base+3.53,z,10.77,.26,.26)
-    k.box(dark,0,base+2.94,z,3.95,.94,.15)
-    k.panel(outbound,0,base+2.94,z-.09,3.9,.88,halfTurn)
-    k.panel(back,0,base+2.94,z+.09,3.9,.88)
+    shell.box(s.timberDark,3.52,base+1.68,z,.189,3.36,.191)
+    k.box(s.steel,3.52,base+.17,z,.22,.34,.23)
+    k.beam(s.timberDark,[3.52,base+2.07,z],[2.49,base+3.21,z],.124)
+    k.box(s.timberDark,1.71,base+3.29,z,4.14,.142,.16)
+    k.box(dark,1.34,base+2.77,z,3.19,.76,.128)
+    k.panel(outbound,1.34,base+2.77,z-.069,3.16,.711,halfTurn)
+    k.panel(back,1.34,base+2.77,z+.069,3.16,.711)
   }
   for (const z of [14,55,64,145]) bench(k,3.69,y(z),z)
   for (let j=0;j<6;j++) {
     const z = 95 + 6.3*j
     const h = y(z)
     shell.box(0xa49374,10.5,h-8.3,z,13,17,6.38)
-    shell.box(0x325b4f,11.3,h+2,z,10.5,4.16,6.3)
-    shell.box(cream,10.7,h+4.24,z,13,.26,6.33)
-    for (let i=0;i<8;i++) k.box(wood,5.97,h+2.1,z-2.8+i*.8,.31,4,.12,0,.37)
+    shell.box(0x28423f,11.3,h+2,z,10.5,4.16,6.3)
+    shell.box(cream,11.47,h+4.24,z,11.46,.26,6.33)
+    k.box(s.glass,6.03,h+2,z,.029,3.71,6.21)
+    for (let i=0;i<15;i++) k.box(s.timber,5.93,h+2.1,z-2.94+i*.42,.31,4,.064,0,.49)
+    k.box(s.stone,4.99,h+.18,z,1.74,.66,6.32)
+    k.box(0x483925,5,h+.522,z,1.46,.053,6.23)
+    for (let j=0;j<8;j++) plants.shrub(4.9+.37*Math.sin(j*12.2),h+.54,z-2.74+j*.772,.68+.42*Math.cos(j*8+z)**2,j%3!==0)
+    if (j%2) plants.palm(4.46,h+.51,z,5.43+.62*Math.sin(z),3.43,z+.49)
   }
 }
 
-export async function createRioStations(light: RioLight, terrain: THREE.BufferGeometry, canopyHeight: THREE.Texture) {
-  const s = await loadSurfaces()
+export async function createRioStations(light: RioLight, terrain: THREE.BufferGeometry, canopyHeight: THREE.Texture,
+  surface: THREE.Texture) {
+  const wind = light.windTime
+  const [s,foliage,visitors] = await Promise.all([
+    loadSurfaces(),gardenMaterials(wind),loadRioVisitors(),
+  ])
   const group = new THREE.Group()
-  const square = createPraia(terrain,s,light,canopyHeight)
+  const square = createPraia(terrain,s,light,canopyHeight,foliage,surface,wind)
   const clock = stationClock()
   const stops = [
     [rioLower, rioLower.bottom, praia], [rioLower, rioLower.top, urca],
     [rioUpper, rioUpper.bottom, urca], [rioUpper, rioUpper.top, peak],
   ] as const
+  const waitingAt: Visitor[][] = [
+    [
+      ['clerk','work',-14.89,0,-4.93,.07,2.9], ['polo','listen',-13.73,0,-4.94,-.11,3.3],
+      ['orchid','talk',-13.71,0,-3.28,-3.09,8.36,.964], ['stripes','wait',-14.94,0,-3.31,3.08,2.64,.988],
+      ['blue','talk',-13.73,0,4.96,3.08,10.43,.948], ['grey','listen',-13.84,0,3.25,-.07,11.2],
+      ['denim','talk',-5.46,0,3.58,1.76,5.27], ['mint','listen',-4.22,0,3.47,-1.28,13.12,.971],
+      ['navy','watch',-8.69,0,-3.49,.93,1.68,.964],
+    ],
+    [['singlet','wait',-3.75,0,-3.63,-1.07,3.88],['grey','phone',-8.44,0,3.65,-.34,12.1]],
+    [['stripes','talk',-5.21,0,3.45,1.32,14.3],['mint','listen',-4.18,0,3.77,-1.78,11.8]],
+    [
+      ['blue','watch',-8.16,0,-3.34,.54,3.73],['orchid','phone',-5.02,0,3.22,2.23,5.34],
+      ['navy','picture',-43.59,3,-14.71,-1.23,15.4], ['runner','bench',-35,3,-8.08,-1.57,7.1],
+      ['grey','talk',-43.64,3,-3.25,-2.85,9.6,.97], ['denim','listen',-43.59,3,-4.54,-.3,23.4],
+    ],
+  ]
   const platforms = stops.map(([line, at, name], i) => {
     const shell = new Architecture(), k = new Architecture()
     hall(shell,k,s,i+1)
@@ -741,64 +1046,62 @@ export async function createRioStations(light: RioLight, terrain: THREE.BufferGe
     k.panel(clock.material,-11.71,2.87,-2.46,1.91,.54,quarterTurn)
     for (const z of [-3.2,-1.72]) k.rod(s.steel,[-11.8,2.97,z],[-11.8,3.81,z],.031)
     const plants: Site[] = [[-10.45,0,3.62],[-10.45,0,-3.62]]
-    const visitors: BystanderSite[] = [[-5.21,0,3.62,2.14,6+i],[-4.4,0,3.74,-2,22+i],[-8.55,0,-2.95,.35,32+i]]
     if (name === praia) {
       entrance(shell,k,s)
       plants.push([-18.67,0,5.13],[-21.46,0,-4.86],[-16.37,0,-4.8])
-      visitors.push([-13.5,0,-3.04,3.1,4],[-14.42,0,-3.23,-2.83,13],[-16.64,0,4.82,.86,27])
-      visitors.push([-13.68,0,-4.79,.13,101],[-14.84,0,-4.86,-.09,36],[-13.66,0,4.79,3.14,5])
     } else if (name === peak) {
       summit(shell,k,s)
       plants.push([-35.25,3,-16.71],[-35.28,3,2.86],[-43.88,3,3.91])
-      visitors.push([-43.76,3,-12.9,-1.1,5],[-43.62,3,-11.76,-1.9,44],[-35.24,3,-15.11,.98,9])
     } else bridge(shell,k,s,line === rioUpper)
-    const people = bystanders(visitors,true)
-    const leaves = planters(k,plants)
+    const people = visitors(waitingAt[i])
+    const garden = new Garden(k,foliage)
+    garden.pots(plants)
+    const bank = i===1 ? urcaBank(k,s,terrain,foliage) : null
     const detail = k.finish()
-    detail.add(leaves)
+    detail.add(garden.finish(),people.group)
+    if (bank) detail.add(bank)
     const station = shell.finish()
     station.add(detail)
-    illuminate(station)
-    detail.add(people.group)
     station.name = `${i+1} · ${name}`
     station.rotation.y = line.heading
     station.position.copy(at)
+    illuminate(station)
     group.add(station)
     return { detail, at, people }
   })
   const shell = new Architecture(), k = new Architecture()
-  promenade(shell,k,s)
-  const sail = shades(k,s)
+  const garden = new Garden(k,foliage)
+  promenade(shell,k,s,garden)
+  const sail = shades(k,s,wind)
   const illuminate = stationLights(k,s,light,0)
-  const plants: Site[] = [7,16,29,42,53,63,85,93,109,131,143].map(z => [3.61,urcaDeck.height(z)-urcaDeck.start.y,z])
-  plants.push([-14,0,67.1], [-14,0,82.9])
-  const leaves = planters(k,plants)
-  const visitors = bystanders([
-    [6.6,0,24,1.25,2], [6.69,0,25,1.82,4], [7.18,0,43,.35,16],
-    [10.09,0,24,-1.6,101], [7.4,0,47.8,.18,60], [6.6,0,47.4,1.08,36],
-    [-6.13,0,40,-1.29,23], [-6.22,0,41.16,-1.88,18], [-14.53,0,80,-1.7,31],
-  ],true)
-  const walkers = [
-    trail([[5.86,0,19.4],[6.11,0,25],[5.71,0,30.5]],.83,3,[0xd68749,0xa1acb5],[-.2,.87]),
-    trail([[-3.71,0,4.4],[-3.41,0,20],[-3.48,0,41],[-4.23,0,63.5]],1.13,16,[0x905148,0xc6b99c],[.56,-.69]),
-    trail([[-3.4,0,86],[-3.57,-1.33,104],[-4.12,-2.66,122],[-3.82,-4,140]],.94,26,
-      [0x2a6261,0xcc9d50],[.56,-.69]),
-  ]
+  garden.pots([[-14,0,67.1],[-14.08,0,82.68],[3.57,0,60],[3.61,-4,143],[5.87,0,38.94],[6.11,0,20.26]])
+  const terraceLife = visitors([
+    ['polo','work',9.62,.096,24.61,-1.57,5.18],['mint','wait',7.21,0,24.27,1.32,13.29,.977],
+    ['navy','listen',6.58,0,24.94,2.05,4.42,.973],['clerk','phone',5.92,0,26.78,.91,6.3,.967],
+    ['denim','table',6.376,0,44,1.571,18.23],['grey','table',7.872,0,44,-1.571,2.16,.963],
+    ['stripes','picture',-6.01,0,40.56,-1.27,6.28],['orchid','listen',-6.04,0,41.76,-1.97,9.03,.973],
+    ['runner','walk',0,0,9,0,8.78,.974],['blue','walk',0,0,89,0,6.84,.956],
+    ['singlet','watch',-14.39,0,80.21,-1.95,1.35,.981],['umber','wait',-14.46,0,79.17,-1.26,5.56],
+  ])
   const terrace = shell.finish()
   const detail = k.finish()
-  detail.add(leaves)
+  detail.add(garden.finish(),terraceLife.group,windRose())
   terrace.add(detail,sail)
-  illuminate(terrace)
-  detail.add(visitors.group,...walkers.map(pair=>pair.group))
   terrace.position.copy(urcaDeck.start)
   terrace.rotation.y = urcaDeck.heading
+  illuminate(terrace)
   terrace.name = 'Morro da Urca · Praça dos Bondes'
   const waiting = createPassengerCar('rio',light.lampPower,light.sunDir.value)
   if (waiting.lighting) waiting.car.remove(waiting.lighting.lamp)
   waiting.setDoorOpening({ phase: 'station', doorPlug: 1, doorSlide: 1 })
   group.add(terrace,createLift('praia'),waiting.car,square.group)
+  const riders = visitors([
+    ['navy','wait',-1.04,.02,-1.79,-2.18,11.24,.977],['grey','watch',-1.14,.02,-.81,-1.31,7.6],
+    ['blue','talk',.78,.02,-1.41,.37,16.6,.963],['orchid','listen',1.01,.02,-.52,-2.93,5.2],
+    ['mint','phone',-.51,.02,1.46,-1.94,5.18,.961],['umber','watch',1.02,.02,1.11,1.08,7.52],
+  ])
   return {
-    group,
+    group, riders,
     update(time: number, trip: Journey, eye: THREE.Vector3) {
       clock.update(trip.stationSeconds)
       square.update(time,eye)
@@ -807,13 +1110,10 @@ export async function createRioStations(light: RioLight, terrain: THREE.BufferGe
       waiting.car.visible = eye.distanceToSquared(waiting.car.position) < 215 ** 2
       for (const stop of platforms) {
         stop.detail.visible = eye.distanceToSquared(stop.at) < 175 ** 2
-        if (stop.detail.visible) stop.people.update(time)
+        if (stop.detail.visible) stop.people.update(time,eye)
       }
       detail.visible = eye.distanceToSquared(urcaDeck.start) < 275 ** 2
-      if (detail.visible) {
-        visitors.update(time)
-        for (const pair of walkers) pair.update(time)
-      }
+      if (detail.visible) terraceLife.update(time,eye)
     },
   }
 }

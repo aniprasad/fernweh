@@ -1,10 +1,8 @@
 import * as THREE from 'three'
-import { sceneryFiles } from './assets'
-import { tropicalCanopy } from './rioLandCanopy'
-import { rioHazeGlsl, type RioLight } from './rioLight'
-import { urcaDeck } from './rioWalk'
-
-const { binary, photo } = sceneryFiles('rio/land')
+import { sceneryFiles } from './assets.ts'
+import { tropicalCanopy } from './rioLandCanopy.ts'
+import { rioHazeGlsl, type RioLight } from './rioLight.ts'
+import { urcaDeck } from './rioWalk.ts'
 
 interface ElevTier {
   x0: number
@@ -17,7 +15,7 @@ interface ElevTier {
   data: Int16Array
 }
 
-function parseElevation(buffer: ArrayBuffer): (x: number, z: number) => number {
+export function parseElevation(buffer: ArrayBuffer): (x: number, z: number) => number {
   const view = new DataView(buffer)
   if (buffer.byteLength < 8 || view.getUint32(0, true) !== 0x52494f45) throw new Error('Invalid Rio elevation header.')
   const tierCount = view.getUint32(4, true)
@@ -105,6 +103,8 @@ interface TerrainMaps {
   reliefFar: THREE.Texture
   granite: THREE.Texture
   joints: THREE.Texture
+  cover: THREE.Texture
+  ground: THREE.Texture
   streets: THREE.Texture
   canopyHeight: THREE.Texture
 }
@@ -144,6 +144,8 @@ function buildTerrainMesh(
 
   maps.granite.wrapS = maps.granite.wrapT = THREE.RepeatWrapping
   maps.joints.wrapS = maps.joints.wrapT = THREE.RepeatWrapping
+  maps.cover.wrapS = maps.cover.wrapT = THREE.RepeatWrapping
+  maps.ground.wrapS = maps.ground.wrapT = THREE.RepeatWrapping
 
   const mat = new THREE.ShaderMaterial({
     uniforms: {
@@ -155,6 +157,8 @@ function buildTerrainMesh(
       reliefFar: { value: maps.reliefFar },
       granite: { value: maps.granite },
       joints: { value: maps.joints },
+      cover: { value: maps.cover },
+      ground: { value: maps.ground },
       streets: { value: maps.streets },
       canopyHeight: { value: maps.canopyHeight },
       ...light,
@@ -170,12 +174,12 @@ function buildTerrainMesh(
     `,
     fragmentShader: `
       ${rioHazeGlsl}
-      uniform sampler2D albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, streets, canopyHeight;
+      uniform sampler2D albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, streets, canopyHeight, cover, ground;
       varying vec3 world;
       varying vec3 facing;
 
       // Project the runoff vertically, keeping the rock joints on an oblique dip.
-      vec3 rioGranite(vec3 n, float camDist, out float rockRelief, out float ledge) {
+      vec3 rioGranite(vec3 n, float camDist, out float rockRelief, out float ledge, out vec3 face) {
         vec2 an = abs(n.xz);
         float axis = smoothstep(0.24, 0.76, an.x / max(1e-4, an.x + an.y));
         // Vertical world coords along X-wall and Z-wall (slight natural gneiss dip ~9 deg)
@@ -213,36 +217,46 @@ function buildTerrainMesh(
         // Combine dark water-runoff striations (g=0 -> dark charcoal cyanobacteria streak, g=1 -> clean granite)
         float streak = smoothstep(.15,.79,mix(gLarge.g,gMed.g,.36) + warp.x*.38);
         float crack = (gLarge.r - .50)*.53 + (gMed.r - .50)*.50 + (gFine.r - .50)*nearW*.68;
-        // Resolve fine seams in a second, undistorted rock projection.
-        // The broad rain stains keep their near-vertical flow.
-        vec2 joint = vec2(world.x+.41*world.z,dipY-.15*world.z);
-        float fault = mix(texture2D(joints,joint/38.).r,
-                          texture2D(joints,vec2(world.z-.37*world.x,dipY)/51.).r,axis);
-        float fissure = 1.-smoothstep(.205,.56,fault);
-        crack += nearW*((fault-.69)*.61-.33*fissure);
+        // Rock Face 04: luminance and two tangent normal channels. Keep a
+        // broad scale on the opposite shore after the small fractures mip out.
+        vec3 xWall = texture2D(joints,vec2(world.x+.28*world.z,dipY)/48.).rgb;
+        vec3 zWall = texture2D(joints,vec2(world.z-.25*world.x,dipY)/56.).rgb;
+        vec3 rock = mix(xWall,zWall,axis);
+        vec3 slab = texture2D(joints,vec2(world.x-.66*world.z,.73*dipY+.19*world.z)/171.).rgb;
+        float fault = mix(slab.r,rock.r,.34+.38*nearW);
+        float fissure = 1.-smoothstep(.12,.383,fault);
+        crack += (fault-.48)*.96-.39*fissure;
+        vec2 relief = (rock.gb-.5)*(.65+.93*nearW)+(slab.gb-.5)*.96;
+        vec3 tangent = vec3((1.-axis)*relief.x,relief.y,axis*relief.x);
+        face = normalize(n+tangent-n*dot(tangent,n));
         float mineral = mix(gLarge.b, gMed.b, .35) + .38*warp.y;
 
         // Warm Rio rose-beige gneiss <-> silvery-grey granite <-> dark charcoal runoff streaks
-        vec3 warmGneiss = vec3(.435,.397,.362);
-        vec3 greyGranite = vec3(.285,.304,.323);
-        vec3 darkStreak = vec3(.105,.134,.154);
+        vec3 warmGneiss = vec3(.492,.424,.368);
+        vec3 greyGranite = vec3(.302,.32,.329);
+        vec3 darkStreak = vec3(.106,.119,.121);
         vec3 lichenOlive = vec3(0.285, 0.315, 0.225);
 
         vec3 stone = mix(greyGranite, warmGneiss, smoothstep(0.26, 0.78, mineral));
-        stone = mix(darkStreak, stone, .35 + .65 * streak);
+        stone = mix(darkStreak, stone, .25 + .75 * streak);
         // Subtle olive-grey tropical cliff lichen on gentler rock shoulders & upper ledges
         float lichen = smoothstep(0.42, 0.72, n.y) * smoothstep(0.35, 0.78, gMed.b) * smoothstep(35.0, 140.0, world.y);
         stone = mix(stone, lichenOlive, lichen*.43);
         stone = mix(stone,lichenOlive*.55,lichen*nearW*fissure*.74);
 
         // Fine granite crystal sparkle & fracture contrast up close
-        stone *= clamp(1.0 + crack * .76 + (sheet - 0.5) * .35, .38, 1.43);
+        float seam = smoothstep(.708,.84,rock.r)*smoothstep(.51,.78,gMed.b);
+        stone = mix(stone,vec3(.72,.651,.54),.49*seam*nearW);
+        stone *= clamp(1.0 + crack * .76 + (sheet - 0.5) * .35, .32, 1.56);
         rockRelief = crack * 0.65 + (sheet - 0.5) * 0.45 + (streak - 0.5) * 0.18;
         ledge = (sheet - 0.5) * 0.8 + (gLarge.r - 0.5) * 0.4;
         return stone;
       }
 
       void main() {
+        // Don't shade a second landscape below the lowest wave trough or
+        // let distant seabed fragments win a depth tie with the horizon.
+        if (world.y < -.36) discard;
         float camDist = distance(world, cameraPosition);
         vec3 viewDir = (cameraPosition - world) / max(0.01, camDist);
         vec3 n = normalize(facing);
@@ -290,7 +304,8 @@ function buildTerrainMesh(
         // Steepness & geological granite exposure
         float steepness = 1.0 - clamp(n.y, 0.0, 1.0);
         float rockRelief, ledge;
-        vec3 stone = rioGranite(n, camDist, rockRelief, ledge);
+        vec3 face;
+        vec3 stone = rioGranite(n, camDist, rockRelief, ledge, face);
 
         // Allow steeper slopes beneath forest cover.
         float rockStart = mix(0.14, 0.34, forestMask);
@@ -306,30 +321,41 @@ function buildTerrainMesh(
                            + (texture2D(granite, world.xz / 52.0).b - 0.5) * 0.14;
         rgb *= 1.0 + terraceGrain * (1.0 - beachMask) * (1.0 - rockBlend * 0.7);
 
-        // Lush multi-scale Mata Atlantica canopy mottling on forested hills (crucial for Corcovado,
-        // Babilonia, Tijuca & Niteroi slopes beyond the 3D foreground tree canopy!)
-        vec2 fUv1 = world.xz / 24.0;
-        vec2 fUv2 = (mat2(0.8, 0.6, -0.6, 0.8) * world.xz) / 68.0;
-        vec2 fUv3 = (mat2(0.6, -0.8, 0.8, 0.6) * world.xz) / 185.0;
-        float canopyBump = (texture2D(granite, fUv1).r - 0.5) * 0.42 * nearDetail
-                         + (texture2D(granite, fUv2).b - 0.5) * 0.34
-                         + (texture2D(granite, fUv3).b - 0.5) * 0.24;
-        float forestW = forestMask * (1.0 - rockBlend * 0.90) * (1.0 - beachMask);
-        // Deepen rich tropical greens and add subtle billowing treetop texture on slopes
-        vec3 tropicalTint = mix(vec3(0.095, 0.195, 0.088), vec3(0.225, 0.330, 0.135), clamp(0.5 + canopyBump * 1.4, 0.0, 1.0));
-        rgb = mix(rgb, mix(rgb * (1.0 + canopyBump * 0.55), tropicalTint, 0.42), forestW * 0.78);
+        vec2 hillside = world.xz+world.y*vec2(.13,-.39);
+        vec2 medium = texture2D(cover,hillside/354.).rg-.5;
+        vec2 grove = texture2D(cover,(mat2(.93,-.36,.36,.93)*hillside)/965.).rg-.5;
+        float canopyBump = dot(medium,vec2(.61,.71)) + dot(grove,vec2(.54,.32));
+        float green = smoothstep(.008,.052,rgb.g-rgb.r);
+        float forestW = max(forestMask,green*.79)*(1.-rockBlend*.96)*(1.-beachMask);
+        vec3 tropicalTint = mix(vec3(.084,.167,.114),vec3(.194,.284,.115),clamp(.5+.84*grove.g+medium.g,0.,1.));
+        rgb = mix(rgb,mix(rgb,tropicalTint,.49)*clamp(1.+canopyBump,.48,1.63),forestW);
+        n = normalize(mix(n,face,rockBlend));
 
         // Golden Rio beaches (Praia Vermelha, Copacabana, Botafogo, Flamengo, Icarai, Praia de Fora)
-        float sandGrain = (texture2D(granite, world.xz / 14.0).r - 0.5) * 0.14 * nearDetail
-                        + (texture2D(granite, world.xz / 55.0).b - 0.5) * 0.08;
+        float sandGrain = (texture2D(cover, world.xz / 16.0).b - 0.5) * .37 * nearDetail
+                        + (texture2D(cover, world.zx / 61.0).b - 0.5) * .26;
         vec3 drySand = vec3(0.855, 0.778, 0.635) * (1.0 + sandGrain);
         vec3 wetSand = vec3(0.465, 0.405, 0.315);
         float wetShore = 1.0 - smoothstep(0.10, 1.55, world.y);
         vec3 beachCol = mix(drySand, wetSand, wetShore * 0.82);
-        rgb = mix(rgb, beachCol, smoothstep(0.18, 0.78, beachMask) * 0.86);
+        rgb = mix(rgb, beachCol, smoothstep(0.12, 0.66, beachMask) * 0.96);
 
         // Blend striated Rio granite onto cliffs & domes (Sugarloaf, Urca, Corcovado, Dois Irmaos, Niteroi)
         rgb = mix(rgb, stone, rockBlend * 0.94);
+
+        // The departure-facing bank below the first berth has no satellite
+        // detail at arm's length. Keep small outcrops and soil on the bench
+        // as well as the vertical face; never stretch the cliff down its top.
+        vec2 foundation = world.xz-vec2(-516.,196.);
+        float bank = 1.-smoothstep(22.,73.,length(foundation));
+        vec3 outcrop = texture2D(joints,(world.xz+world.y*vec2(.19,-.54))/8.4).rgb;
+        vec2 floorUV = world.xz+world.y*vec2(.19,-.54);
+        vec3 coverDetail = texture2D(ground,floorUV/4.4).rgb-.5;
+        float growth = texture2D(granite,world.xz/38.).b;
+        float soil = smoothstep(.47,.87,.76*growth+.25*n.y+.19*outcrop.r+.52*coverDetail.g);
+        vec3 bed = mix(vec3(.364,.296,.247),vec3(.118,.185,.093),soil);
+        bed *= .43+1.18*outcrop.r+.58*coverDetail.b+1.24*coverDetail.g;
+        rgb = mix(rgb,mix(bed,stone*(.51+outcrop.r),smoothstep(.14,.48,steepness)),bank);
 
         // Clip the projected wall shadows and street paving to the surveyed flats.
         vec2 blockUv = (world.xz + vec2(4544.,3772.)) / 6144.;
@@ -337,6 +363,7 @@ function buildTerrainMesh(
         float urban = 1. - smoothstep(.47,.5,max(abs(blockUv.x-.5),abs(blockUv.y-.5)));
         urban *= (1. - smoothstep(.11,.48,rockBlend + beachMask)) * smoothstep(.56,.93,n.y);
         vec3 pavement = mix(vec3(.536,.517,.454), vec3(.283,.275,.26), smoothstep(.18,.59,city.g));
+        pavement *= 1.+mix(coverDetail.b,coverDetail.r,city.g)*nearDetail*.68;
         rgb = mix(rgb,pavement*(1.+terraceGrain),urban*smoothstep(.1,.54,city.r)*(.72+.23*city.g));
         sunVis *= 1. - urban*smoothstep(.03,.81,city.b);
         skyAo *= 1. - .36*urban*city.b;
@@ -357,11 +384,10 @@ function buildTerrainMesh(
         vec3 blocks = district(world.xz);
         sunVis = mix(sunVis,sunlightAt(blocks.r)*(1.-.93*shaded),gold);
         skyAo *= 1.-.46*blocks.b;
-        vec2 apron = (world.xz-vec2(-510.,196.))/vec2(35.,24.);
-        skyAo *= 1.-.62*exp(-dot(apron,apron));
-        float macroInc = mix(dot(n, sunDir), rel.r * 2.0 - 1.0, (1.-gold)*smoothstep(550.0,3200.0,maxNear));
-        float incidence = macroInc + rockRelief * rockBlend * 0.24 + canopyBump * forestW * 0.14;
-        float directSun = max(0.0, incidence) * sunVis;
+        skyAo = max(skyAo,bank*.79);
+        float macroInc = mix(dot(n,sunDir),rel.r*2.-1.,(1.-gold)*smoothstep(550.,3200.,maxNear)*.75);
+        float incidence = macroInc + rockRelief*rockBlend*.19 + canopyBump*forestW*.36;
+        float directSun = max(0.,incidence)*sunVis*cloudSun(world);
 
         // Warm golden late-afternoon Rio sunlight + luminous Atlantic sky fill + bay bounce light
         float skyUp = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
@@ -370,6 +396,7 @@ function buildTerrainMesh(
         float bounce = max(0.0, dot(n, normalize(vec3(-sunDir.x, -0.22, -sunDir.z)))) * (1.0 - skyUp * 0.55);
         vec3 sunCol = vec3(1.12, 0.90, 0.62);
         vec3 lit = rgb * ((amb + vec3(.13,.14,.13)*bounce)*skyTint() + sunCol*sunTint()*directSun) * skyAo;
+        lit *= 1.+.36*forestW*min(0.,grove.g+medium.g);
         lit += lampPower*blocks.g*vec3(.81,.48,.216)*mix(.24,.87,urban)*(1.-rockBlend);
 
         // Subtle warm grazing sunlight sheen on sunlit striated granite crystals & beaches
@@ -387,6 +414,9 @@ function buildTerrainMesh(
 
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = 'rioTerrain'
+  // Let cabin walls and the close station floor reject expensive landscape
+  // fragments first, then draw the trees, city and open water against it.
+  mesh.renderOrder = 1
   return mesh
 }
 
@@ -395,6 +425,7 @@ export async function rioLand(
   time: THREE.IUniform<number>,
   light: RioLight,
 ) {
+  const { binary, photo } = sceneryFiles('rio/land')
   const [
     terrainBuf,
     elevBuf,
@@ -407,6 +438,9 @@ export async function rioLand(
     reliefFar,
     granite,
     joints,
+    cover,
+    crowns,
+    ground,
     streets,
     canopyHeight,
     horizon,
@@ -421,7 +455,10 @@ export async function rioLand(
     photo('relief_near.webp', 2),
     photo('relief_far.webp', 2),
     photo('granite.webp', 4),
-    sceneryFiles('wengen').photo('limestone.webp',4),
+    photo('gneiss.webp',4),
+    photo('cover.webp',3),
+    photo('crowns.webp',3),
+    sceneryFiles('rio').photo('ground.webp',4),
     sceneryFiles('rio').photo('streets.webp', 4),
     photo('canopy.png', 2),
     sceneryFiles('rio').photo('horizon.webp', 2),
@@ -431,13 +468,13 @@ export async function rioLand(
   const elevation = parseElevation(elevBuf)
   const terrain = buildTerrainMesh(
     terrainBuf,
-    { albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, streets, canopyHeight },
+    { albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, cover, ground, streets, canopyHeight },
     light,
   )
   const canopy = tropicalCanopy(
     treesBuf,
     terrain.geometry,
-    { reliefNear, albedoNear, granite, canopyHeight },
+    { reliefNear, albedoNear, granite, canopyHeight, crowns },
     rioHazeGlsl,
     time,
     light,
@@ -466,5 +503,5 @@ export async function rioLand(
   }))
   shoreline.layers.set(1)
   scene.add(terrain, canopy, shoreline)
-  return { elevation, terrain: terrain.geometry, canopyHeight }
+  return { elevation, terrain: terrain.geometry, canopyHeight, ground }
 }
