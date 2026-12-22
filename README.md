@@ -27,6 +27,14 @@ Press **?** for controls or **Return to menu**. Your album travels between rides
 
 These are in-game times, not live schedules. The address bar follows your selection, so you can bookmark a departure. See the [passenger guide](docs/journeys.md) for the summit telescope, river walk, transfers, camera and shortcuts.
 
+## Graphics and performance
+
+Your connection affects how quickly the [scenery downloads](docs/scenery.md#loading-and-performance). After that, your browser renders each frame locally on your GPU. The target is a steady **30 FPS**, not a guaranteed minimum.
+
+On an **NVIDIA Quadro P620 at 1280 × 720**, the four default departures averaged **44–51 FPS in Preview** and **38–47 FPS during the guided walk to the cabin**. These are short samples from one PC, not full-trip benchmarks: 12 seconds per route and mode after a 3-second warm-up in headless Chromium 143. Integrated graphics haven't been measured.
+
+**If the ride stutters**, check that hardware acceleration is on and try a smaller browser window. New York, Rio and Tromsø can automatically lower the rendering resolution during slow stretches. Pause with **P** or open the camera with **C** to restore normal detail.
+
 ## Run locally
 
 With **Node.js 22.12+** and npm, run these commands from the project folder:
