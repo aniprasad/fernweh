@@ -8,6 +8,7 @@ import { createTramStops } from './tramStops'
 import { tidalWater } from './tidalWater'
 import { avenueTraffic } from './traffic'
 import { streetTrees } from './cityTrees'
+import type { commuters } from './commuters'
 import { bystanders } from './walkers'
 import { ferryService, quays } from './riverLife'
 import { halos, lightMap, lightPaving, streetSpill, type StreetLighting } from './lamps'
@@ -34,19 +35,6 @@ const vertex = `
   void main() {
     world = position;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
-  }`
-
-const noise = `
-  float noise(vec2 p) {
-    vec3 q = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
-    q += dot(q,q.yzx+33.33);
-    return fract((q.x+q.y)*q.z);
-  }
-  float wave(vec2 uv) {
-    vec2 a = floor(uv), f = fract(uv);
-    f = f*f*(3.-2.*f);
-    return mix(mix(noise(a),noise(a+vec2(1.,0.)),f.x),
-               mix(noise(a+vec2(0.,1.)),noise(a+1.),f.x),f.y)-.5;
   }`
 
 function skyOverRiver(sky: THREE.Texture, time: THREE.IUniform<number>, blueHour: THREE.IUniform<boolean>) {
@@ -115,7 +103,7 @@ function skyOverRiver(sky: THREE.Texture, time: THREE.IUniform<number>, blueHour
 }
 
 function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.Texture, stops: THREE.Texture,
-  grain: THREE.Texture, lighting: StreetLighting) {
+  scans: THREE.Texture, wear: THREE.Texture, time: THREE.IUniform<number>, lighting: StreetLighting) {
   const count = new DataView(data).getUint32(0, true)
   const start = 4 + count * 6
   if (!count || start >= data.byteLength || (data.byteLength - start) % 6) throw new Error('Invalid New York ground.')
@@ -128,18 +116,16 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
   geo.setAttribute('position', pos)
   geo.setIndex(new THREE.BufferAttribute(triangles, 1))
   const car = new THREE.Vector3(), other = new THREE.Vector3()
-  grain.wrapS = grain.wrapT = THREE.RepeatWrapping
   const land = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: {
       districts: { value: districts }, streets: { value: streets }, car: { value: car }, other: { value: other },
-      stops: { value: stops }, grain: { value: grain }, ...lighting,
+      stops: { value: stops }, scans: { value: scans }, wear: { value: wear }, time, ...lighting,
     },
     vertexShader: vertex,
     fragmentShader: `
       ${light}
-      ${noise}
       ${streetSpill}
-      uniform sampler2D streets, districts, stops, grain;
+      uniform sampler2D streets, districts, stops, scans, wear;
       uniform vec3 car, other;
       float shade(vec3 p) {
         vec3 d = p + vec3(0.,1.5,0.) - world;
@@ -147,6 +133,56 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
         float blur = .24 + .016*abs(d.y);
         return smoothstep(0.,5.,d.y)*(1.-smoothstep(-blur,blur,max(shadow.x,shadow.y)));
       }
+
+      float slabJoints(vec2 p) {
+        vec2 slab = p/1.524;
+        vec2 fw = fwidth(slab)+.001;
+        vec2 seam = fract(slab+.5)-.5;
+        vec2 joint = (1.-smoothstep(vec2(0.),fw+.009,abs(seam)))*min(vec2(1.),.015/fw);
+        vec3 q = fract(floor(slab.xyx)*vec3(.1031,.1030,.0973));
+        q += dot(q,q.yzx+33.33);
+        float batch = fract((q.x+q.y)*q.z)-.5;
+        return .112*batch-.49*max(joint.x,joint.y)+.09*dot(joint,sign(seam));
+      }
+
+      vec3 finishSurface(vec3 rgb, vec3 mask, float mapped) {
+        // Signed distances keep the five-foot sidewalk joints out of the
+        // crosswalks, including the white stripes in deep building shade.
+        float grass = smoothstep(.024,.095,rgb.g-dot(rgb.rb,vec2(.47,.53)));
+        float road = (1.-grass)*(1.-smoothstep(.34,.42,rgb.r));
+        grass = mix(grass,smoothstep(.45,.55,mask.g),mapped);
+        road = mix(road,smoothstep(.45,.55,mask.r),mapped);
+        vec2 p = mat2(.9994,-.035,.035,.9994)*world.xz;
+        float detail = 1.-smoothstep(.11,1.52,length(fwidth(p)));
+        // World-metre scans: asphalt, turf, exposed pebble aggregate.
+        vec3 grit = texture2D(scans,p/4.13).rgb-.5;
+        vec3 coarse = texture2D(scans,mat2(.81,-.586,.586,.81)*p/16.8).rgb-.5;
+        vec3 stain = texture2D(scans,(p.yx+p*vec2(.23,-.39))/46.3).rgb-.5;
+
+        float track = clamp((mask.b-.505)*3.,0.,1.)*mapped;
+        float repair = clamp((.495-mask.b)*2.45,0.,1.)*mapped;
+        float gutter = (1.-smoothstep(.52,.91,mask.r))*mapped;
+        float paint = smoothstep(.365,.483,max(rgb.r,rgb.g));
+        float flake = smoothstep(.036,.25,.137*track-.76*grit.r-coarse.r-.31*stain.r);
+        float cracks = smoothstep(.14,.28,-coarse.r);
+        float grain = .88*grit.r+1.28*coarse.r+.81*stain.r;
+        float asphalt = grain-.17*cracks-.25*repair-.13*gutter-.115*track;
+        asphalt = mix(asphalt,grain*.53-.04-.40*flake,paint);
+        // A polished wheel path picks up sky at a grazing angle.
+        float sky = 1.-clamp(normalize(cameraPosition-world).y,0.,1.);
+        vec3 sheen = vec3(.055,.076,.10)*(track+.14)*sky*sky*sky;
+
+        float verge = (1.-smoothstep(.55,.99,mask.g))*mapped;
+        float dry = smoothstep(-.04,.21,coarse.g*.69+stain.g+.12*verge);
+        float breeze = sin(dot(world.xz,vec2(.42,.15))-.9*time);
+        vec3 hay = mix(vec3(.92,1.025,.97),vec3(1.16,.97,.89),dry);
+        vec3 lawn = hay*(1.+.86*grit.g+.78*coarse.g+.51*stain.g+.023*breeze);
+        float stone = .63*grit.b+.51*coarse.b+.48*stain.b+slabJoints(p);
+        vec3 finish = mix(vec3(1.+stone),vec3(1.+asphalt),road);
+        finish = clamp(mix(finish,lawn,grass),.32,1.78);
+        return rgb*mix(vec3(1.),finish,detail)+sheen*road*detail;
+      }
+
       void main() {
         vec2 here = world.xz-vec2(0.,480.);
         vec3 wide = texture2D(districts, world.xz / 6400. + .5).rgb;
@@ -160,24 +196,11 @@ function cityGround(data: ArrayBuffer, districts: THREE.Texture, streets: THREE.
         vec2 approach = world.xz-vec2(-8.,294.);
         vec2 ends = smoothstep(vec2(22.,172.),vec2(31.,191.),abs(approach));
         vec2 road = approach/vec2(256.,384.)+vec2(.875,.5);
-        rgb = mix(rgb,texture2D(stops,road).rgb,1.-max(ends.x,ends.y));
-
-        vec2 p = mat2(.9993,-.036,.036,.9993)*world.xz;
-        float grass = smoothstep(.022,.084,rgb.g-dot(rgb.rb,vec2(.47,.53)));
-        // White road paint lies on asphalt, not jointed paving slabs.
-        float pavement = (1.-grass)*smoothstep(.356,.55,rgb.r)*(1.-smoothstep(.684,.755,rgb.r));
-        float close = 1.-smoothstep(.045,.67,length(fwidth(p)));
-        vec3 small = texture2D(grain,p/3.4).rgb-.5;
-        vec3 coarse = texture2D(grain,mat2(.548,-.836,.836,.548)*p/14.7).rgb-.5;
-        float turf = .48*small.g+.38*coarse.g+.24*coarse.b;
-        float asphalt = small.r*.28 + .19*coarse.b + .10*wave(.21*p);
-        vec2 slab = p / vec2(1.69,1.71);
-        vec2 joints = abs(fract(slab+.5)-.5);
-        vec2 fw = fwidth(slab)+.001;
-        vec2 line = 1.-smoothstep(vec2(0.),fw+.008,joints);
-        float groove = max(line.x*min(1.,.013/fw.x), line.y*min(1.,.013/fw.y));
-        float stone = .14*small.r+.17*coarse.b-.40*groove+.077*(noise(floor(slab))-.5);
-        rgb *= 1. + close * mix(mix(asphalt,stone,pavement),turf,grass);
+        float ramp = 1.-max(ends.x,ends.y);
+        rgb = mix(rgb,texture2D(stops,road).rgb,ramp);
+        float mapped = mix(nearby,1.,ramp);
+        vec3 mask = mix(texture2D(wear,uv).rgb,texture2D(wear,road).rgb,ramp/max(.001,mapped));
+        rgb = finishSurface(rgb,mask,mapped);
         if (blueHour) {
           rgb = atDusk(rgb, world.xz);
         } else {
@@ -200,13 +223,16 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
     return value
   }
   const shared = sceneryFiles('wengen')
+  const surfaces = sceneryFiles('rio')
   const [ground, buildings, trees, roads, districts, sky, stations, lanes, environment, shade, banks, ripples,
-    grass, stops, grain] = await Promise.all([
+    grass, stops, scans, wear, sprigs, crowns, wind] = await Promise.all([
     track(binary('ground.bin')), track(binary('blocks.bin')), track(binary('trees.bin')),
     track(photo('streets.webp', 4)), track(photo('districts.webp', 2)),
     track(shared.photo('sky.webp')), track(createTramStops(blueHour)), track(binary('lanes.bin')),
     track(photo('skyline.webp')), track(photo('shade.png')), track(binary('quays.bin')), track(photo('ripples.png', 2)),
-    track(binary('lawns.bin')), track(photo('stops.webp', 6)), track(shared.photo('alpine.webp', 4)),
+    track(binary('lawns.bin')), track(photo('stops.webp', 6)), track(surfaces.photo('ground.webp', 4)),
+    track(photo('wear.webp', 2)), track(photo('sprigs.webp', 4)), track(photo('crowns.webp', 2)),
+    track(surfaces.photo('bay/streaks.png', 2)),
   ])
   environment.flipY = true
   environment.mapping = THREE.EquirectangularReflectionMapping
@@ -216,13 +242,14 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
   const visible = new THREE.Frustum()
   const view = new THREE.Matrix4()
   const eye = new THREE.Vector3()
-  const bridge = queensboro(shade, blueHour)
+  scans.wrapS = scans.wrapT = THREE.RepeatWrapping
+  const bridge = queensboro(shade, blueHour, scans)
   const waterfront = quays(banks, blueHour)
   const fixtures = [...stations.lamps,...waterfront.lamps,...bridge.curbLamps]
   const lighting = { blueHour, lampMap: { value: lightMap(fixtures,lanes) } }
   lightPaving(stations.surfaces.planks, lighting)
   lightPaving(stations.surfaces.paving, lighting)
-  const { land, car, other } = cityGround(ground, districts, roads, stops, grain, lighting)
+  const { land, car, other } = cityGround(ground, districts, roads, stops, scans, wear, time, lighting)
   const verges = parkGrass(grass, time, stops, lighting)
   const gulls = soaringBirds(time, light, 'gull')
   gulls.birds.material.uniforms.blueHour = blueHour
@@ -237,9 +264,9 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
     [-1.18,.44,-2.93,0xffe6b8,.099], [1.18,.44,-2.93,0xffe6b8,.099],
     [-1.18,.44,2.93,0xff351e,.089], [1.18,.44,2.93,0xff351e,.089],
   ], blueHour))
-  const river = tidalWater(scene, light, time, ferries.wakes, ripples, banks, shade, car, other, blueHour)
+  const river = tidalWater(scene, light, time, ferries.wakes, ripples, wind, banks, shade, car, other, blueHour)
   scene.fog = new THREE.FogExp2(0xe7d9c6, .00031)
-  const city = skyline(buildings, shade, time, blueHour)
+  const city = skyline(buildings, shade, time, blueHour, scans)
   const skyDome = skyOverRiver(sky, time, blueHour)
   scene.traverse(item => {
     if (item instanceof THREE.DirectionalLight || item instanceof THREE.HemisphereLight) item.layers.enable(1)
@@ -248,24 +275,31 @@ export async function eastRiver(scene: THREE.Scene, passing: THREE.Group, progre
     item.traverse((object: THREE.Object3D) => object.layers.enable(1))
   }
   scene.add(city, skyDome, bridge.group, ferries.group, waterfront.group, gulls.birds)
-  scene.add(land, stations.group, traffic.group, streetTrees(trees, roads, time, shade, lighting), verges)
+  scene.add(land, stations.group, traffic.group, streetTrees(trees, { roads, shade, sprigs, crowns }, time, lighting), verges)
+  let updateCommuters: Awaited<ReturnType<typeof commuters>> | undefined
   return {
+    async loadCommuters() {
+      if (updateCommuters) return
+      const { commuters } = await import('./commuters')
+      updateCommuters = await commuters(stations,passing,lighting)
+    },
     reflect: river.reflect,
     dispose() {
       river.dispose()
       bridge.dispose()
     },
     ferrySound: ferries.sound,
-    update(seconds: number, cabin: THREE.Vector3, camera: THREE.PerspectiveCamera, stationSeconds: number) {
+    update(seconds: number, cabin: THREE.Vector3, camera: THREE.PerspectiveCamera, stationSeconds: number, quick: boolean) {
       time.value = seconds
       eye.setFromMatrixPosition(camera.matrixWorld)
       visible.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
       car.copy(cabin)
       other.copy(passing.position)
-      riders.group.visible = other.distanceToSquared(eye) < 250*250
+      riders.group.visible = quick && other.distanceToSquared(eye) < 250*250
       if (riders.group.visible) riders.update(seconds)
       verges.visible = car.z < 139 || car.z > 802
       stations.update(seconds, stationSeconds, eye)
+      updateCommuters?.(seconds,eye,quick)
       gulls.update(seconds)
       bridge.update(seconds, eye, visible)
       ferries.update(seconds, eye)

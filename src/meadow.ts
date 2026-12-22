@@ -111,15 +111,35 @@ const bladesFragment = `
     gl_FragColor = vec4(tuft.rgb * vColor, alpha);
   }`
 
-export function meadow(buffer: ArrayBuffer, time: THREE.IUniform<number>, ridge: THREE.Texture) {
-  const samples = new Int16Array(buffer)
-  if (!samples.length || samples.length % 4) throw new Error('Invalid Männlichen meadow data.')
-  const blades = clumpGeometry(samples)
-  blades.boundingSphere = new THREE.Sphere(new THREE.Vector3(824, 2200, -368), 190)
+// R: distance to the footpath edge in metres. G: original station roof
+// in the aerial photo. B: shadow cast by the replacement buildings.
+export const trailMap = `
+  uniform sampler2D trails;
+  vec3 trailField(vec2 p, bool upper) {
+    vec2 q = upper ? (p - vec2(832.,-410.))/224. : (p - vec2(-670.,285.))/128.;
+    float edge = max(abs(q.x),abs(q.y));
+    if (edge >= .498) return vec3(2.,0.,0.);
+    vec2 uv = vec2(q.x+.5,q.y*.5+(upper ? .75 : .25));
+    vec3 site = textureLod(trails,uv,0.).rgb;
+    site.r = (site.r*255.-128.)/64.;
+    return mix(site,vec3(2.,0.,0.),smoothstep(.46,.498,edge));
+  }
+`
+
+interface MeadowMaps {
+  herbs: THREE.Texture
+  ridge: THREE.Texture
+  wengen: THREE.Texture
+  contact: THREE.Texture
+  trails: THREE.Texture
+  clouds: THREE.Texture
+}
+
+export function meadow(buffer: ArrayBuffer, verge: ArrayBuffer, time: THREE.IUniform<number>,
+  maps: MeadowMaps, cloudLight: string) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
-      grass: { value: grassTexture() },
-      ridge: { value: ridge },
+      ...Object.fromEntries(Object.entries(maps).map(([key, value]) => [key, { value }])),
       time,
     },
     side: THREE.DoubleSide,
@@ -127,50 +147,88 @@ export function meadow(buffer: ArrayBuffer, time: THREE.IUniform<number>, ridge:
     vertexShader: `
       const vec3 sunDirection = normalize(vec3(9., 11., 5.));
       attribute vec4 tuft;
-      uniform sampler2D ridge;
+      uniform sampler2D ridge, wengen, contact;
       uniform float time;
+      ${cloudLight}
+      ${trailMap}
       varying vec2 st;
       varying vec3 vColor;
       varying float vFade;
       void main() {
-        vec3 base = vec3(772., 2229.5, -447.) + tuft.xyz * .01;
+        vec3 root = modelMatrix[3].xyz;
+        vec3 base = root + tuft.xyz * .01;
+        bool upper = root.y > 2000.;
         float seed = fract(dot(tuft.xz, vec2(.0137, .0837)));
         float seed2 = fract(dot(tuft.xz, vec2(.0513, .0291)));
         float camDist = distance(base, cameraPosition);
-        // Smoothly fade distant tufts into the textured meadow ground so thin blades never shimmer.
-        vFade = 1. - smoothstep(42., 98., camDist);
-        float height = (.23 + .22 * seed) * (.86 + .14 * vFade);
-        float width = height * (1.85 + .35 * smoothstep(14., 65., camDist));
+        if (camDist > 104.) {
+          gl_Position = vec4(2.,2.,2.,1.);
+          return;
+        }
+        vec3 site = trailField(base.xz,upper);
+        float verge = smoothstep(-.04,.72,site.r);
+        vFade = (1. - smoothstep(46.,104.,camDist)) * smoothstep(0.,.14,verge);
+        float growth = .5 + .5*sin(dot(base.xz,vec2(.81,.52)) + sin(base.z*1.7));
+        float height = (.21 + .17*seed + .11*growth) * (.38+.62*verge) * (upper ? 1. : .74);
+        float width = height * (1.28 + .38*seed2);
         float angle = 6.283185 * seed;
         float ca = cos(angle), sa = sin(angle);
         float t = position.y;
-        vec2 localXZ = vec2(position.x * ca - position.z * sa, position.x * sa + position.z * ca) * width;
-        vec3 p = base + vec3(localXZ.x, (t - .28) * height, localXZ.y);
-        // Travelling alpine breeze waves (static when time == 0 for reduced motion).
+        float side = step(.5,uv.x)*2.-1.;
+        vec2 offset = side*vec2(seed2-.5,seed-.5)*.47 + side*t*vec2(.22,.15);
+        vec2 localXZ = mat2(ca,sa,-sa,ca)*(position.xz+offset)*width;
+        vec3 p = base + vec3(localXZ.x, (t - .21) * height, localXZ.y);
         float waveA = sin(dot(base.xz, vec2(.095, -.042)) + time * .78);
         float waveB = sin(dot(base.xz, vec2(.24, .16)) - time * 1.32 + seed2 * 6.28);
-        float bend = t * t * (.048 * waveA + .020 * waveB);
+        float bend = t * t * height * (.132 * waveA + .058 * waveB);
         p.xz += vec2(-.94, .34) * bend;
         p.y -= abs(bend) * .16;
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
-        st = uv;
+        float flowers = step(.75, .55*seed2 + .45*growth) * step(.68,verge);
+        st = vec2(uv.x, .004 + .492*(1.-uv.y) + .5*flowers);
 
-        // Match scenery.ts terrain color exactly at grass roots, lifting sunlit tips cleanly.
-        vec2 ridgeUv = (base.xz - vec2(772., -447.)) / 512. + .5;
-        vec3 ridgeRgb = texture2D(ridge, ridgeUv).rgb;
-        vec3 terrainCol = ridgeRgb * vec3(1.13, 1.15, .98);
-        float survey = mix(.82, 1.16, clamp((tuft.w - 60.) / 145., 0., 1.));
+        vec3 photo = upper ? textureLod(ridge, (base.xz-root.xz)/512.+.5, 0.).rgb
+                           : textureLod(wengen, (base.xz-vec2(-865.,325.))/1536.+.5, 0.).rgb;
+        vec2 slope = textureLod(contact,base.xz/3072.+.5,0.).rg;
+        float sun = max(0.,slope.g*2.-1.) * slope.r * cloudSun(base) * (1.-site.b);
         vec3 viewDir = normalize(p - cameraPosition);
-        float backlit = pow(max(0., dot(viewDir, sunDirection)), 3.0) * t * .18;
-        float waveSheen = (.5 + .5 * waveA) * t * .08;
-        vec3 sunLight = vec3(.68, .77, .91) + vec3(.86, .69, .44) * .72 + vec3(.26, .30, .12) * (backlit + waveSheen);
-        float tipLift = mix(.84, 1.20, t) * (.92 + .16 * seed2);
-        // Divide by ~0.62 average canvas luminance so blade texture modulates around 1.0 seamlessly.
-        vColor = terrainCol * sunLight * survey * tipLift * 1.48;
+        float sheen = (pow(max(0.,dot(viewDir,sunDirection)),3.) + .29*waveA) * t;
+        vec3 sunLight = vec3(.68,.77,.91) + sun*(vec3(.86,.69,.44) + vec3(.28,.25,.09)*sheen);
+        float tip = mix(.87,1.22,t) * (.93+.14*seed2);
+        vColor = photo * vec3(1.13,1.15,.98) * sunLight * tip;
+        vFade *= 1.-.55*smoothstep(.45,.93,-viewDir.y);
       }`,
-    fragmentShader: bladesFragment,
+    fragmentShader: `
+      uniform sampler2D herbs;
+      varying vec2 st;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        vec4 grass = texture2D(herbs,st);
+        float alpha = smoothstep(.20,.82,grass.a) * vFade;
+        if (alpha < .13) discard;
+        float petal = step(.5,st.y)*smoothstep(.56,.82,max(grass.r,grass.b));
+        vec3 blade = vColor * (.41 + grass.rgb*vec3(1.49,1.44,2.55));
+        gl_FragColor = vec4(mix(blade,grass.rgb*.94,petal),alpha);
+      }`,
   })
-  return new THREE.Mesh(blades, material)
+  const plants = new THREE.Group()
+  for (const [upper, data] of [verge,buffer].entries()) {
+    const samples = new Int16Array(data)
+    if (!samples.length || samples.length % 4) throw new Error('Invalid Alpine meadow data.')
+    const blades = clumpGeometry(samples)
+    const patch = new THREE.Mesh(blades,material)
+    if (upper) patch.position.set(772,2229.5,-447)
+    else patch.position.set(-705,1282.5,325)
+    const bounds = new THREE.Box3()
+    const local = new THREE.Vector3()
+    for (let i = 0; i < samples.length; i += 4) bounds.expandByPoint(local.fromArray(samples,i))
+    blades.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
+    blades.boundingSphere.center.multiplyScalar(.01)
+    blades.boundingSphere.radius = blades.boundingSphere.radius*.01 + 1
+    plants.add(patch)
+  }
+  return plants
 }
 
 export function parkGrass(buffer: ArrayBuffer, time: THREE.IUniform<number>, stops: THREE.Texture, lighting: StreetLighting) {

@@ -90,6 +90,7 @@ const WALL_VERT = /* glsl */ `
 
 const WALL_FRAG = /* glsl */ `
   ${SHARED_GLSL}
+  uniform sampler2D scans;
   varying vec3 vWorld, vNorm; varying vec4 vFace, vGrid, vMeta;
 
   vec3 masonryPal(float arch, float v) {
@@ -176,6 +177,16 @@ const WALL_FRAG = /* glsl */ `
     }
 
     float ao = canyonAO * corniceAO, glassMask = 0.0; vec3 glassCol = vec3(0.0);
+    // Grime follows the reveals and runs down from the coping. Filter the
+    // fine aggregate before a brick is smaller than the passenger's pixel.
+    if (!isGlass && winFade > 0.) {
+      vec2 face = vec2(u, yFromRoof) + vec2(h1,h2)*18.9;
+      float grain = textureLod(scans,face/5.21,log2(1.+196.*max(fwU,fwY))).b-.5;
+      float drip = textureLod(scans,face/vec2(9.,48.),log2(1.+114.*fwU)).r-.5;
+      float edge = 1.-smoothstep(.0,1.6,min(u,edgeLen-u));
+      float age = smoothstep(.52,4.,yFromRoof)*(1.-smoothstep(5.,19.,yFromRoof));
+      wallCol *= 1. + winFade*(.52*grain+.22*drip-.114*edge-.41*age*max(0.,drip+.05));
+    }
     bool inMain = yRel >= groundH && yRel < visH - parapetH && nBays >= 0.5 && u >= margin && u <= edgeLen - margin;
     bool inGround = yRel >= 0.55 && yRel < groundH && groundH >= 2.6 && nBays >= 0.5 && u >= margin && u <= edgeLen - margin && !isParty;
     float mechY = groundH + floor(nFloors * (0.48 + 0.18 * h2)) * floorH, mechBand = 0.0;
@@ -248,7 +259,10 @@ const WALL_FRAG = /* glsl */ `
           float bf = fract(rWin * 11.7);
           if (!inGround && bf < 0.44 && winFade > 0.03) { float bh = 1.0 - (0.22 + bf * 1.15); room = mix(room, mix(vec3(0.56, 0.55, 0.52), vec3(0.79, 0.74, 0.65), ndlRaw) * (0.50 + 0.42 * ndlRaw + 0.35 * isLit), smoothstep(bh - max(0.04, fwFloor), bh + max(0.04, fwFloor), gy) * winFade * 0.76); }
           else if (isGlass) room *= 0.82 + 0.36 * tenantBand;
-          pane = mix(room * reveal, env * reveal, fres);
+          // Sunlit glass should still show the neighbouring street rather
+          // than reading as the bank of lit rooms we see at blue hour.
+          room *= 1.-isLit*(inGround ? .23 : .43);
+          pane = mix(room,env,min(.94,fres+.12*winFade))*reveal;
         }
 
         float mulM = 0.0;
@@ -286,6 +300,7 @@ const TOPS_VERT = /* glsl */ `
 
 const TOPS_FRAG = /* glsl */ `
   ${SHARED_GLSL}
+  uniform sampler2D scans;
   varying vec3 vWorld, vNorm; varying vec4 vTUV, vTMeta;
   void main() {
     vec3 N = normalize(vNorm), V = normalize(cameraPosition - vWorld);
@@ -305,6 +320,8 @@ const TOPS_FRAG = /* glsl */ `
       else if (tint < 4.5) col = mix(vec3(0.47, 0.33, 0.27), vec3(0.56, 0.41, 0.33), macro) * (1.0 - 0.10 * max(filteredPulse(uv.x * 1.4, 0.08, fwU * 1.4), filteredPulse(uv.y * 1.4, 0.08, fwV * 1.4)) * micro);
       else { vec2 ed = wh * 0.5 - abs(uv); col = mix(mix(vec3(0.32, 0.37, 0.25), vec3(0.41, 0.44, 0.29), macro), vec3(0.58, 0.56, 0.52), 1.0 - smoothstep(1.2, 2.0, min(ed.x, ed.y))); specS = 0.04; specP = 14.0; }
       vec2 ed = wh * 0.5 - abs(uv); float dE = min(ed.x, ed.y), eW = max(0.50, fwM * 1.4);
+      float grit = textureLod(scans,vWorld.xz/11.3,log2(1.+91.*fwM)).r-.5;
+      col *= 1.+.61*grit*(1.-smoothstep(.14,.84,fwM));
       col = mix(col, vec3(0.65, 0.63, 0.59), (1.0 - smoothstep(0.24, eW, dE)) * 0.70);
       ao = 0.96 * mix(1.0, 0.76, (1.0 - smoothstep(eW, max(1.45, eW * 2.0), dE)) * smoothstep(0.24, eW, dE));
     } else if (kind < 1.5) {
@@ -458,7 +475,7 @@ function classify(year: number, visH: number, area: number, lenShort: number, cz
 }
 
 export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture, time: THREE.IUniform<number>,
-  blueHour: THREE.IUniform<boolean>): THREE.Object3D {
+  blueHour: THREE.IUniform<boolean>, scans: THREE.Texture): THREE.Object3D {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0 || (buffer.byteLength & 1) !== 0) {
     throw new Error('Invalid NYC skyline buffer: empty or odd byte length.')
   }
@@ -651,7 +668,7 @@ export function skyline(buffer: ArrayBuffer, shadowHeights: THREE.Texture, time:
   if (bCount === 0 || !wIdx.length) throw new Error('NYC skyline buffer contained no valid buildings.')
 
   const group = new THREE.Group(); group.name = 'skyline'
-  const uniforms = { shadowHeights: { value: shadowHeights }, time, blueHour }
+  const uniforms = { shadowHeights: { value: shadowHeights }, time, blueHour, scans: { value: scans } }
   const wGeo = new THREE.BufferGeometry()
   wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3)); wGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wNrm, 3))
   wGeo.setAttribute('aFace', new THREE.Float32BufferAttribute(wFace, 4)); wGeo.setAttribute('aGrid', new THREE.Float32BufferAttribute(wGrid, 4))

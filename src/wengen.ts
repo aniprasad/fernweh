@@ -1,13 +1,11 @@
 import * as THREE from 'three'
-import { Architecture, type Surfaces, sign } from './architecture'
+import { addBicycle, Architecture, bayEntrance, frame, type Surfaces, sign } from './architecture'
+import { LeafBatch, leafMaterial } from './leaves'
 
-type Finish = THREE.Material | number
 type Vec3 = [number, number, number]
 
 const C = {
   shutter: 0x2c4a38,
-  grass: 0x557042,
-  grassDeep: 0x475f37,
   bark: 0x3b2c20,
   yellow: 0xdfaf1d,
   stoneDark: 0x585753,
@@ -15,17 +13,7 @@ const C = {
   greenOk: 0x2ab359,
   whiteTrim: 0xeae5da,
   wetStone: 0x474947,
-  skiNavy: 0x253b54,
-  skiCrimson: 0x9f2320,
-  skiOchre: 0xc89a2c,
-  skiSilver: 0xd9dde0,
-  skiSlate: 0x2c333a,
 } as const
-
-function frame(cx: number, cy: number, cz: number, yaw = 0) {
-  const cos = Math.cos(yaw), sin = Math.sin(yaw)
-  return (lx: number, ly: number, lz: number): Vec3 => [cx + lx * cos + lz * sin, cy + ly, cz - lx * sin + lz * cos]
-}
 
 function drawCross(ctx: CanvasRenderingContext2D, x: number, y: number, sz: number) {
   ctx.fillStyle = '#c81c24'; ctx.fillRect(x, y, sz, sz)
@@ -187,48 +175,32 @@ function makeSigns() {
       text(ctx, label, x, 44, '700 23px', '#1a1c1e', al); text(ctx, time, x, 74, '600 20px', '#1a1c1e', al)
     }, { roughness: 0.42, metalness: 0.14, emissive: 0.12 })
 
-  // Lit painterly alpha-cutout geranium and alpine trailing greenery for planters and chalet troughs
-  const foliage = sign(384, 192, ctx => {
-    ctx.clearRect(0, 0, 384, 192)
-    let seed = 7919
-    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 0xffffffff)
-    const greens = ['#1c331e', '#264427', '#335531', '#42663a', '#2c4b2a']
-    for (let i = 0; i < 84; i++) {
-      const lx = 18 + rnd() * 348, ly = 86 + rnd() * 102, rx = 13 + rnd() * 19, ry = 9 + rnd() * 14
-      ctx.save(); ctx.translate(lx, ly); ctx.rotate((rnd() - 0.5) * 1.6)
-      ctx.fillStyle = greens[i % greens.length]; ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fill()
-      ctx.strokeStyle = 'rgba(16,30,17,0.48)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(-rx * 0.68, 0); ctx.lineTo(rx * 0.68, 0); ctx.stroke()
-      ctx.restore()
-    }
-    const reds = ['#841820', '#a42029', '#be3137', '#d14c52', '#dd7478']
-    for (let b = 0; b < 13; b++) {
-      const bx = 28 + b * 27.5 + (rnd() - 0.5) * 14, by = 48 + rnd() * 76
-      ctx.strokeStyle = '#294426'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(bx, by + 4); ctx.lineTo(bx + (rnd() - 0.5) * 14, 188); ctx.stroke()
-      for (let p = 0; p < 8; p++) {
-        const a = (p / 8) * Math.PI * 2 + rnd() * 0.5, d = 4.5 + rnd() * 9.5
-        ctx.fillStyle = reds[(b + p) % reds.length]
-        ctx.beginPath(); ctx.arc(bx + Math.cos(a) * d, by + Math.sin(a) * d, 5.2 + rnd() * 3.4, 0, Math.PI * 2); ctx.fill()
-      }
-      ctx.fillStyle = '#5e1016'; ctx.beginPath(); ctx.arc(bx, by, 2.8, 0, Math.PI * 2); ctx.fill()
-    }
-  }, { roughness: 0.86, metalness: 0.0, emissive: 0.0, castShadow: true })
-
   return {
-    entryFascia, dockWall, transom, routeBoard, ticketHeader, clock, gateHeader, gateReader, foliage, exit,
+    entryFascia, dockWall, transom, routeBoard, ticketHeader, clock, gateHeader, gateReader, exit,
     trailUpL: wanderweg('Männlichen', '2 h 30', false), trailUpR: wanderweg('Männlichen', '2 h 30', true),
     trailDownR: wanderweg('Lauterbrunnen', '1 h 10', true), trailDownL: wanderweg('Lauterbrunnen', '1 h 10', false),
   }
 }
 
-function addFoliage(kit: Architecture, mat: THREE.Material, x: number, baseY: number, z: number, len: number, depth: number, h: number, yaw = 0) {
-  const pt = frame(x, baseY + h * 0.42, z, yaw)
-  const addCard = (pos: Vec3, w: number, ch: number, a: number) => {
-    kit.panel(mat, ...pos, w, ch, a); kit.panel(mat, ...pos, w, ch, a + Math.PI)
+function fillBox(plants: LeafBatch, x: number, y: number, z: number, w: number, d: number, yaw = 0) {
+  const pt = frame(x,y,z,yaw)
+  const columns = Math.max(1, Math.round(w/.24)), rows = Math.max(1, Math.round(d/.28))
+  for (let j=0; j<rows; j++) for (let i=0; i<columns; i++) {
+    const seed = x*9.21+z*37.14+i*1.83+j*2.18
+    const root = pt(w*((i+.5)/columns-.5)+.03*Math.sin(seed),0,d*((j+.5)/rows-.5)+.04*Math.cos(seed))
+    const growth = .89+.14*Math.sin(7.6*seed)
+    for (let n=0; n<14; n++) {
+      const a = seed+n*2.4
+      const reach = growth*(.09+.008*n)
+      const rise = growth*(.26-.018*n+.04*Math.sin(9*a))
+      plants.blade(n%4,root,a,reach,rise,.069,.081*growth,n<5 ? 0xddeecc : 0xb7c49d,2)
+    }
+    for (let n=0; n<4; n++) {
+      const a = seed*4.83+n*1.61
+      const height = growth*(.356+.067*Math.cos(2.36*a))
+      plants.blade(4+n,root,a,.124+.084*Math.sin(9*a),height,.025,.092*growth,0xffe8da,2)
+    }
   }
-  addCard(pt(0, 0, -depth * 0.16), len * 0.95, h, yaw + 0.04)
-  addCard(pt(0, 0.03, depth * 0.16), len * 0.95, h * 0.95, yaw - 0.04)
-  const cw = Math.min(0.54, depth * 0.98)
-  for (let i = -1; i <= 1; i++) addCard(pt(i * len * 0.30, 0.01, 0), cw, h * 0.95, yaw + Math.PI / 2 + i * 0.22)
 }
 
 function addBench(kit: Architecture, s: Surfaces, x: number, y: number, z: number, len: number, yaw = 0) {
@@ -249,14 +221,14 @@ function addBench(kit: Architecture, s: Surfaces, x: number, y: number, z: numbe
   for (const [sy, sz] of [[0.68, -0.215], [0.83, -0.238]]) kit.box(s.timber, ...pt(0, sy, sz), len, 0.105, 0.042, -0.15, yaw)
 }
 
-function addPlanter(kit: Architecture, s: Surfaces, foliage: THREE.Material, x: number, y: number, z: number, w: number, d: number, h = 0.54) {
+function addPlanter(kit: Architecture, s: Surfaces, foliage: LeafBatch, x: number, y: number, z: number, w: number, d: number, h = 0.54) {
   kit.contactPad(x, y + 0.005, z, w + 0.34, d + 0.34)
   kit.box(s.stone, x, y + h * 0.5, z, w, h, d)
   // Recessed shadow reveal directly under coping overhang
   kit.box(s.steel, x, y + h - 0.01, z, w + 0.02, 0.024, d + 0.02)
   kit.box(s.concrete, x, y + h + 0.032, z, w + 0.10, 0.064, d + 0.10)
-  kit.box(C.bark, x, y + h - 0.005, z, w - 0.14, 0.08, d - 0.14)
-  addFoliage(kit, foliage, x, y + h, z, w - 0.14, d - 0.06, 0.56, 0)
+  kit.box(C.bark, x, y + h + 0.03, z, w - 0.14, 0.08, d - 0.14)
+  fillBox(foliage, x, y + h + .05, z, w - .14, d - .14)
 }
 
 function addLantern(kit: Architecture, s: Surfaces, x: number, y: number, z: number, h = 3.55) {
@@ -278,7 +250,7 @@ function addLantern(kit: Architecture, s: Surfaces, x: number, y: number, z: num
 }
 
 function addChalet(
-  kit: Architecture, s: Surfaces, foliage: THREE.Material, cx: number, baseY: number, cz: number,
+  kit: Architecture, s: Surfaces, foliage: LeafBatch, cx: number, baseY: number, cz: number,
   w: number, d: number, floors: number, yaw = 0, balcony = true,
 ) {
   const pt = frame(cx, baseY, cz, yaw)
@@ -352,13 +324,30 @@ function addChalet(
   for (let i = 0; i < bays; i++) {
     const lx = -w * 0.34 + (i / (bays - 1)) * w * 0.68
     if (i === 1 && bays >= 3) {
-      kit.box(s.timberDark, ...pt(lx, 1.15, -d * 0.5 - 0.03), 1.32, 2.3, 0.12, 0, yaw)
-      kit.box(s.stone, ...pt(lx, 0.08, -d * 0.5 - 0.32), 1.65, 0.16, 0.58, 0, yaw)
+      const door = frame(...pt(lx,0,-d*.5),yaw)
+      kit.box(s.timberDark,...door(0,1.15,-.06),1.38,2.3,.15,0,yaw)
+      kit.box(s.timber,...door(0,1.12,-.146),1.12,2.14,.046,0,yaw)
+      kit.box(s.stone,...door(0,.08,-.32),1.65,.16,.58,0,yaw)
+      kit.panel(s.chaletWindow,...door(0,1.55,-.174),.92,.93,yaw+Math.PI)
+      kit.panel(s.glass,...door(0,1.55,-.182),.92,.93,yaw+Math.PI)
+      for (const x of [-.468,0,.468]) kit.box(s.timberDark,...door(x,1.55,-.19),.043,.97,.031,0,yaw)
+      for (const y of [1.08,1.55,2.02]) kit.box(s.timberDark,...door(0,y,-.19),.98,.04,.033,0,yaw)
+      for (const x of [-.25,.25]) kit.box(s.timberDark,...door(x,.58,-.18),.412,.68,.037,0,yaw)
+      kit.rod(s.bronze,door(-.48,.87,-.202),door(-.48,1.17,-.202),.028,10)
+      kit.box(s.bronze,...door(-.414,1.014,-.25),.17,.024,.044,0,yaw)
+      kit.box(s.steel,...door(0,.184,-.172),1.13,.062,.06,0,yaw)
+      kit.contactStrip(...door(0,.17,-.23),.19,1.27,yaw-Math.PI/2)
     } else addWin(lx, 1.52, -d * 0.5 - 0.02, Math.PI, 1.25, 1.35)
-    for (let f = 0; f < floors; f++) addWin(lx, groundH + f * 2.65 + 1.38, -d * 0.5 - 0.10, Math.PI, 1.12, 1.32)
+    addWin(lx, 1.52, d * .5 + .02, 0, 1.15, 1.35)
+    for (let f = 0; f < floors; f++) {
+      const ly = groundH + f * 2.65 + 1.38
+      addWin(lx, ly, -d * .5 - .10, Math.PI, 1.12, 1.32)
+      addWin(lx, ly, d * .5 + .10, 0, 1.12, 1.32)
+    }
   }
   for (let f = 0; f < floors; f++) for (const oz of [-0.18, 0.18]) {
     addWin(-w * 0.5 - 0.10, groundH + f * 2.65 + 1.38, oz * d, -Math.PI / 2, 1.05, 1.26)
+    addWin(w * 0.5 + 0.10, groundH + f * 2.65 + 1.38, oz * d, Math.PI / 2, 1.05, 1.26)
   }
 
   if (balcony) {
@@ -374,9 +363,109 @@ function addChalet(
     }
     for (let fx = -w * 0.35; fx <= w * 0.35 + 0.01; fx += 2.2) {
       kit.box(s.timberDark, ...pt(fx, by + 0.92, bz - 0.76), 1.36, 0.20, 0.22, 0, yaw)
-      addFoliage(kit, foliage, ...pt(fx, by + 1.00, bz - 0.76), 1.34, 0.26, 0.48, yaw)
+      fillBox(foliage, ...pt(fx, by + 1.00, bz - 0.76), 1.34, 0.22, yaw)
+    }
+    for (const side of [-1,1]) {
+      const x = side*(w*.5-.18)
+      kit.rod(s.metal,pt(x,0,-d*.5-.23),pt(x,eaveY-1.34,-d*.5-.23),.063)
+      kit.rod(s.metal,pt(x,eaveY-1.34,-d*.5-.23),pt(x,eaveY-.62,-halfZ-.07),.063)
+      for (const y of [.51,2.41,4.9]) kit.box(s.steel,...pt(x,y,-d*.5-.16),.151,.056,.29,0,yaw)
     }
   }
+}
+
+// The two clay courts and putting lanes are visible beneath the departing
+// car. Their footprints follow the village orthoimage, in survey metres.
+export function villageGreen() {
+  const kit = new Architecture()
+  const fence = 0x364339, tape = 0xd1c9b5
+  const clay = sign(672,744,ctx => {
+    ctx.fillStyle = '#ad6644'
+    ctx.fillRect(0,0,672,744)
+    let seed = 1920
+    const random = () => (seed = Math.imul(seed,1664525)+1013904223 >>> 0)/4294967296
+    for (let i=0; i<8800; i++) {
+      ctx.fillStyle = random()<.5 ? 'rgba(255,226,186,.072)' : 'rgba(66,32,17,.062)'
+      ctx.fillRect(random()*672,random()*744,4+random()*42,1+random()*4)
+    }
+    ctx.scale(20,20)
+    for (const x of [8.4,25.2]) {
+      ctx.save()
+      ctx.translate(x,18.6)
+      for (const z of [-12.1,12.1]) {
+        const dust = ctx.createRadialGradient(0,z,.1,0,z,5.2)
+        dust.addColorStop(0,'rgba(105,54,32,.41)')
+        dust.addColorStop(1,'rgba(105,54,32,0)')
+        ctx.fillStyle = dust
+        ctx.fillRect(-5.3,z-5.3,10.6,10.6)
+      }
+      ctx.lineWidth=.102
+      ctx.strokeStyle='#edddc8'
+      ctx.strokeRect(-5.485,-11.885,10.97,23.77)
+      ctx.strokeRect(-4.115,-11.885,8.23,23.77)
+      ctx.strokeRect(-4.115,-6.4,8.23,12.8)
+      ctx.fillStyle='#edddc8'
+      ctx.fillRect(-.05,-6.4,.10,12.8)
+      ctx.fillStyle='rgba(41,27,25,.29)'
+      ctx.fillRect(-6.7,-.91,12.84,.89)
+      ctx.restore()
+    }
+  },{roughness:.98,metalness:0,emissive:0})
+  const net = new THREE.MeshBasicMaterial({
+    color:0x242c26, transparent:true, opacity:.46, depthWrite:false, side:THREE.DoubleSide,
+  })
+  const yaw = .616, court = frame(-678.85,1275.91,387.28,yaw)
+  kit.box(clay,...court(0,-.23,0),33.6,.46,37.2,0,yaw)
+  for (const side of [-1,1]) {
+    const x = side*8.4
+    kit.panel(net,...court(x,.48,0),12.8,.91,yaw)
+    for (const end of [-1,1]) {
+      const pole = x+6.4*end
+      kit.rod(fence,court(pole,0,0),court(pole,1.13,0),.06)
+      kit.beam(tape,court(x,.92,0),court(pole,1.07,0),.055,.086)
+    }
+    for (let i=-7;i<=7;i++) {
+      kit.rod(fence,court(16.7*side,-.38,i*2.64),court(16.7*side,2.61,i*2.64),.047,6)
+      kit.rod(fence,court(i*2.38,-.38,18.5*side),court(i*2.38,2.61,18.5*side),.047,6)
+    }
+    kit.beam(fence,court(16.7*side,2.58,-18.5),court(16.7*side,2.58,18.5),.063)
+    kit.beam(fence,court(-16.7,2.58,18.5*side),court(16.7,2.58,18.5*side),.063)
+    kit.panel(net,...court(0,1.34,18.5*side),33.5,2.49,yaw)
+    kit.panel(net,...court(16.7*side,1.34,0),37,2.49,yaw+Math.PI/2)
+  }
+
+  const lanes = [
+    [-721,264,-716,258,1281.84],[-728,270,-724,272,1282.2],[-729,274,-728,282,1282.28],
+    [-730,288,-721,286,1282.56],[-727,293,-718,290,1282.52],[-726,298,-718,299,1282.22],
+    [-723,304,-719,302,1281.92],[-718,274,-717,282,1282.62],[-711,274,-710,281,1282.52],
+    [-708,276,-706,286,1282.42],[-712,288,-709,296,1282.25],[-707,288,-705,296,1282.32],
+  ]
+  for (const [i,[x,z,ex,ez,y]] of lanes.entries()) {
+    const length = Math.hypot(ex-x,ez-z), angle = Math.atan2(ex-x,ez-z)
+    const pt = frame(x,y,z,angle)
+    kit.box(0x918b76,...pt(0,-.17,length/2),1.32,.39,length,0,angle)
+    kit.box(0x486e59,...pt(0,.026,length/2),1.12,.044,length,0,angle)
+    kit.rod(0x918b76,pt(0,-.36,length),pt(0,.04,length),1.06,12)
+    kit.rod(0x486e59,pt(0,.04,length),pt(0,.063,length),.93,12)
+    kit.rod(0x373c33,pt(0,.063,length),pt(0,.074,length),.102)
+    kit.box(i%2 ? 0x853a2c : 0xd0c6ab,...pt(.15,.174,length*.45),.57,.25,.34,0,.49+angle)
+    kit.rod(fence,pt(-.74,-.36,.06),pt(-.74,.72,.06),.039,6)
+    kit.box(0xa33024,...pt(-.74,.72,.06),.27,.25,.054,0,angle)
+  }
+  const verge = [
+    [-684.6,1279.69,277.3],[-683,1279.35,280],[-681.9,1279.17,282.5],[-680.4,1278.89,286.6],
+    [-677.9,1278.7,291],[-675.8,1278.6,295],[-673.9,1278.52,298.3],[-671.2,1278.3,303],
+    [-668.5,1278.3,307],[-666.8,1278.3,309],
+  ]
+  for (const [i,[x,y,z]] of verge.entries()) {
+    kit.rod(0x72563a,[x,y-.22,z],[x,y+1.09,z],.066,6)
+    if (!i) continue
+    const [u,v,w] = verge[i-1]
+    for (const h of [.45,.96]) kit.beam(0x826647,[x,y+h,z],[u,v+h,w],.068,.107)
+  }
+  const fields = kit.finish()
+  fields.name = 'Wengen sports ground'
+  return fields
 }
 
 function addBullwheel(kit: Architecture, s: Surfaces, cx: number, cy: number, cz: number, r: number) {
@@ -392,11 +481,13 @@ function addBullwheel(kit: Architecture, s: Surfaces, cx: number, cy: number, cz
   kit.box(s.steel, cx, cy - 1.95, cz, 1.85, 0.75, 1.85)
 }
 
-export function createWengen(s: Surfaces) {
+export function createWengen(s: Surfaces, boxes: THREE.Texture) {
   const kit = new Architecture()
   const signs = makeSigns()
+  const breeze = { value:0 }
+  const foliage = new LeafBatch(leafMaterial(boxes,breeze))
 
-  // Village approach, plaza paving and sloped embankments
+  // The graded terrain runs up to the plinths below the plaza.
   kit.box(s.paving, -22.8, -0.15, 0.1, 25.6, 0.3, 10.7)
   kit.box(s.concrete, -22.8, -3.15, 0.1, 25.6, 5.7, 10.7)
   kit.box(s.paving, -37.2, -0.48, 0.1, 3.6, 0.3, 10.7, 0, 0, 0.20)
@@ -413,25 +504,11 @@ export function createWengen(s: Surfaces) {
   kit.box(s.concrete, -13.85, -3.15, 8.2, 7.6, 5.7, 6.2)
 
   kit.box(s.stone, -24.5, -1.65, -5.55, 28.4, 3.3, 0.85)
-  kit.box(C.grass, -24.5, -2.45, -8.8, 29.0, 0.8, 6.9, -0.24)
-  kit.box(C.grassDeep, -24.5, -4.15, -15.4, 29.4, 0.9, 9.0, -0.24)
-  kit.box(C.stoneDark, -24.5, -4.8, -12.4, 29.4, 2.5, 14.8)
-  kit.box(C.grass, 3.6, -2.95, -14.8, 28.4, 0.9, 10.8, -0.26)
-  kit.box(C.stoneDark, 3.6, -4.9, -14.8, 28.4, 2.4, 10.8)
-
-  kit.box(C.grass, -28.0, -0.95, 11.2, 21.4, 1.3, 11.6, 0.14)
-  kit.box(C.stoneDark, -28.0, -3.8, 11.2, 21.4, 4.5, 11.6)
-  kit.box(C.grass, -13.8, -1.45, 13.8, 8.0, 1.2, 6.4, 0.22)
-  kit.box(C.stoneDark, -13.8, -4.1, 13.8, 8.0, 4.0, 6.4)
-  kit.box(C.grass, 3.6, -2.65, 12.1, 28.4, 0.8, 10.2, 0.18)
-  kit.box(C.stoneDark, 3.6, -4.8, 12.1, 28.4, 2.5, 10.2)
-  kit.box(C.grass, 16.5, -2.35, -1.2, 3.4, 0.8, 36.4, 0, 0, -0.42)
-  kit.box(C.stoneDark, 16.5, -4.6, -1.2, 3.4, 3.0, 36.4)
 
   // Village chalets and street furniture
-  addChalet(kit, s, signs.foliage, -22.6, 0, 10.0, 10.6, 7.2, 2, 0, true)
-  addChalet(kit, s, signs.foliage, -33.4, 0, 9.9, 8.6, 6.8, 2, 0.06, true)
-  addChalet(kit, s, signs.foliage, -24.2, -5.8, -15.4, 9.6, 6.8, 1, -0.07, false)
+  addChalet(kit, s, foliage, -22.6, 0, 10.0, 10.6, 7.2, 2, 0, true)
+  addChalet(kit, s, foliage, -33.4, 0, 9.9, 8.6, 6.8, 2, 0.06, true)
+  addChalet(kit, s, foliage, -24.2, -5.8, -15.4, 9.6, 6.8, 1, -0.07, false)
 
   // North parapet wall (-Z): dressed granite masonry, coping overhang reveal, bolted balusters (chough at y=1.08)
   kit.box(s.stone, -23.6, 0.29, -5.58, 26.8, 0.58, 0.42)
@@ -445,34 +522,23 @@ export function createWengen(s: Surfaces) {
     kit.box(s.steel, px, 0.996, -5.58, 0.06, 0.014, 0.07)
   }
   kit.contactStrip(-23.6, 0.005, -5.12, 0.50, 26.6, -Math.PI / 2)
-  for (const px of [-25.6, -19.6, -13.6]) addPlanter(kit, s, signs.foliage, px, 0, -5.32, 2.2, 0.54)
+  for (const px of [-25.6, -19.6, -13.6]) addPlanter(kit, s, foliage, px, 0, -5.32, 2.2, 0.54)
   for (const bx of [-22.6, -16.6]) addBench(kit, s, bx, 0, -5.22, 2.1, 0)
 
-  // South parapet wall (+Z) & alpine ski rack
+  // South parapet and summer bike parking.
   kit.box(s.stone, -27.2, 0.22, 5.45, 19.6, 0.44, 0.36)
   kit.box(s.steel, -27.2, 0.43, 5.45, 19.6, 0.02, 0.38)
   kit.box(s.concrete, -27.2, 0.46, 5.45, 19.6, 0.06, 0.44)
   kit.contactStrip(-27.2, 0.005, 5.05, 0.46, 19.4, Math.PI / 2)
-  addPlanter(kit, s, signs.foliage, -24.8, 0, 5.38, 2.6, 0.56, 0.52)
-  addPlanter(kit, s, signs.foliage, -30.5, 0, 5.38, 2.2, 0.56, 0.52)
-  // Mortised timber ski rack with steel post shoes, rubber bumper bar & realistic alpine skis
-  kit.contactPad(-19.5, 0.005, 5.52, 2.55, 0.65)
-  kit.box(s.timberDark, -19.5, 0.58, 5.58, 2.4, 0.085, 0.09)
-  kit.box(s.timberDark, -19.5, 1.12, 5.66, 2.4, 0.085, 0.09)
-  kit.box(C.darkMat, -19.5, 1.12, 5.61, 2.34, 0.04, 0.02)
-  for (const sx of [-20.55, -18.45]) {
-    kit.box(s.metal, sx, 0.03, 5.48, 0.14, 0.06, 0.16)
-    kit.beam(s.timberDark, [sx, 0.05, 5.48], [sx, 1.24, 5.72], 0.095, 0.095)
+  addPlanter(kit, s, foliage, -24.8, 0, 5.38, 2.6, 0.56, 0.52)
+  addPlanter(kit, s, foliage, -30.5, 0, 5.38, 2.2, 0.56, 0.52)
+  for (const x of [-21.8,-19.6]) {
+    kit.rod(s.metal,[x-.51,0,5.21],[x-.51,.87,5.21],.035)
+    kit.rod(s.metal,[x+.51,0,5.21],[x+.51,.87,5.21],.035)
+    kit.rod(s.metal,[x-.54,.87,5.21],[x+.54,.87,5.21],.035)
   }
-  ;([C.skiCrimson, C.skiSilver, C.skiNavy, C.skiSlate, C.skiOchre, C.skiCrimson] as Finish[]).forEach((col, i) => {
-    const sx = -20.25 + i * 0.29
-    for (const pair of [0, 0.095]) {
-      const px = sx + pair
-      kit.beam(col, [px, 0.03, 5.42], [px + 0.032, 1.66, 5.73], 0.070, 0.020)
-      kit.beam(C.darkMat, [px, 0.03, 5.432], [px + 0.032, 1.65, 5.742], 0.070, 0.008)
-      kit.box(s.steel, px + 0.016, 0.78, 5.54, 0.055, 0.19, 0.05, 0.18)
-    }
-  })
+  addBicycle(kit,-21.95,0,5.02,-.105,0x903324)
+  addBicycle(kit,-19.6,0,5.08,3.03,0x37626d)
 
   // Fountain (Dorfbrunnen at exact -15.9, 7.6), Wanderweg signpost and route kiosk
   kit.contactPad(-15.9, 0.005, 7.6, 2.95, 1.75)
@@ -550,7 +616,7 @@ export function createWengen(s: Surfaces) {
   }
   kit.box(s.timber, -27.7, .78, 0, 9.2, .086, .14, 0, Math.PI / 2)
   for (const z of [-2.4, 0, 2.4]) {
-    addPlanter(kit, s, signs.foliage, -28.35, 0, z, 1.1, 2.25, .65)
+    addPlanter(kit, s, foliage, -28.35, 0, z, 1.1, 2.25, .65)
   }
   for (const lx of [-31.0, -23.0, -15.2]) addLantern(kit, s, lx, 0.65, -5.58, 2.95)
   addLantern(kit, s, -28.0, 0.49, 5.45, 3.11); addLantern(kit, s, -17.4, 0, 5.45, 3.6)
@@ -742,6 +808,11 @@ export function createWengen(s: Surfaces) {
     }
   }
   for (const lz of [-1.2, 2.4, 5.6]) kit.box(s.light, 5.4, 8.62, lz, 0.22, 0.06, 2.2)
+  bayEntrance(kit,s,signs.dockWall,7.05,9.12)
+  for (const x of [-10.8,-2.48,2.54,8.23,13.38,15.15]) {
+    kit.box(s.metal,x,9.48,2.08,.084,.081,10.72)
+    for (let z=-3.04;z<7.4;z+=1.47) kit.box(s.steel,x,9.27,z,.074,.47,.082)
+  }
 
   kit.box(s.slate, 14.36, 9.12, 1.75, 2.64, 0.24, 10.15, 0, 0, 0.06)
   kit.box(s.timber, 14.36, 8.96, 1.75, 2.50, 0.10, 9.95, 0, 0, 0.06)
@@ -819,7 +890,7 @@ export function createWengen(s: Surfaces) {
   for (let cx = -4.2; cx <= 15.1; cx += 2.4) kit.rod(C.yellow, [cx, 4.94, -4.72], [cx, 5.96, -4.72], 0.024, 6)
 
   const group = kit.finish()
-  group.add(water)
+  group.add(water,foliage.finish())
   const hands = [0, 1, 2].map(i => {
     const hand = new Architecture()
     const length = [.19, .28, .23][i]
@@ -833,6 +904,7 @@ export function createWengen(s: Surfaces) {
   return {
     group,
     update(stationSeconds: number, time: number) {
+      breeze.value = time
       for (let i = 0; i < ripples.length; i++) {
         const radius = ripples[i]
         surface.setY(i, .012 * Math.sin(radius * 39 - time * 8) / (1 + radius * 6))

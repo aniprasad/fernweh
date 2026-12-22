@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { Architecture, loadSurfaces, sign, type Surfaces } from './architecture'
+import { Architecture, decking, loadSurfaces, sign, type Surfaces } from './architecture'
 import { createPassengerCar } from './cabin'
 import { routes, type Journey } from './journey'
 import { createLift, parkAtUrca, rioLower, rioUpper } from './lift'
@@ -7,7 +7,7 @@ import { createPraia } from './praia'
 import { stationClock, stationLights } from './rioFixtures'
 import { Garden, gardenMaterials } from './rioGarden'
 import type { RioLight } from './rioLight'
-import { loadRioVisitors, type Visitor } from './rioVisitors'
+import { loadRioVisitors, stroll, type Visitor } from './rioVisitors'
 import { summitRise, urcaDeck } from './rioWalk'
 
 type Site = [x: number, y: number, z: number]
@@ -790,41 +790,6 @@ function shades(k: Architecture, s: Surfaces, breeze: THREE.IUniform<number>) {
   return sail
 }
 
-// The actual deck is more than 150 m long. Stagger each board's end joints,
-// fasteners and weathering in metres rather than tiling one huge grey floor.
-function decking(s: Surfaces) {
-  const floor = s.planks.clone()
-  floor.color.setHex(0xffe5c5)
-  floor.bumpScale = .012
-  floor.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying vec2 deck;\n'+shader.vertexShader.replace('#include <uv_vertex>',`
-      #include <uv_vertex>
-      deck = position.xz;
-      vBumpMapUv = vec2(deck.y*.47,deck.x/1.449);
-      vRoughnessMapUv = vBumpMapUv;
-    `)
-    shader.fragmentShader = 'varying vec2 deck;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
-      float row = floor(deck.x/.161);
-      vec2 plank = vec2(deck.x/.161, deck.y/3.34+fract(row*.38197));
-      vec2 corner = fract(plank);
-      float id = fract(sin(row*37.31+floor(plank.y)*73.19)*3245.34);
-      vec2 st = vec2(deck.y*.47,plank.x/9.);
-      vec2 dx = dFdx(st), dy = dFdy(st);
-      vec2 strip = vec2(st.x+id,(floor(id*9.)+.21+.58*corner.x)/9.);
-      vec3 grain = textureGrad(map,strip,dx,dy).rgb;
-      vec2 edge = min(corner,1.-corner)*vec2(.161,3.34);
-      float pixel = max(.0004,length(fwidth(deck)));
-      float seam = 1.-smoothstep(0.,pixel+.002,min(edge.x,edge.y));
-      float pin = 1.-smoothstep(.002,.006+pixel,length(edge-vec2(.032,.044)));
-      float shade = 1.-(.89*seam+.84*pin)/(1.+pixel*95.);
-      float salt = smoothstep(2.,6.65,-deck.x);
-      grain = mix(grain,vec3(dot(grain,vec3(.36,.5,.14))),salt*.56);
-      diffuseColor.rgb *= grain*shade*(.84+.38*id+.19*salt);
-    `)
-  }
-  return floor
-}
-
 // A level stone inlay at the turn onto the lookout. North follows the
 // survey, not the direction of the promenade or the player's camera.
 function windRose() {
@@ -1080,7 +1045,7 @@ export async function createRioStations(light: RioLight, terrain: THREE.BufferGe
     ['navy','listen',6.58,0,24.94,2.05,4.42,.973],['clerk','phone',5.92,0,26.78,.91,6.3,.967],
     ['denim','table',6.376,0,44,1.571,18.23],['grey','table',7.872,0,44,-1.571,2.16,.963],
     ['stripes','picture',-6.01,0,40.56,-1.27,6.28],['orchid','listen',-6.04,0,41.76,-1.97,9.03,.973],
-    ['runner','walk',0,0,9,0,8.78,.974],['blue','walk',0,0,89,0,6.84,.956],
+    stroll('runner',9,8.78,.974),stroll('blue',89,6.84,.956),
     ['singlet','watch',-14.39,0,80.21,-1.95,1.35,.981],['umber','wait',-14.46,0,79.17,-1.26,5.56],
   ])
   const terrace = shell.finish()

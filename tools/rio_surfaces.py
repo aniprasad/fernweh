@@ -118,10 +118,10 @@ def cutouts(name, boxes):
     return [tile.crop(box) for box in boxes]
 
 
-def bleed(image):
+def bleed(image, threshold=16):
     # Retain colour outside the cut edge through WebP encoding and mipmapping.
     pixels = np.array(image)
-    empty = pixels[:, :, 3] < 16
+    empty = pixels[:, :, 3] < threshold
     nearest = ndimage.distance_transform_edt(empty, return_distances=False, return_indices=True)
     pixels[empty, :3] = pixels[nearest[0][empty], nearest[1][empty], :3]
     pixels[empty, 3] = 1

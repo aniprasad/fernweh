@@ -1,64 +1,107 @@
 import * as THREE from 'three'
-import { Architecture, loadSurfaces, type Surfaces } from './architecture'
+import { Architecture, decking, loadSurfaces, wornPaving, type Surfaces } from './architecture'
+import { sceneryFiles } from './assets'
 import { perchedChough } from './birds'
 import type { Journey } from './journey'
 import { placeStation } from './lift'
 import { createMaennlichen } from './maennlichen'
-import { createWengen } from './wengen'
-import { walkers } from './walkers'
+import { createWengen, villageGreen } from './wengen'
+import { loadVisitors } from './visitors'
+import { hikingPaths } from './walkers'
 
-function villageSpruces(atlas: THREE.Texture) {
+function villageSpruces(atlas: THREE.Texture, planting: ArrayBuffer) {
   const kit = new Architecture()
   const grove = new THREE.Group()
-  // Three intersecting crowns keep the silhouette when walking around a tree.
-  const foliage = new THREE.MeshLambertMaterial({
-    map: atlas, color: 0xdaf5c6, alphaTest: .42, side: THREE.DoubleSide,
+  const foliage = new THREE.MeshStandardMaterial({
+    map: atlas, vertexColors: true, roughness: .84, envMapIntensity: .62,
+    emissiveMap: atlas, emissive: 0x526648, emissiveIntensity: .55,
+    alphaTest: .34, alphaToCoverage: true, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
   })
-  const trees = [
-    [-35, -12, 11], [-34, -8, 6], [-13, -14, 13], [-11, -17, 8],
-    [6, -17, 10], [17, -14, 12], [17, 9, 12], [-12, 15, 11],
-    [5, 17, 10], [-35, 16, 14], [-16, 13, 7], [-37, -6, 9],
-  ]
-  const positions: number[] = []
-  const uv = []
-  const indices = []
-  for (const [i, [x, z, height]] of trees.entries()) {
-    const ground = x > 0 || z >= 15 ? -2.4 : -1
-    kit.rod(0x4c3928, [x, ground - 1, z], [x, ground + height * .85, z], height * .013)
-    for (let j = 0; j < 3; j++) {
-      const a = (i + j * Math.PI) / 3
-      const dx = Math.sin(a) * height * .255
-      const dz = Math.cos(a) * height * .255
-      const v = positions.length / 3
-      const u = ((i + j) % 4) / 4
-      for (const y of [ground, ground + height]) {
-        positions.push(x - dx, y, z - dz, x + dx, y, z + dz)
-      }
-      uv.push(u, 1, u + .25, 1, u, 0, u + .25, 0)
-      indices.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
+  const data = new Int16Array(planting)
+  if (!data.length || data.length%4) throw new Error('Invalid village planting.')
+  const trees = Array.from({length:data.length/4}, (_,i) =>
+    Array.from(data.subarray(i*4,i*4+4),cm=>cm*.01))
+  let seed = 1283
+  const random = () => (seed = Math.imul(seed,1664525) + 1013904223 >>> 0) / 4294967296
+  const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = []
+  const flex: number[] = [], starts = [0]
+  for (const [x, z, height, ground] of trees) {
+    for (let k = 0; k < 4; k++) {
+      kit.rod(k ? 0x493526 : 0x594433, [x, ground + (k ? height*k*.25 : -1), z],
+        [x, ground + height*(k+1)*.25, z], height*(.014-.0039*k))
     }
+    // A loose spiral of arching, drooping limbs with an upturned leader.
+    // Each spray folds along its midrib, rather than pivoting to face the viewer.
+    const layers = 14 + Math.round(height*.81)
+    const spread = height*(.215+random()*.043)
+    for (let layer = 0; layer < layers; layer++) {
+      const h = .16 + .81*layer/(layers-1)
+      const arms = 5 + Math.floor(random()*3)
+      const reach = spread * ((1-h)/.84)**.75 * (.9+.18*Math.sin(h*Math.PI))
+      for (let arm = 0; arm < arms; arm++) {
+        const a = layer*2.39996 + (arm+random()*.45)*Math.PI*2/arms
+        const c = Math.cos(a), s = Math.sin(a)
+        const length = reach*(.74+.41*random())
+        const width = length*(.34+.18*random())
+        const pitch = -.39+.49*h+.17*(random()-.5)
+        const twist = (random()-.5)*.68
+        const bow = .069+.094*random()
+        const start = ground + height*(h+.019*(random()-.5))
+        const tint = .83+.30*random(), col = Math.floor(random()*4)
+        const joint = flex.length+4
+        for (const t of [0,.48,.79,1]) {
+          const v = positions.length/3
+          const y = start + length*(pitch*t - bow*Math.sin(t*Math.PI))
+          for (const side of [-1,0,1]) {
+            const offset = width*(side+twist*t*t)
+            positions.push(x+length*t*c-s*offset, y-width*(.42*Math.abs(side)+side*twist), z+length*t*s+c*offset)
+            uv.push((col+.5+side*.493)*.25,(.992-.985*t)*.5)
+            const light = tint*(.31+.58*t+.32*h)
+            colors.push(light*.73,light,light*1.07)
+            flex.push(t*(.34+.66*h)*(.79+twist))
+          }
+          if (t) for (const j of [v,v+1]) indices.push(j-3,j-2,j, j-2,j+1,j)
+        }
+        // Older side shoots hang like a fringe below the main branch.
+        if (h > .86 || random() < .17) continue
+        const v = flex.length, curtain = length*(.18+.25*random())
+        for (const t of [0,1]) for (const side of [-1,1]) {
+          const offset = curtain*(side*.44+twist*t)
+          positions.push(positions[joint*3]+curtain*c*t*.64-s*offset,
+            positions[joint*3+1]-t*curtain,positions[joint*3+2]+curtain*s*t*.64+c*offset)
+          uv.push(((col+1)%4+.5+side*.493)*.25,(.992-.985*t)*.5)
+          const light = tint*(.36+.21*t+.23*h)
+          colors.push(.69*light,light,1.16*light)
+          flex.push(flex[joint]+t*.16)
+        }
+        indices.push(v,v+1,v+2, v+2,v+1,v+3)
+      }
+    }
+    starts.push(flex.length)
   }
   const geometry = new THREE.BufferGeometry()
   const vertices = new THREE.Float32BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage)
   geometry.setAttribute('position', vertices)
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const crowns = new THREE.Mesh(geometry, foliage)
-  crowns.castShadow = true
+  crowns.castShadow = crowns.receiveShadow = true
   grove.add(kit.finish(), crowns)
+  let lastTime = -1
   return {
     grove,
     update(time: number) {
-      // Only the six upper vertices per crown move. The same geometry
-      // casts the shadow, so the dappled light follows the branches.
+      if (lastTime === time) return
+      lastTime = time
+      // Keep the alpha-tested shadow and the moving branch tips coincident.
       trees.forEach(([x, z, height], i) => {
         const drift = height * (.009 * Math.sin(time * .67 + z * .1) + .004 * Math.sin(time * 1.57 + x))
-        for (let v = i * 12; v < (i + 1) * 12; v++) {
-          if (v % 4 >= 2) {
-            vertices.setX(v, positions[v * 3] + drift * .27)
-            vertices.setZ(v, positions[v * 3 + 2] - drift)
-          }
+        for (let v = starts[i]; v < starts[i+1]; v++) {
+          const d = drift*flex[v]
+          vertices.setX(v, positions[v*3] + d*.27)
+          vertices.setZ(v, positions[v*3+2] - d)
         }
       })
       vertices.needsUpdate = true
@@ -121,27 +164,72 @@ function gondolas(s: Surfaces) {
   }
 }
 
-export async function createStations(spruce: THREE.Texture) {
-  const surfaces = await loadSurfaces()
-  const lower = createWengen(surfaces)
+export async function createStations(spruce: THREE.Texture, passing: THREE.Group) {
+  const { photo, binary } = sceneryFiles('wengen')
+  const [surfaces, boxes, planting, { place }] = await Promise.all([
+    loadSurfaces(), photo('planters.webp',4), binary('spruces.bin'),
+    loadVisitors('wengen',{
+      parka:'f004', fleece:'f012', cardigan:'f017', vest:'m009', shell:'m022', runner:'m024',
+    }),
+  ])
+  wornPaving(surfaces)
+  const lower = createWengen(surfaces,boxes)
   const atlas = spruce.clone()
   atlas.colorSpace = THREE.SRGBColorSpace
-  const spruces = villageSpruces(atlas)
+  const spruces = villageSpruces(atlas,planting)
   const chough = perchedChough()
   lower.group.add(spruces.grove, chough.body)
-  const upper = createMaennlichen(surfaces)
+  const upper = createMaennlichen({ ...surfaces, planks:decking(surfaces,'x',0xe4d6bd) })
   const nearby = gondolas(surfaces)
-  const hikers = walkers()
   placeStation(lower.group, 'Wengen')
   placeStation(upper.group, 'Männlichen')
+  const rust = 0xaa4d2c, pine = 0x284d4f, marine = 0x34435c
+  const village = place([
+    ['fleece','bench',-16.18,.006,-5.18,0,4.91,1.016],
+    ['parka','watch',-11.14,0,-3.26,1.51,1.7,.969],
+    ['shell','listen',-11.18,0,2.87,1.72,9.1,1.019,rust],
+    ['cardigan','talk',-9.45,0,2.64,-1.48,5.13,.964],
+    ['runner','wait',-15.86,0,6.51,-.29,7.37,.961],
+    ['vest','watch',-4.87,0,3.32,1.92,12.06,.975,marine],
+  ])
+  const lookout = place([
+    ['cardigan','bench',-6.55,0,3.17,Math.PI,21.13],
+    ['parka','bench',-25.02,0,3.47,-Math.PI/2,9.32],
+    ['vest','picture',-34.26,0,4.43,-1.95,2.17,.99,rust],
+    ['fleece','listen',-35.69,0,3.53,-1.29,16.17,.957,pine],
+  ])
+  lower.group.add(village.group)
+  upper.group.add(lookout.group)
+  const { high, low } = hikingPaths()
+  const hikers = place([
+    {person:'runner',walk:high[0],pack:marine},
+    {person:'shell',walk:high[1],scale:.96,pack:rust},
+    {person:'vest',walk:low[0],pack:pine},
+    {person:'fleece',walk:low[1],scale:.948,pack:marine},
+  ])
+  const passengers = place([
+    ['runner','watch',-1.09,.01,-1.72,-1.86,3.7,.985,marine],
+    ['parka','listen',-1.12,.01,.74,-1.13,6.7,.957],
+    ['vest','picture',-1.01,.01,2.04,-1.80,12.4],
+    ['fleece','phone',.37,.01,-1.91,2.22,3.31,.96],
+    ['shell','talk',1.12,.01,-.49,.26,12.03,1.02],
+    ['cardigan','listen',1.04,.01,.64,-2.83,9.68],
+  ])
+  passing.add(passengers.group)
   const group = new THREE.Group()
-  group.add(lower.group, upper.group, nearby.line, hikers.group)
+  group.add(lower.group, upper.group, nearby.line, hikers.group, villageGreen())
   return {
     group,
-    update(trip: Journey, sway: boolean) {
+    update(trip: Journey, sway: boolean, eye: THREE.Vector3) {
+      group.visible = !trip.quick
+      passengers.group.visible = !trip.quick && passing.position.distanceToSquared(eye) < 100**2
+      if (trip.quick) return
       const fraction = trip.fraction
       const time = sway ? trip.clock : 0
-      hikers.update(time, fraction)
+      if (passengers.group.visible) passengers.update(time,eye)
+      hikers.update(time,eye)
+      village.update(time,eye)
+      lookout.update(time,eye)
       const nearWengen = fraction < .08
       chough.body.visible = nearWengen
       if (nearWengen) {

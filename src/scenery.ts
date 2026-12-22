@@ -2,10 +2,22 @@ import * as THREE from 'three'
 import { sceneryFiles } from './assets'
 import { soaringBirds } from './birds'
 import { forest } from './forest'
-import { meadow } from './meadow'
+import { meadow, trailMap } from './meadow'
 import { village } from './village'
 
 const { binary, photo } = sceneryFiles('wengen')
+
+// Project along the morning sun onto one drifting layer. Elevation matters:
+// a passing shadow reaches the treetops before the pasture underneath.
+const cloudLight = `
+  uniform sampler2D clouds;
+  float cloudSun(vec3 point) {
+    vec2 q = point.xz - (point.y - 1711.) * sunDirection.xz / sunDirection.y;
+    vec2 uv = (q + vec2(4.8,-1.03)*time) / 5270. + vec2(.13,.47);
+    float cover = .74*textureLod(clouds,uv,.45).r + .26*textureLod(clouds,uv.yx*2.096,.8).r;
+    return 1. - .40*smoothstep(.51,.734,cover);
+  }
+`
 
 // Use the same direction for the photographed sun, baked relief and moving cars.
 const daylight = `
@@ -28,13 +40,15 @@ const daylight = `
 // The lower air over the valley is denser than the air over the snow line.
 // All the landscape imagery and shading below are in display space.
 const atmosphere = `${daylight}
+  ${cloudLight}
   varying vec3 world;
   uniform sampler2D relief;
   vec3 terrainLight(vec3 point) {
     return texture2D(relief, point.xz / 40010. + .5).rgb;
   }
   float sunVisibility(vec3 point) {
-    return smoothstep(.1, .93, terrainLight(point).g);
+    float clearing = textureLod(relief, point.xz / 40010. + .5, 0.).g;
+    return smoothstep(.1, .93, clearing) * cloudSun(point);
   }
   vec3 aerial(vec3 rgb) {
     vec3 delta = world - cameraPosition;
@@ -62,7 +76,9 @@ interface LandscapeMaps {
   valley: THREE.Texture
   peaks: THREE.Texture
   limestone: THREE.Texture
+  sward: THREE.Texture
   alpine: THREE.Texture
+  clouds: THREE.Texture
   relief: THREE.Texture
   contact: THREE.Texture
   skyMap: THREE.Texture
@@ -89,10 +105,13 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
   mesh.computeVertexNormals()
   maps.limestone.wrapS = maps.limestone.wrapT = THREE.RepeatWrapping
   maps.alpine.wrapS = maps.alpine.wrapT = THREE.RepeatWrapping
+  maps.sward.wrapS = maps.sward.wrapT = THREE.RepeatWrapping
+  maps.clouds.wrapS = maps.clouds.wrapT = THREE.RepeatWrapping
   const locations = {
     wengen: { value: maps.valley },
     ridge: { value: maps.valley },
     summits: { value: maps.valley },
+    trails: { value: maps.valley },
     showStations: { value: false },
   }
   const car = { value: new THREE.Vector3() }
@@ -113,7 +132,8 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
       }`,
     fragmentShader: `
       ${atmosphere}
-      uniform sampler2D slope, valley, peaks, limestone, alpine, wengen, ridge, contact, summits;
+      ${trailMap}
+      uniform sampler2D slope, valley, peaks, limestone, alpine, sward, wengen, ridge, contact, summits;
       uniform bool showStations;
       uniform vec3 car, passing;
       varying vec3 facing;
@@ -147,12 +167,6 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
             vec3 meadow = textureGrad(ridge, upper / 512. + .5, dx / 512., dy / 512.).rgb;
             rgb = mix(meadow, rgb, smoothstep(175., 250., length(upper)));
           }
-          // Suppress the roofs in the orthoimage directly below each 3D station.
-          vec2 site = vec2(dot(lower, vec2(-.461,-.887)), dot(lower, vec2(.887,-.461)));
-          float base = 1. - smoothstep(0., 5., max(abs(site.x - 5.) - 11., abs(site.y) - 12.));
-          float top = 1. - smoothstep(10., 21., length(upper));
-          rgb = mix(rgb, vec3(.35,.36,.32), base);
-          rgb = mix(rgb, vec3(.32,.34,.23), top);
         }
         return rgb;
       }
@@ -211,7 +225,7 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
 
       // Project inclined limestone beds and angular joints onto vertical
       // faces instead of stretching the aerial photo over the cliff.
-      vec3 geology(vec3 n, vec3 macroRgb, float camDist, out float ledge) {
+      vec3 geology(vec3 n, vec3 macroRgb, float camDist, out float ledge, out vec3 face) {
         vec2 an = abs(n.xz);
         float axis = smoothstep(.26, .74, an.x / max(1e-4, an.x + an.y));
         float dipY = -world.y + dot(world.xz, vec2(.135, -.175));
@@ -220,24 +234,26 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
         // Planar inclined bedding (~12 deg) + angular diagonal cleavage blocks from limestone.
         mat2 bedRot = mat2(.21, .978, -.978, .21);
         mat2 blkRot = mat2(.966, -.259, .259, .966);
-        mat2 finRot = mat2(.616, .788, -.788, .616);
         vec2 bu = bedRot * u, bv = bedRot * v;
         float bed = mix(texture2D(limestone, bu / vec2(44., 98.)).r,
                         texture2D(limestone, bv / vec2(49., 109.) + vec2(.31, .47)).r, axis);
-        float block = mix(texture2D(limestone, (blkRot * u) / vec2(62., 50.) + vec2(.19, .63)).r,
-                          texture2D(limestone, (blkRot * v) / vec2(68., 55.) + vec2(.57, .23)).r, axis);
+        vec3 block = mix(texture2D(limestone, (blkRot * u) / vec2(62., 50.) + vec2(.19, .63)).rgb,
+                         texture2D(limestone, (blkRot * v) / vec2(68., 55.) + vec2(.57, .23)).rgb, axis);
         float nearRock = 1. - smoothstep(140., 1250., camDist);
-        float fineL = mix(texture2D(limestone, (finRot * u) / 18. + vec2(.41, .73)).r,
-                          texture2D(limestone, (finRot * v) / 21. + vec2(.79, .17)).r, axis);
-        float nearGrit = 1. - smoothstep(90., 620., camDist);
-        float grit = mix(texture2D(alpine, u / 9.5 + vec2(.13, .37)).g,
-                         texture2D(alpine, v / 11. + vec2(.61, .29)).g, axis);
+        // The scan spans 12.66 m. Its GL normal points up as texture v decreases.
+        vec3 joint = mix(texture2D(limestone, u / 12.66 + vec2(.41, .73)).rgb,
+                         texture2D(limestone, v / 12.66 + vec2(.79, .17)).rgb, axis);
+        vec2 flip = vec2(1.,-1.);
+        vec2 relief = ((block.gb-.5)*flip)*blkRot*.70 + (joint.gb-.5)*flip*nearRock*1.36;
+        vec3 tangent = vec3((1.-axis)*relief.x+.135*relief.y,-relief.y,axis*relief.x-.175*relief.y);
+        face = normalize(n + tangent - n*dot(tangent,n));
         float crag = texture2D(alpine, vec2(world.x + .65 * world.z, dipY) / 720.).b;
 
         float sBed = bed - .66;
-        float sBlk = block - .66;
-        float sFin = (fineL - .66) * nearRock;
-        float seams = sBed * .52 + sBlk * .44 + sFin * .34 + (grit - .5) * nearGrit * .22 + (crag - .5) * .26;
+        float sBlk = block.r - .66;
+        float sFin = (joint.r - .66) * nearRock;
+        float jointAO = (1.-smoothstep(.12,.48,joint.r)) * nearRock;
+        float seams = sBed * .52 + sBlk * .44 + sFin * .65 - .32*jointAO + (crag - .5) * .26;
         ledge = sBed * .85 + sBlk * .35;
 
         vec3 coolSlate = vec3(.335, .354, .380);
@@ -247,7 +263,39 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
         stone = mix(darkJoint, stone, smoothstep(-.32, .08, sBed * .60 + sBlk * .55));
         float macroLum = clamp(dot(macroRgb, vec3(.25, .62, .13)), .15, .58);
         stone *= mix(.85, 1.18, smoothstep(.15, .45, macroLum));
-        return stone * clamp(1. + .78 * seams, .60, 1.28);
+        return stone * clamp(1. + .82 * seams, .45, 1.34);
+      }
+
+      vec3 pasture(vec3 rgb, float veg, float steepness, float camDist, float mottle, float edge) {
+        vec2 dx = dFdx(world.xz), dy = dFdy(world.xz);
+        if (camDist > 215.) return rgb;
+        float nearby = 1. - smoothstep(58.,215.,camDist);
+        // Real 2 m leaf and scree scans and a 1 m trampled verge. Mip them
+        // against the ground footprint, including grazing views from the car.
+        vec2 field = textureGrad(sward,world.xz*.5,dx*.5,dy*.5).rg - .5;
+        float earth = textureGrad(sward,world.xz,dx,dy).b - .5;
+        mat2 swath = mat2(.068,.046,-.046,.068);
+        vec3 coarse = textureGrad(sward,swath*world.xz,swath*dx,swath*dy).rgb-.5;
+        float leaves = field.r*.90 + earth*.36 + coarse.r*.59 + coarse.b*.39;
+        float stone = field.g*.83 + earth*.23 + coarse.g*.74;
+        float grass = veg * (1.-smoothstep(.25,.50,steepness));
+        float relief = mix(.52*stone,leaves,grass);
+        float straw = nearby * grass * smoothstep(-.14,.38,mottle+.33*earth+.72*coarse.g);
+        float greyGrass = dot(rgb,vec3(.28,.61,.11));
+        rgb = mix(rgb,vec3(greyGrass)*vec3(.98,.977,.853),nearby*grass*.21);
+        rgb *= mix(vec3(1.),vec3(1.075,.926,.918),straw);
+        if (showStations) {
+          float width = clamp(.64*max(length(dx),length(dy)),.072,.37);
+          edge += .38*earth + .43*field.r + .24*field.g + .60*mottle;
+          float path = 1.-smoothstep(-width,width,edge);
+          float scuff = (1.-smoothstep(.015,.46,abs(edge)))*clamp(.69-1.42*mottle,.24,1.);
+          float grey = dot(rgb,vec3(.25,.62,.13));
+          vec3 dust = vec3(1.05,1.,.89) * mix(grey,.49,.74);
+          rgb = mix(rgb,dust,.92*path*nearby);
+          rgb = mix(rgb,vec3(.43,.37,.26)*(1.+earth),.27*scuff*nearby);
+          relief = mix(relief,stone,path) + scuff*(field.g*.46-.074);
+        }
+        return rgb * (1.+nearby*relief);
       }
 
       // Project the cabin onto the surveyed slope, feathering the edge with
@@ -266,18 +314,31 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
         vec3 viewDir = (cameraPosition - world) / max(.01, camDist);
         vec3 macroRgb;
         vec3 rgb = ortho(d, macroRgb);
+        vec3 site = vec3(2.,0.,0.);
+        if (showStations) {
+          site = trailField(world.xz,world.y > 2000.);
+          vec3 turf = world.y > 2000. ? vec3(.371,.406,.252) : vec3(.303,.375,.224);
+          rgb = mix(rgb,turf,site.g);
+          // The station imagery already has sun on the gravel. Recover a
+          // diffuse colour before adding our morning sun to the same paths.
+          float level = dot(rgb,vec3(.25,.62,.13));
+          float bright = max(0.,level-.42);
+          float nearby = 1.-smoothstep(128.,275.,camDist);
+          rgb *= 1.-nearby*.74*bright/max(.42,level);
+        }
         vec3 n = normalize(facing);
         vec3 light = terrainLight(world);
-        float visibility = smoothstep(.1, .93, light.g);
+        float visibility = smoothstep(.1, .93, light.g) * cloudSun(world);
         float macroInc = mix(dot(n, sunDirection), light.r * 2. - 1., smoothstep(360., 2100., d));
         vec3 contactMap = texture2D(contact, world.xz / 3072. + .5).rgb;
         float local = 1. - smoothstep(1360., 1535., max(abs(world.x), abs(world.z)));
         macroInc = mix(macroInc, contactMap.g * 2. - 1., local * .72);
-        float occlusion = mix(1., contactMap.r, local);
+        float occlusion = mix(1., contactMap.r, local)*(1.-site.b);
         float ao = (.82 + .18 * occlusion) * (.56 + .44 * light.b);
 
         float ledge;
-        vec3 stone = geology(n, macroRgb, camDist, ledge);
+        vec3 face;
+        vec3 stone = geology(n, macroRgb, camDist, ledge, face);
         float grey = dot(rgb, vec3(.24, .64, .12));
         float snow = smoothstep(2220., 2890., world.y) * smoothstep(.43, .79, grey);
         float greenExcess = rgb.g - .49 * rgb.r - .51 * rgb.b;
@@ -292,29 +353,26 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
         float rockFull  = mix(.470, .325, bareSlope);
         float rock = smoothstep(rockStart, rockFull, steepness - .05 * ledge) * (1. - .78 * snow);
 
-        float incidence = macroInc + ledge * rock * .17;
+        float incidence = macroInc + rock * (ledge * .17 + dot(face-n,sunDirection)*.81);
         float sun = max(0., incidence) * visibility * occlusion;
         if (d < 1900.) sun *= 1. - .87 * max(cabinShade(car), cabinShade(passing));
-        // Filter the same clouds seen in the sky for broad pools of light on
-        // the distant slopes. The immediate cableway stays in the clearing.
+        // Retain the large cloud banks in the photographed sky over the far ridges.
         if (d > 1650.) {
           vec3 toCloud = world - vec3(0.,1711.,0.) + sunDirection * ((4850.-world.y)/sunDirection.y);
           vec3 cloud = textureLod(skyMap,skyUV(normalize(toCloud)),5.6).rgb;
           float shadow = smoothstep(-.21,-.028,cloud.r-cloud.b) * smoothstep(1650.,3600.,d);
-          sun *= 1. - .53*shadow;
-          ao *= 1. - .055*shadow;
+          sun *= 1. - .28*shadow;
         }
 
         float nearTurf = 1. - smoothstep(24., 220., camDist);
         float midTurf  = 1. - smoothstep(380., 2600., camDist);
         vec2 rug = vec2(world.x + world.y * .24, world.z - world.y * .16);
-        float fineTuft = (texture2D(alpine, (world.xz * mat2(.8, .6, -.6, .8)) / 2.4).g - .5) * nearTurf;
-        float microTuft = (texture2D(alpine, (world.xz * mat2(.6, -.8, .8, .6)) / 6.8).g - .5) * nearTurf;
-        float medBlade = (texture2D(alpine, rug / 17.).g - .5) * midTurf;
+        float medBlade = (texture2D(alpine, rug / 15.).g - .5) * midTurf;
         float macroPatch = texture2D(alpine, world.xz / 84.).b - .5;
         float high = smoothstep(1650., 2050., world.y) * (1. - snow);
         rgb = mix(rgb, vec3(.239, .258, .183), high * (1. - smoothstep(.036, .185, grey)) * .42);
-        rgb *= 1. + (fineTuft * .24 + microTuft * .18 + medBlade * .20 + macroPatch * .18) * (.22 + .78 * veg);
+        rgb = pasture(rgb,veg,steepness,camDist,medBlade,site.r);
+        rgb *= 1. + (medBlade * .28 + macroPatch * .18) * (.22 + .78 * veg);
 
         // Subtle earthy scree collar eases bare turf-to-cliff breaks without grey pebble patches.
         float screeZone = smoothstep(.11, .28, steepness) * (1. - rock) * bareSlope * (1. - snow) * alpineZone;
@@ -332,7 +390,7 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
         rgb = mix(rgb, vec3(.91, .94, .99) * (1. + ledge * .14), snowMask);
         rgb = crest(rgb, snow);
 
-        float skyUp = clamp(n.y * .5 + .5, 0., 1.);
+        float skyUp = clamp(mix(n.y,face.y,rock) * .5 + .5, 0., 1.);
         vec3 shade = mix(vec3(.54, .65, .83), vec3(.68, .77, .91), skyUp);
         vec3 snowShade = mix(vec3(.58, .72, .94), vec3(.73, .82, .95), skyUp);
         vec3 amb = mix(shade, snowShade, snow * .65);
@@ -356,13 +414,17 @@ function ground(buffer: ArrayBuffer, maps: LandscapeMaps, time: THREE.IUniform<n
   return {
     terrain, car, passing,
     async loadCloseups() {
-      const [wengen, ridge, tufts, summits] = await Promise.all([
+      const [wengen, ridge, tufts, summits, herbs, trails, verge, { alpineTerrace }] = await Promise.all([
         photo('village.webp', 2), photo('ridge.webp', 4), binary('meadow.bin'), photo('summits.webp', 2),
+        photo('herbs.webp', 2), photo('trails.png'), binary('verge.bin'), import('./maennlichen'),
       ])
       locations.wengen.value = wengen
       locations.ridge.value = ridge
       locations.summits.value = summits
-      return meadow(tufts, time, ridge)
+      locations.trails.value = trails
+      const plants = meadow(tufts, verge, time, { ridge, wengen, herbs, trails, clouds: maps.clouds, contact: maps.contact }, cloudLight)
+      plants.add(alpineTerrace(herbs, maps.sward, maps.limestone, time))
+      return plants
     },
     showStations: locations.showStations,
   }
@@ -405,31 +467,38 @@ function skyDome(sky: THREE.Texture, time: THREE.IUniform<number>) {
   return dome
 }
 
-export async function addScenery(scene: THREE.Scene, progress: (percent: number) => void) {
+export async function addScenery(scene: THREE.Scene, passingCar: THREE.Group, progress: (percent: number) => void) {
   let complete = 0
   const geometry = [binary('terrain.bin'), binary('village.bin'), binary('trees.bin')]
   const textures = [
     photo('slope.webp', 2), photo('valley.webp', 2), photo('peaks.webp', 2),
-    photo('spruce.webp', 2), photo('sky.webp'), photo('limestone.webp', 2),
+    photo('spruce.webp', 2), photo('sky.webp'), photo('strata.webp', 2),
     photo('reflection.webp'), photo('chalets.webp', 2), photo('alpine.webp'),
-    photo('relief.webp'), photo('contact.webp'),
+    photo('relief.webp'), photo('contact.webp'), photo('sward.webp', 2),
+    photo('needles.webp', 2), photo('clouds.webp'), photo('canopy.webp'),
   ]
   const tracked = <T>(asset: T) => {
     progress(++complete / (geometry.length + textures.length))
     return asset
   }
-  const [[heights, houses, trees], [slope, valley, peaks, spruce, sky, limestone,
-    reflection, chalets, alpine, relief, contact]] = await Promise.all([
+  const [[heights, houses, trees], [slope, valley, peaks, silhouettes, sky, limestone,
+    reflection, chalets, alpine, relief, contact, sward, spruce, clouds, canopy], { bystanders }] = await Promise.all([
     Promise.all(geometry.map(asset => asset.then(tracked))),
     Promise.all(textures.map(asset => asset.then(tracked))),
+    import('./walkers'),
   ])
   const time = { value: 0 }
+  const riders = bystanders([
+    [-1.04,.01,-1.75,-1.86,12], [-1.16,.01,.74,-1.13,8], [-1.06,.01,2.04,-1.8,9],
+    [.37,.01,-1.91,2.22,17], [1.06,.01,-.49,.26,3], [1.04,.01,.64,-2.83,19],
+  ],'hiker')
+  passingCar.add(riders.group)
   const flock = soaringBirds(time, atmosphere)
   const { terrain, loadCloseups, car, passing, showStations } = ground(
-    heights, { slope, valley, peaks, limestone, alpine, relief, contact, skyMap: sky }, time)
+    heights, { slope, valley, peaks, limestone, sward, alpine, clouds, relief, contact, skyMap: sky }, time)
   scene.add(skyDome(sky, time), terrain, flock.birds,
-    village(houses, chalets, atmosphere, relief),
-    forest(trees, spruce, valley, atmosphere, relief, time, contact))
+    village(houses, chalets, atmosphere, relief, clouds, time),
+    forest(trees, { silhouettes, spruce, valley, relief, canopy, clouds }, atmosphere, time))
   reflection.flipY = true
   reflection.mapping = THREE.EquirectangularReflectionMapping
   reflection.colorSpace = THREE.SRGBColorSpace
@@ -439,6 +508,8 @@ export async function addScenery(scene: THREE.Scene, progress: (percent: number)
     spruce, loadCloseups,
     update(seconds: number, cabin: THREE.Vector3, other: THREE.Vector3, full: boolean) {
       time.value = seconds
+      riders.group.visible = !full && cabin.distanceToSquared(other)<200**2
+      if (riders.group.visible) riders.update(seconds)
       flock.update(seconds)
       showStations.value = full
       car.value.copy(cabin)

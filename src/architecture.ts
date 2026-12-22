@@ -360,9 +360,124 @@ export async function loadSurfaces() {
 }
 
 export type Surfaces = Awaited<ReturnType<typeof loadSurfaces>>
+
+// The long decks share a plank scan. Cut strips from inside its nine boards
+// and stagger the ends in local metres instead of repeating every joint.
+export function decking(s: Surfaces, along: 'x' | 'z' = 'z', tint = 0xffe5c5) {
+  const floor = s.planks.clone()
+  floor.color.setHex(tint)
+  floor.bumpScale = .012
+  floor.customProgramCacheKey = () => `deck-${along}`
+  floor.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec2 deck;\n'+shader.vertexShader.replace('#include <uv_vertex>',`
+      #include <uv_vertex>
+      deck = position.${along === 'x' ? 'zx' : 'xz'};
+      vBumpMapUv = vec2(deck.y*.47,deck.x/1.449);
+      vRoughnessMapUv = vBumpMapUv;
+    `)
+    shader.fragmentShader = 'varying vec2 deck;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      float row = floor(deck.x/.161);
+      vec2 plank = vec2(deck.x/.161, deck.y/3.34+fract(row*.38197));
+      vec2 corner = fract(plank);
+      float id = fract(sin(row*37.31+floor(plank.y)*73.19)*3245.34);
+      vec2 st = vec2(deck.y*.47,plank.x/9.);
+      vec2 dx = dFdx(st), dy = dFdy(st);
+      vec2 strip = vec2(st.x+id,(floor(id*9.)+.21+.58*corner.x)/9.);
+      vec3 grain = textureGrad(map,strip,dx,dy).rgb;
+      vec2 edge = min(corner,1.-corner)*vec2(.161,3.34);
+      float pixel = max(.0004,length(fwidth(deck)));
+      float seam = 1.-smoothstep(0.,pixel+.002,min(edge.x,edge.y));
+      float pin = 1.-smoothstep(.002,.006+pixel,length(edge-vec2(.032,.044)));
+      float shade = 1.-(.89*seam+.84*pin)/(1.+pixel*95.);
+      float salt = ${along === 'x' ? 'smoothstep(2.,5.7,abs(deck.x))' : 'smoothstep(2.,6.65,-deck.x)'};
+      grain = mix(grain,vec3(dot(grain,vec3(.36,.5,.14))),salt*.56);
+      diffuseColor.rgb *= grain*shade*(.84+.38*id+.19*salt);
+    `)
+  }
+  return floor
+}
+
+export function wornPaving(s: Surfaces) {
+  const material = s.paving
+  const finish = material.onBeforeCompile.bind(material)
+  material.customProgramCacheKey = () => 'station-wear'
+  material.onBeforeCompile = (shader,renderer) => {
+    finish(shader,renderer)
+    shader.uniforms.aggregate = { value: s.concrete.map }
+    shader.fragmentShader = 'uniform sampler2D aggregate;\n'+shader.fragmentShader
+      .replace('#include <map_fragment>',`#include <map_fragment>
+        vec2 p = vArchPos.xz;
+        float chip = texture2D(aggregate,p*.81).r-.22;
+        float runoff = texture2D(aggregate,mat2(.6,.8,-.8,.6)*p*.134).g-.22;
+        float scuff = smoothstep(.012,.072,.7*chip+runoff);
+        float traffic = (1.-smoothstep(.45,2.32,abs(p.y+.33*sin(p.x*1.72))))*step(p.x,-2.);
+        vec3 sand = mix(vec3(.85,.81,.745),vec3(.54,.54,.56),scuff);
+        diffuseColor.rgb *= (1.+chip*1.52+runoff*.8)*mix(sand,vec3(1.02,1.01,1.),.36+.42*traffic);
+      `)
+      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor-.085*traffic-.18*scuff,.59,.94);
+      `)
+  }
+}
+
 type Point = [number, number, number]
 type Finish = THREE.Material | number
 const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78, envMapIntensity: .72 })
+
+export function frame(cx: number, cy: number, cz: number, yaw = 0) {
+  const cos = Math.cos(yaw), sin = Math.sin(yaw)
+  return (lx: number, ly: number, lz: number): Point => [
+    cx + lx * cos + lz * sin, cy + ly, cz - lx * sin + lz * cos,
+  ]
+}
+
+// Both departure halls share the same two-track clearance. Leave the slots
+// above the hangers open and support the sign between the two tracks.
+export function bayEntrance(kit: Architecture, s: Surfaces, name: THREE.Material, z: number, height: number) {
+  const beamY = height-.68
+  kit.box(s.steel,5.4,beamY,z,6.19,1.31,.33)
+  kit.box(s.red,5.4,beamY-.56,z+.17,6.16,.095,.033)
+  kit.panel(name,5.4,beamY+.057,z+.17,5.08,.95)
+  kit.box(s.metal,5.4,height-.021,z+.081,6.32,.091,.52)
+  for (const side of [-1,1]) {
+    const x = 5.4+side*2.77
+    kit.box(s.steel,x,beamY*.5,z-.08,.25,beamY,.32)
+    kit.box(s.metal,x,.14,z-.08,.44,.28,.49)
+    kit.beam(s.steel,[x,beamY-2.02,z],[x-side*1.64,beamY-.62,z],.141,.218)
+    kit.beam(s.steel,[x,beamY-2.02,z],[x,beamY-.62,z-1.81],.14,.19)
+    kit.box(s.light,x-side*.13,beamY-.74,z+.12,.67,.083,.16)
+    for (const h of [.54,1.03]) kit.rod(0xe2ad36,[x,h,z+.12],[5.4,h,z+.12],.031,8)
+  }
+  kit.box(s.steel,5.4,.54,z+.12,.06,1.06,.074)
+  for (const tx of [0,10.8]) {
+    kit.box(0x333231,tx,-1.794,z-2.82,3.91,.06,5.87)
+    for (const side of [-1,1]) {
+      const x = tx+side*1.47
+      kit.box(s.steel,x,-1.71,z-2.8,.15,.12,5.8)
+      for (let i=0;i<6;i++) kit.box(s.metal,x,-1.652,z-.94*i,.29,.044,.14)
+    }
+  }
+}
+
+export function addBicycle(kit: Architecture, x: number, y: number, z: number, angle: number, paint: number) {
+  const point = frame(x,y,z,angle)
+  for (const dx of [-.51,.51]) {
+    const rim = (j: number) => point(dx+.345*Math.cos(j*Math.PI/7),.364+.345*Math.sin(j*Math.PI/7),0)
+    for (let i=0;i<14;i++) {
+      kit.beam(0x202529,rim(i),rim(i+1),.043)
+      if (i%2===0) kit.beam(0x84878b,rim(i),point(dx,.364,0),.011)
+    }
+  }
+  const crank = point(-.1,.36,0), rear = point(-.51,.364,0), seat = point(-.22,.87,0), bar = point(.35,.85,0)
+  for (const [a,b] of [[rear,crank],[crank,seat],[seat,rear],[bar,crank],[seat,bar],[point(.51,.364,0),bar]]) {
+    kit.beam(paint,a,b,.044)
+  }
+  kit.beam(0x20252b,seat,point(-.25,.97,0),.034)
+  kit.box(0x4c3121,...point(-.24,.98,0),.25,.07,.14,0,angle)
+  kit.beam(0x20252b,bar,point(.35,1.084,0),.038)
+  kit.beam(0x20252b,point(.35,1.084,-.29),point(.35,1.084,.29),.035)
+  kit.contactPad(x,y+.012,z,1.85,.31,angle)
+}
 
 export interface SignOptions {
   roughness?: number

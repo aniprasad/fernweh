@@ -1,0 +1,133 @@
+FERNWEH / FIRST LIFT AND EAST RIVER
+Scenery sources, changes and licences
+
+These are independent interpretations, not official simulations, timetables
+or navigation aids. Stations, cabins, timing, people, planting, traffic,
+lighting and sound are illustrative. Nothing is streamed from the sources
+below during play. For Sugarloaf see rio/credits.txt.
+
+FIRST LIFT / WENGEN TO MAENNLICHEN
+
+Terrain, aerial imagery, buildings, trees and summit data: ©swisstopo,
+Swiss Federal Office of Topography. Retain the source attribution when
+redistributing scenery, photographs or video derived from these data.
+https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices
+
+swissALTI3D and Swiss 3D terrain: cropped, simplified and locally graded
+for the station footprints. Relief and light fields use the terrain mesh.
+https://www.swisstopo.admin.ch/en/height-model-swissalti3d
+https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1/layer.json
+SWISSIMAGE: resampled and relit. Used for terrain, roof colours, visible
+summit detail, footpaths and the layout of the village recreation ground.
+https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10
+swissBUILDINGS3D 2.0: reduced building meshes with interpreted facades.
+https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-2-0
+swissSURFACE3D Raster: derived crown positions, heights and canopy shade.
+Spruces beside the station, window boxes and the flower beds are authored.
+https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster
+Summit names and coordinates: swisstopo gazetteer, aligned with the mesh.
+https://api3.geo.admin.ch/rest/services/ech/SearchServer?searchText=Eiger&type=locations&origins=gazetteer&sr=2056
+Cableway 71.057: Swiss Federal Office of Transport.
+https://api3.geo.admin.ch/rest/services/ech/MapServer/ch.bav.seilbahnen-bundeskonzession?lang=en
+
+EAST RIVER / MANHATTAN TO ROOSEVELT ISLAND
+
+Terminal positions: Roosevelt Island Operating Corporation transit feed.
+https://data.trilliumtransit.com/gtfs/rooseveltisland-ny-us/rooseveltisland-ny-us.zip
+Length and crossing time reference: POMA.
+https://www.poma.net/en/work/airtram-roosevelt-island/
+
+NYC Open Data, Office of Technology and Innovation:
+Building footprints and heights: https://data.cityofnewyork.us/d/5zhs-2jue
+Hydrography: https://data.cityofnewyork.us/d/pjs3-c3z5
+Roadbeds: https://data.cityofnewyork.us/d/i36f-5ih7
+Street centerlines: https://data.cityofnewyork.us/d/inkn-q76z
+Open space: https://data.cityofnewyork.us/d/y6ja-fw4f
+NYC Parks, 2015 Street Tree Census: https://data.cityofnewyork.us/d/uvpi-gqnh
+Terms: https://data.cityofnewyork.us/stories/s/Terms-of-Use/k9k7-3cje
+
+Projected and simplified to build local blocks, shorelines, streets,
+shadows, park surfaces and tree positions. Facades, tree species, pavement
+wear, bridge details, pier and elevated river walk are interpretations.
+Wind, reflections, wave slopes and ferry wakes are simulated locally.
+
+SURFACE AND PLANT SCANS
+
+Poly Haven (CC0): https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+The sky panorama and surface maps were cropped, resampled and packed
+into local textures for the sky, reflections, stone, timber and paving.
+
+Greg Zaal and Jarod Guest: Kloofendal 48d Partly Cloudy (Pure Sky).
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+Rob Tuytel: Brown Planks 03. https://polyhaven.com/a/brown_planks_03
+Dimitrios Savva: Oak Wood Planks. https://polyhaven.com/a/oak_wood_planks
+Charlotte Baglioni: Concrete Pavement and Leafy Grass.
+https://polyhaven.com/a/concrete_pavement
+https://polyhaven.com/a/leafy_grass
+Charlotte Baglioni, Dario Barresi and Rico Cilliers: Concrete Wall 007.
+https://polyhaven.com/a/concrete_wall_007
+
+Alpine surfaces combine scanned luminance and normals with survey colour.
+Cutouts, alpha masks and recoloured petals form folded branches, clumps of
+meadow grass and flowers, and the chalet and station planters.
+Amal Kumar: Marble Cliff 04 and Rocky Trail.
+https://polyhaven.com/a/marble_cliff_04
+https://polyhaven.com/a/rocky_trail
+James Ray Cock, Jenelle van Heerden and Dario Barresi: Cliff Side.
+https://polyhaven.com/a/cliff_side
+Rob Tuytel: Aerial Grass Rock, Aerial Rocks 02 and Grass Path 2.
+https://polyhaven.com/a/aerial_grass_rock
+https://polyhaven.com/a/aerial_rocks_02
+https://polyhaven.com/a/grass_path_2
+Rob Tuytel and Rico Cilliers: Fir Tree 01, Grass Medium 01, Dandelion 01
+and Celandine 01.
+https://polyhaven.com/a/fir_tree_01
+https://polyhaven.com/a/grass_medium_01
+https://polyhaven.com/a/dandelion_01
+https://polyhaven.com/a/celandine_01
+Rico Cilliers: Shrub Sorrel 01.
+https://polyhaven.com/a/shrub_sorrel_01
+
+New York uses the shared asphalt, turf and aggregate scans at several
+scales. Leaf detail was resampled onto four new broadleaf silhouettes.
+Rob Tuytel: Aerial Asphalt 01. https://polyhaven.com/a/aerial_asphalt_01
+Charlotte Baglioni and Dario Barresi: Asphalt 01.
+https://polyhaven.com/a/asphalt_01
+Charlotte Baglioni: Grass Ground and Pebble Embedded Pavement.
+https://polyhaven.com/a/grass_ground
+https://polyhaven.com/a/pebble_embedded_pavement
+Rico Cilliers: Shrub 03. https://polyhaven.com/a/shrub_03
+
+VISITORS
+
+Microsoft Rocketbox (MIT): https://github.com/microsoft/Microsoft-Rocketbox
+Revision 0943055db6ec570bcef9f2c8b41c9e5467c808f9.
+The full journeys use separate selections of adult meshes, clothing,
+textures, skeletons and animation clips. The meshes were indexed, textures
+were packed into atlases and motions simplified for local playback. Walks
+are sampled by distance. Daypacks, props, paths, posture adjustments and
+the fare-screen interaction were added for Fernweh. Visitors are fictional,
+not representations of actual staff, residents or passengers.
+
+MIT License
+
+Copyright (c) 2020 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

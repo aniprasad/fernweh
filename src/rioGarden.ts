@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Architecture } from './architecture'
 import { sceneryFiles } from './assets'
+import { LeafBatch, leafMaterial } from './leaves'
 
 type Point = THREE.Vector3Tuple
 const green = [0xbada9a,0xa3d2a7,0xffefbc,0xbadc8e,0xd7eab5]
@@ -8,61 +9,18 @@ const green = [0xbada9a,0xa3d2a7,0xffefbc,0xbadc8e,0xd7eab5]
 export async function gardenMaterials(time: THREE.IUniform<number>) {
   const { photo } = sceneryFiles('rio')
   const [map, bark] = await Promise.all([photo('leaves.webp',4),photo('palm.webp',3)])
-  map.colorSpace = bark.colorSpace = THREE.SRGBColorSpace
+  bark.colorSpace = THREE.SRGBColorSpace
   bark.wrapT = THREE.RepeatWrapping
   bark.repeat.y = 5
   const trunk = new THREE.MeshStandardMaterial({ map:bark, roughness:.94, color:0x958d76 })
-  const leaves = new THREE.MeshStandardMaterial({
-    map, vertexColors:true, roughness:.74, side:THREE.DoubleSide, shadowSide:THREE.DoubleSide,
-    alphaTest:.33, alphaToCoverage:true, envMapIntensity:.68,
-  })
-  leaves.onBeforeCompile = shader => {
-    shader.uniforms.breeze = time
-    shader.vertexShader = 'attribute float flex; uniform float breeze;\n'+shader.vertexShader
-      .replace('#include <begin_vertex>',`
-        #include <begin_vertex>
-        float gust = sin(.92*breeze+.283*position.x+.154*position.z);
-        float ripple = sin(2.2*breeze+position.y*1.9+.79*position.z);
-        transformed += vec3(.74*gust,.24*ripple,.54*gust+.31*ripple)*flex;
-      `)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',`
-      outgoingLight += diffuseColor.rgb*irradiance*.098;
-      #include <opaque_fragment>`)
-  }
-  return { leaves, trunk }
+  return { leaves:leafMaterial(map,time), trunk }
 }
 
 type Plants = Awaited<ReturnType<typeof gardenMaterials>>
 
-// A folded blade follows a bent midrib. The atlas has individual leaves,
-// fern and palm fronds, grass and whole terminal shoots for larger branches.
-export class Garden {
-  private readonly points: number[] = []
-  private readonly colors: number[] = []
-  private readonly uvs: number[] = []
-  private readonly indices: number[] = []
-  private readonly flex: number[] = []
-
-  constructor(private readonly k: Architecture, private readonly materials: Plants) {}
-
-  private blade(tile: number, [x,y,z]: Point, a: number, r: number, rise: number, arch: number,
-    width: number, tint: number, steps = 3) {
-    const dx = Math.cos(a), dz = Math.sin(a), c = new THREE.Color(tint)
-    const turn = Math.sin(a*31.412)*.46
-    for (let i=0;i<=steps;i++) {
-      const t = i/steps, curve = t*t*r*.14*turn
-      const h = y+rise*t+4*t*(1-t)*arch
-      const j = this.points.length/3
-      for (const s of [-1,0,1]) {
-        const edge = width*s
-        this.points.push(x+dx*r*t+dz*(edge+curve), h-width*(Math.abs(s)*.28+turn*t*s), z+dz*r*t-dx*(edge+curve))
-        this.uvs.push(((tile%4)+.5+.49*s)/4, (Math.floor(tile/4)+.985-.97*t)/2)
-        const shade = (.46+t*.92)*(s ? .92+.13*turn*s : 1.17)
-        this.colors.push(c.r*shade,c.g*shade,c.b*shade)
-        this.flex.push(t*t*(.016+.059*r))
-      }
-      if (i) for (const b of [j,j+1]) this.indices.push(b-3,b-2,b,b-2,b+1,b)
-    }
+export class Garden extends LeafBatch {
+  constructor(private readonly k: Architecture, private readonly materials: Plants) {
+    super(materials.leaves)
   }
 
   palm(x: number, y: number, z: number, h: number, u: number, v: number) {
@@ -137,18 +95,5 @@ export class Garden {
       this.shrub(x,y+.585,z,.84+side*.24,side<-.35)
       this.shrub(x+.14,y+.6,z-.12,.59,side>=-.35)
     }
-  }
-
-  finish() {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(this.points,3))
-    geo.setAttribute('color',new THREE.Float32BufferAttribute(this.colors,3))
-    geo.setAttribute('uv',new THREE.Float32BufferAttribute(this.uvs,2))
-    geo.setAttribute('flex',new THREE.Float32BufferAttribute(this.flex,1))
-    geo.setIndex(this.indices)
-    geo.computeVertexNormals()
-    const leaves = new THREE.Mesh(geo,this.materials.leaves)
-    leaves.castShadow = leaves.receiveShadow = true
-    return leaves
   }
 }

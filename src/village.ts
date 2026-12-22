@@ -32,7 +32,9 @@ export function village(
   chalets: THREE.Texture,
   atmosphere: string,
   relief: THREE.Texture,
-): THREE.Object3D {
+  clouds: THREE.Texture,
+  time: THREE.IUniform<number>,
+) {
   const raw = new Int16Array(buffer)
   if (!raw.length || raw.length % 12) throw new Error('Invalid Wengen building data.')
   const triCount = raw.length / 12
@@ -406,7 +408,7 @@ export function village(
   geo.setAttribute('aProf', new THREE.Float32BufferAttribute(prof, 4))
 
   const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    uniforms: { chalets: { value: chalets }, relief: { value: relief } },
+    uniforms: { chalets: { value: chalets }, relief: { value: relief }, clouds: { value: clouds }, time },
     side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       attribute vec3 aRoof;

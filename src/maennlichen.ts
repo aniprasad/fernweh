@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Architecture, type Surfaces, sign } from './architecture'
+import { placeStation } from './lift'
 
 const TAU = Math.PI * 2
 const FONT = 'Inter, "Helvetica Neue", Helvetica, Arial, sans-serif'
@@ -287,75 +288,30 @@ function buildSwissFlag(x: number, yBase: number, z: number) {
   return { flag, update }
 }
 
-function makeMeadowSoilMaterial(): THREE.MeshStandardMaterial {
-  const rand = seeded(918)
-  const c = document.createElement('canvas')
-  c.width = c.height = 512
-  const ctx = c.getContext('2d')!
-  // Rich high-alpine turf, mossy peat & Bernese limestone scree verge (organic patches, not noisy static)
-  ctx.fillStyle = '#3f502a'; ctx.fillRect(0, 0, 512, 512)
-  const patches = ['#31411f', '#4c5f32', '#566a38', '#443e2e', '#384825', '#5b584b']
-  for (let i = 0; i < 160; i++) {
-    const x = rand() * 512; const y = rand() * 512
-    const rx = 18 + rand() * 48; const ry = 12 + rand() * 34
-    ctx.save(); ctx.translate(x, y); ctx.rotate(rand() * Math.PI)
-    ctx.fillStyle = patches[Math.floor(rand() * patches.length)]
-    ctx.globalAlpha = 0.35 + rand() * 0.35
-    ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, TAU); ctx.fill()
-    ctx.restore()
+function terraceSoil(map: THREE.Texture) {
+  const soil = new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: .012, roughness: .97, envMapIntensity: .52 })
+  soil.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      vec3 ground = texture2D(map,vMapUv).rgb;
+      vec2 metres = vMapUv*2.;
+      float edge = min(metres.y,2.15-metres.y);
+      float earth = smoothstep(.29,.83,ground.b+.21*sin(metres.x*2.1+sin(metres.y*4.)));
+      vec3 moss = vec3(.069,.111,.031)*(.37+1.31*ground.r);
+      vec3 gravel = vec3(.122,.098,.066)*(.27+1.46*ground.g);
+      diffuseColor.rgb *= mix(moss,gravel,earth)*mix(.47,1.,smoothstep(0.,.16,edge));
+    `)
   }
-  ctx.globalAlpha = 1
-  // Clumped limestone scree pebbles & alpine dry-turf wisps
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * 512; const y = rand() * 512
-    const s = 2 + rand() * 5
-    ctx.fillStyle = rand() < 0.35 ? '#7c7b72' : rand() < 0.7 ? '#2c381c' : '#65783f'
-    ctx.beginPath(); ctx.ellipse(x, y, s, s * (0.5 + rand() * 0.5), rand() * Math.PI, 0, TAU); ctx.fill()
-  }
-  // Darker moisture/earth shading along top & bottom edges adjacent to stone curbs
-  for (const edge of [0, 512]) {
-    const g = ctx.createLinearGradient(0, edge, 0, edge === 0 ? 64 : 448)
-    g.addColorStop(0, 'rgba(20,26,14,0.48)'); g.addColorStop(1, 'rgba(20,26,14,0)')
-    ctx.fillStyle = g; ctx.fillRect(0, edge === 0 ? 0 : 448, 512, 64)
-  }
-  const map = new THREE.CanvasTexture(c)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.repeat.set(4.5, 1)
-  map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = 4
-  return new THREE.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.032, roughness: 0.96, envMapIntensity: 0.5 })
+  const geo = new THREE.PlaneGeometry(13.8,2.15).rotateX(-Math.PI/2)
+  const uv = geo.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i,uv.getX(i)*6.9,uv.getY(i)*1.075)
+  const mesh = new THREE.Mesh(geo,soil)
+  mesh.position.set(-17.4,-.31,3.48)
+  mesh.receiveShadow = true
+  return mesh
 }
 
-function buildAlpineRocks(): THREE.Mesh {
+function buildAlpineRocks(map: THREE.Texture): THREE.Mesh {
   const rand = seeded(2230)
-  const c = document.createElement('canvas')
-  c.width = c.height = 256
-  const ctx = c.getContext('2d')!
-  // Weathered Bernese Oberland alpine limestone with pale grey-buff strata, dark fissures & subtle lichen
-  ctx.fillStyle = '#737671'; ctx.fillRect(0, 0, 256, 256)
-  for (let y = 0; y < 256; y += 5) {
-    const v = 98 + Math.floor(rand() * 40)
-    ctx.fillStyle = `rgb(${v},${v + 2},${v - 1})`
-    ctx.fillRect(0, y, 256, 3 + rand() * 4)
-  }
-  // Crisp geological bedding cracks
-  ctx.strokeStyle = 'rgba(34,37,35,0.45)'; ctx.lineWidth = 1.6
-  for (let k = 0; k < 28; k++) {
-    const y0 = rand() * 256
-    ctx.beginPath(); ctx.moveTo(0, y0)
-    ctx.quadraticCurveTo(128, y0 + (rand() - 0.5) * 26, 256, y0 + (rand() - 0.5) * 18)
-    ctx.stroke()
-  }
-  // Subtle alpine map-lichen patches (muted olive-sage & warm ochre)
-  for (let i = 0; i < 42; i++) {
-    const lx = rand() * 256; const ly = rand() * 256; const r = 4 + rand() * 11
-    ctx.fillStyle = rand() < 0.65 ? 'rgba(116,128,76,0.34)' : 'rgba(168,150,82,0.26)'
-    ctx.beginPath(); ctx.ellipse(lx, ly, r, r * (0.6 + rand() * 0.4), rand() * Math.PI, 0, TAU); ctx.fill()
-  }
-  const map = new THREE.CanvasTexture(c)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4
-
   // Clustered natural alpine limestone outcrops + smaller flanking scree rocks
   const placements: [number, number, number, number, number, number][] = [
     [-11.5, -0.34, 3.82, 0.52, 0.34, 0.42], [-12.05, -0.35, 3.50, 0.28, 0.20, 0.24],
@@ -366,10 +322,17 @@ function buildAlpineRocks(): THREE.Mesh {
     [-21.1, -0.35, 3.62, 0.32, 0.22, 0.27], [-22.2, -0.34, 3.24, 0.48, 0.30, 0.38],
     [-23.5, -0.34, 3.92, 0.50, 0.32, 0.42], [-23.85, -0.36, 3.45, 0.28, 0.19, 0.25],
   ]
+  const outcrops = placements.length
+  for (let i = 0; i < 154; i++) {
+    const [x,,z] = placements[i%outcrops]
+    const r = .023+.084*rand()**2
+    const cx = THREE.MathUtils.clamp(x+1.64*(rand()-.5),-24.18,-10.65)
+    const cz = THREE.MathUtils.clamp(z+1.70*(rand()-.5),2.57,4.34)
+    placements.push([cx,-.315,cz,r,r*(.43+.32*rand()),r*(.61+.37*rand())])
+  }
   const parts: THREE.BufferGeometry[] = []
   for (const [cx, cy, cz, sx, sy, sz] of placements) {
-    // Detail=1 faceted icosahedron gives sharp angular limestone planes rather than smooth blobby spheres
-    const g = new THREE.IcosahedronGeometry(1, 1)
+    const g = new THREE.IcosahedronGeometry(1, sx < .15 ? 0 : 1)
     const pos = g.getAttribute('position')
     const p1 = rand() * TAU; const p2 = rand() * TAU
     for (let i = 0; i < pos.count; i++) {
@@ -379,99 +342,95 @@ function buildAlpineRocks(): THREE.Mesh {
       pos.setXYZ(i, vx * sx * facet, vy * sy * facet * (vy < 0 ? 0.45 : flatTop), vz * sz * facet)
     }
     g.rotateY(rand() * TAU); g.translate(cx, cy, cz); g.computeVertexNormals()
+    const norm = g.getAttribute('normal'), uv = g.getAttribute('uv')
+    const colors = []
+    const tint = .78+.30*rand()
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const top = Math.abs(norm.getY(i)) > .62
+      const side = !top && Math.abs(norm.getX(i)) > Math.abs(norm.getZ(i))
+      uv.setXY(i,p1+(side ? z : x)/12.66,p2+(top ? z : -y+.21*x)/12.66)
+      const ao = tint*(.41+.59*THREE.MathUtils.smoothstep(y,-.32,-.31+sy*.72))
+      colors.push(ao,ao*.985,ao*.91)
+    }
+    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
     parts.push(g)
   }
   const merged = mergeGeometries(parts, false)
   for (const p of parts) p.dispose()
   if (!merged) throw new Error('Cannot merge alpine rocks.')
-  const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({
-    map, bumpMap: map, bumpScale: 0.045, roughness: 0.91, metalness: 0.02, envMapIntensity: 0.65,
-  }))
+  const material = new THREE.MeshStandardMaterial({
+    map, normalMap: map, vertexColors: true, roughness: .91, envMapIntensity: .65,
+  })
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      vec3 seam = texture2D(map,vMapUv).rgb;
+      float lichen = (1.-smoothstep(.13,.38,seam.r))*smoothstep(.37,.71,seam.g);
+      diffuseColor.rgb *= mix(vec3(.48),vec3(.38,.43,.21),lichen)*seam.r*seam.r;
+    `).replace('#include <normal_fragment_maps>', `
+      vec2 slope = (seam.gb-.5)*vec2(1.26,-1.26);
+      normal = normalize(tbn*vec3(slope,sqrt(max(.18,1.-dot(slope,slope)))));
+    `)
+  }
+  const mesh = new THREE.Mesh(merged,material)
   mesh.castShadow = mesh.receiveShadow = true
   return mesh
 }
 
-function buildAlpineFlora(): THREE.Mesh {
+function buildAlpineFlora(herbs: THREE.Texture, time: THREE.IUniform<number>) {
   const rand = seeded(4158)
-  const c = document.createElement('canvas')
-  c.width = 512; c.height = 256
-  const ctx = c.getContext('2d')!
-  ctx.clearRect(0, 0, 512, 256)
-
-  const drawTuft = (ox: number, withFlowers: boolean) => {
-    for (let i = 0; i < 52; i++) {
-      const bx = ox + 10 + rand() * 236
-      const h = 95 + rand() * 145
-      const lean = (rand() - 0.5) * 84
-      const w = 1.9 + rand() * 3.0
-      const grad = ctx.createLinearGradient(bx, 256, bx + lean, 256 - h)
-      grad.addColorStop(0, '#223115')
-      grad.addColorStop(0.55, rand() < 0.5 ? '#465d2c' : '#586e37')
-      grad.addColorStop(1, rand() < 0.35 ? '#7c8a4b' : '#657c3d')
-      ctx.fillStyle = grad
-      ctx.beginPath()
-      ctx.moveTo(bx - w, 256)
-      ctx.quadraticCurveTo(bx + lean * 0.45 - w * 0.4, 256 - h * 0.55, bx + lean, 256 - h)
-      ctx.quadraticCurveTo(bx + lean * 0.45 + w * 0.4, 256 - h * 0.55, bx + w, 256)
-      ctx.closePath(); ctx.fill()
-    }
-    if (!withFlowers) return
-    // Authentic Bernese Oberland blooms: cobalt Enzian gentian, golden arnica, alpine white saxifrage, alpine aster
-    const blooms = ['#2052c4', '#e5b528', '#f0ede0', '#b85074', '#265bd0']
-    for (let f = 0; f < 13; f++) {
-      const sx = ox + 28 + rand() * 200
-      const sh = 115 + rand() * 108
-      const lean = (rand() - 0.5) * 52
-      const tx = sx + lean; const ty = 256 - sh
-      ctx.strokeStyle = '#364b23'; ctx.lineWidth = 2.2
-      ctx.beginPath(); ctx.moveTo(sx, 256); ctx.quadraticCurveTo(sx + lean * 0.4, 256 - sh * 0.5, tx, ty); ctx.stroke()
-      const col = blooms[Math.floor(rand() * blooms.length)]
-      const pr = 4.6 + rand() * 2.8
-      ctx.fillStyle = col
-      for (let p = 0; p < 5; p++) {
-        const a = (p / 5) * TAU + rand() * 0.25
-        ctx.beginPath()
-        ctx.ellipse(tx + Math.cos(a) * pr * 0.85, ty + Math.sin(a) * pr * 0.85, pr * 0.75, pr * 0.44, a, 0, TAU)
-        ctx.fill()
+  const map = herbs.clone()
+  map.colorSpace = THREE.SRGBColorSpace
+  const pos: number[] = [], uv: number[] = [], colors: number[] = [], index: number[] = []
+  for (let i = 0; i < 372; i++) {
+    const x = -24.1+13.4*rand(), z = 2.62+1.68*rand()
+    const lush = .5+.5*Math.sin(x*1.9+2.16*Math.sin(z*4.1))
+    const h = .18+.16*rand()+.13*lush
+    const a = rand()*TAU
+    for (let k = 0; k < 2; k++) {
+      const c = Math.cos(a+k*1.69), s = Math.sin(a+k*1.69)
+      const row = k === 0 && rand() < .58*lush ? .5 : 0
+      const v = pos.length/3
+      for (const t of [0,1]) for (const side of [-1,1]) {
+        const width = h*(.51+.19*t)*side
+        pos.push(x+width*c-.26*h*t*s, -.33+t*h, z+width*s+.26*h*t*c)
+        uv.push(.25+k*.5+side*.244,row+.494-t*.488)
+        const gain = (.59+.58*t)*(.88+.22*lush)
+        colors.push(.83*gain,gain,.92*gain)
       }
-      ctx.fillStyle = col === '#e5b528' ? '#7a5210' : '#f4cf3e'
-      ctx.beginPath(); ctx.arc(tx, ty, pr * 0.38, 0, TAU); ctx.fill()
+      index.push(v,v+1,v+2,v+2,v+1,v+3)
     }
   }
-  drawTuft(0, false)
-  drawTuft(256, true)
-
-  const map = new THREE.CanvasTexture(c)
-  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4
-  const parts: THREE.BufferGeometry[] = []
-  // Organic clustered alpine grass & wildflower coverage hugging stone curbs and rock outcrops
-  for (let i = 0; i < 92; i++) {
-    const bx = -24.1 + rand() * 13.4
-    const bz = 2.48 + rand() * 1.94
-    const w = 0.42 + rand() * 0.22
-    const h = 0.24 + rand() * 0.16
-    const baseYaw = rand() * Math.PI
-    const flowerCell = rand() < 0.46 ? 0.5 : 0
-    for (let k = 0; k < 3; k++) {
-      const g = new THREE.PlaneGeometry(w, h)
-      const uv = g.getAttribute('uv')
-      for (let u = 0; u < uv.count; u++) uv.setX(u, uv.getX(u) * 0.5 + flowerCell)
-      g.translate(0, h * 0.5, 0)
-      g.rotateX((rand() - 0.5) * 0.16)
-      g.rotateY(baseYaw + (k * Math.PI) / 3)
-      g.translate(bx, -0.33, bz)
-      parts.push(g.toNonIndexed())
-      g.dispose()
-    }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3))
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2))
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+  geometry.setIndex(index)
+  geometry.computeVertexNormals()
+  const foliage = new THREE.MeshStandardMaterial({
+    map, vertexColors: true, alphaTest: .32, alphaToCoverage: true, roughness: .9, side: THREE.DoubleSide,
+    emissiveMap: map, emissive: 0x596130, envMapIntensity: .77,
+  })
+  foliage.onBeforeCompile = shader => {
+    shader.uniforms.breeze = time
+    shader.vertexShader = 'uniform float breeze;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      float gust = sin(.78*breeze+.32*position.x+.17*position.z);
+      float ripple = sin(1.32*breeze+1.8*position.x-1.7*position.z);
+      transformed.xz += (position.y+.33)*vec2(.034*ripple,-.106*gust-.041*ripple);
+    `)
   }
-  const merged = mergeGeometries(parts, false)
-  for (const p of parts) p.dispose()
-  if (!merged) throw new Error('Cannot merge alpine flora.')
-  const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({
-    map, alphaTest: 0.40, roughness: 0.88, side: THREE.DoubleSide,
-  }))
+  const mesh = new THREE.Mesh(geometry,foliage)
   mesh.receiveShadow = true
   return mesh
+}
+
+// Loaded with the nearby meadow so the planter shares its scans and wind clock.
+export function alpineTerrace(herbs: THREE.Texture, sward: THREE.Texture, limestone: THREE.Texture, time: THREE.IUniform<number>) {
+  const terrace = new THREE.Group()
+  terrace.add(terraceSoil(sward), buildAlpineRocks(limestone), buildAlpineFlora(herbs,time))
+  placeStation(terrace,'Männlichen')
+  return terrace
 }
 
 export function createMaennlichen(s: Surfaces) {
@@ -870,9 +829,7 @@ export function createMaennlichen(s: Surfaces) {
   poleMesh.castShadow = poleMesh.receiveShadow = true
 
   // Grounded +Z alpine meadow planter terrace (dressed granite coping) & yellow Wanderweg signpost
-  const soil = makeMeadowSoilMaterial()
   kit.box(s.concrete, -17.4, -4.68, 3.45, 14.2, 8.64, 2.45)
-  kit.box(soil, -17.4, -0.35, 3.48, 13.8, 0.08, 2.15)
   kit.box(s.stone, -17.4, -0.31, 2.24, 14.25, 0.16, 0.24)
   kit.box(s.stone, -17.4, -0.31, 4.62, 14.25, 0.16, 0.24)
   kit.box(s.stone, -24.44, -0.31, 3.43, 0.24, 0.16, 2.60)
@@ -898,6 +855,6 @@ export function createMaennlichen(s: Surfaces) {
   const group = kit.finish()
   group.name = 'maennlichen'
   const { flag, update } = buildSwissFlag(fpX, 5.2, fpZ)
-  group.add(guideMesh, poleMesh, flag, buildAlpineRocks(), buildAlpineFlora())
+  group.add(guideMesh, poleMesh, flag)
   return { group, update }
 }

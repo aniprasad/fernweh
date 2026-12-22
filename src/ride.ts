@@ -103,7 +103,7 @@ export class Ride {
         direction: this.sunlight, key: this.sun, fill: this.hemisphere, bounce: this.bounce, lamps: this.cabinLight,
       }, progress)
     } else {
-      this.landscape = await addScenery(this.scene, progress)
+      this.landscape = await addScenery(this.scene, this.other.car, progress)
     }
     await this.waitForGraphics()
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) {
@@ -241,12 +241,17 @@ export class Ride {
     if (mode === 'round' && this.route === 'wengen' && !this.stations) {
       if (!this.landscape) throw new Error('Landscape not loaded.')
       const { createStations } = await import('./stations')
-      const [stations, meadow] = await Promise.all([createStations(this.landscape.spruce), this.landscape.loadCloseups()])
+      const [stations, meadow] = await Promise.all([
+        createStations(this.landscape.spruce, this.other.car), this.landscape.loadCloseups(),
+      ])
       stations.group.add(meadow)
       this.stations = stations
       this.scene.add(this.stations.group)
     }
-    if (mode === 'round') await this.coast?.loadStations()
+    if (mode === 'round') {
+      await this.coast?.loadStations()
+      await this.city?.loadCommuters()
+    }
     await this.waitForGraphics()
     this.trip = new Journey(mode, this.route, this.trip.blueHour || this.trip.sunset)
     this.motionPixels = pixelBudget
@@ -328,17 +333,14 @@ export class Ride {
     const eye = this.camera.getWorldPosition(this.sun.target.position)
     const time = sway ? trip.clock : 0
     this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
-    this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds)
+    this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds, trip.quick)
     if (this.coast) {
       this.coast.update(time, trip, eye)
       this.passenger.lighting?.setLevel(this.cabinLight.value)
       this.other.lighting?.setLevel(this.cabinLight.value)
     }
     this.passenger.setDoorOpening(trip)
-    if (this.stations) {
-      this.stations.group.visible = !trip.quick
-      if (!trip.quick) this.stations.update(trip, sway)
-    }
+    this.stations?.update(trip, sway, eye)
 
     const nearStation = !trip.quick && Math.min(trip.fraction, 1 - trip.fraction) < .035
     const radius = nearStation ? 24 : 5

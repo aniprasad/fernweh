@@ -1022,7 +1022,7 @@ function getPassingMaterials(route: Route): PassingMaterials {
     exteriorDarkGlass: new THREE.MeshPhysicalMaterial({
       color: 0x23313d,
       transparent: true,
-      opacity: route === 'rio' ? .44 : route === 'nyc' ? 0.58 : 0.72,
+      opacity: route === 'rio' ? .44 : route === 'nyc' ? 0.58 : 0.54,
       roughness: 0.07,
       metalness: 0.08,
       clearcoat: 0.65,

@@ -91,7 +91,7 @@ function groundY(z: number): number {
 
 /** Smooth lower roadway top surface elevation; lowest structural soffit clears >= 40.2m over both channels. */
 function lowerDeckY(z: number): number {
-  if (z <= Z_MAN_LOWER_END) return 19.75
+  if (z <= Z_MAN_LOWER_END) return THREE.MathUtils.lerp(19.18,19.75,THREE.MathUtils.smoothstep(z,36,42))
   if (z < Z_MAN_ANCH) {
     const t = (z - Z_MAN_LOWER_END) / (Z_MAN_ANCH - Z_MAN_LOWER_END)
     const ease = t < 0.18 ? (t * t) / 0.36 : t - 0.09
@@ -409,11 +409,13 @@ function applyBridgeNight(
   kind: BridgeSurfaceKind,
   blueHour: THREE.IUniform<boolean>,
   deck: THREE.DataTexture,
+  scans: THREE.Texture,
 ) {
   mat.customProgramCacheKey = () => `queensboro-night-${kind}`
   mat.onBeforeCompile = shader => {
     shader.uniforms.blueHour = blueHour
     shader.uniforms.deck = { value: deck }
+    shader.uniforms.scans = { value: scans }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -427,6 +429,24 @@ function applyBridgeNight(
         vBridgeWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
         vBridgeNormal = normalize( mat3( modelMatrix ) * objectNormal );`,
       )
+    if (kind !== 'bronze') {
+      const surface = kind === 'road' ? `
+        vec2 p = vBridgeWorld.xz;
+        float grit = texture2D(scans,p/4.13).r-.5;
+        float wear = texture2D(scans,p/vec2(11.,23.)).r-.5;
+        float paint = smoothstep(.14,.24,diffuseColor.r);
+        float tone = 1.+.92*grit+1.35*wear-.15*smoothstep(.12,.3,-wear);
+        diffuseColor.rgb *= mix(tone,.81+.65*grit,paint);
+      ` : `
+        vec2 p = vec2(vBridgeWorld.x+vBridgeWorld.z*.523,vBridgeWorld.y+vBridgeWorld.z*.13);
+        float fleck = texture2D(scans,p/5.8).b-.5;
+        float stain = texture2D(scans,p/vec2(5.3,34.)).r-.5;
+        float grime = smoothstep(.02,.29,-stain-.35*fleck);
+        diffuseColor.rgb *= (1.+fleck*.43)*mix(vec3(1.),vec3(.86,.786,.713),grime);
+      `
+      shader.fragmentShader = 'uniform sampler2D scans;\n' + shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>\n{${surface}}`)
+    }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${BRIDGE_NIGHT_COMMON}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -1540,7 +1560,8 @@ function buildApproaches(b: Batcher, m: BridgeMaterials, lamps: Lamp[], curbLamp
   b.embankment(m.granite, sampleZs(Z_MAN_LOWER_END - 6, 84, 12), 10.6, z => lowerDeckY(z) - 0.85, 12.0, stoneMain, 4.2)
 
   // Manhattan Upper-Deck Steel Viaduct Bents (z=367 -> -40) + smooth grounded embankment (-40 -> -115)
-  for (let z = -38; z < Z_MAN_ANCH - 10; z += 26) {
+  for (let at = -38; at < Z_MAN_ANCH - 10; at += 26) {
+    const z = at === 14 ? 10 : at
     const pose = bridgePose(z)
     const yu = upperDeckY(z) - 1.2
     const yl = lowerDeckY(z)
@@ -1551,6 +1572,16 @@ function buildApproaches(b: Batcher, m: BridgeMaterials, lamps: Lamp[], curbLamp
         const p = toWorld(z, side * 9.3, yBase + hCol * 0.5)
         b.box(m.steel, p.x, p.y, p.z, 1.05, hCol, 1.15, pose.yaw, steelGirder, 5)
         b.box(m.steel, p.x, yu-.24, p.z, 1.31, .72, 1.58, pose.yaw, steelDark, 4)
+        // Cap the exposed river-facing column and carry its load into the
+        // lower parapet instead of leaving a bare post under the girder.
+        const foot = z > Z_MAN_LOWER_END ? yl+1.04 : 18.54
+        if (yu > foot+.7) {
+          b.box(m.steel,p.x,foot+.27,p.z,1.34,.55,1.58,pose.yaw,steelDark,4)
+          for (const dz of [-.6,.6]) {
+            b.beam(m.steel,toWorld(z+dz,side*9.3,foot+.5),toWorld(z+dz,side*9.3,yu-.26),
+              1.15,.077,steelGirder,3)
+          }
+        }
         if (z > Z_MAN_LOWER_END) {
           b.box(m.steel, p.x, yl+1.16, p.z, 1.29, .52, 1.46, pose.yaw, steelDark, 4)
           b.beam(m.steel, toWorld(z,side*9.3,yu-2.3), toWorld(z,side*7.1,yu), .42, .39, steelGirder, 4)
@@ -1807,11 +1838,11 @@ function buildTraffic(shade: THREE.Texture, blueHour: THREE.IUniform<boolean>): 
   return createTrafficFleet(lanes, 202659, bounds, new THREE.Vector3(0, 45, 420), shade, blueHour)
 }
 
-export function queensboro(shade: THREE.Texture, blueHour: THREE.IUniform<boolean>) {
+export function queensboro(shade: THREE.Texture, blueHour: THREE.IUniform<boolean>, scans: THREE.Texture) {
   const materials = createMaterials()
   const profile = deckProfile()
   for (const kind of ['steel','bronze','granite','road','concrete'] as const) {
-    applyBridgeNight(materials[kind], kind, blueHour, profile)
+    applyBridgeNight(materials[kind], kind, blueHour, profile, scans)
   }
   const batcher = new Batcher()
   const lamps: Lamp[] = []

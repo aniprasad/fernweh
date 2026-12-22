@@ -72,7 +72,7 @@ export function lightPaving(material: THREE.MeshStandardMaterial, lighting: Stre
     finish(shader, renderer)
     Object.assign(shader.uniforms, lighting)
     shader.vertexShader = 'varying vec2 onDeck;\n' + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\n onDeck = (modelMatrix*vec4(position,1.)).xz;')
+      '#include <project_vertex>', '#include <project_vertex>\n onDeck = (modelMatrix*vec4(transformed,1.)).xz;')
     shader.fragmentShader = `uniform bool blueHour; varying vec2 onDeck;\n${streetSpill}\n` + shader.fragmentShader.replace(
       '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (blueHour) totalEmissiveRadiance += diffuseColor.rgb * spill(onDeck) * vec3(.54,.45,.34);

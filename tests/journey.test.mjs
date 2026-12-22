@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Frustum, Group, Matrix4, PerspectiveCamera, Texture, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { streetTrees } from '../src/cityTrees.ts'
+import { avenueCrossing, fareCustomer } from '../src/commuters.ts'
 import { Journey } from '../src/journey.ts'
 import { hangerHeight, placeCar, rioLower } from '../src/lift.ts'
 import { clearOfRoad, onPraiaRoad, ring } from '../src/praiaRoads.ts'
@@ -11,9 +13,12 @@ import { buildCoastField } from '../src/rioBayCoast.ts'
 import { parseElevation } from '../src/rioLand.ts'
 import { rioSun } from '../src/rioLight.ts'
 import { rioVisitors } from '../src/rioVisitors.ts'
+import { ferryService } from '../src/riverLife.ts'
 import { printSize } from '../src/postcard.ts'
 import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
+import { visitorCast } from '../src/visitors.ts'
+import { hikingPaths } from '../src/walkers.ts'
 
 function walk(trip, seconds = 30) {
   trip.interact()
@@ -462,6 +467,107 @@ test('the terrace photographer raises a camera to eye level and the same clock r
   assert.ok(pose(2.7).distanceTo(raised) < 1e-6)
 })
 
+async function castFor(folder, names) {
+  const bytes = readFileSync(new URL(`../public/${folder}/visitors.glb`,import.meta.url))
+  const models = await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')
+  return visitorCast(models,new Texture(),names)
+}
+
+test('the commuter reaches the fare display twice, without moving the other copy of that model', async () => {
+  const { place, animations } = await castFor('new-york',{tweed:'m004'})
+  let page
+  const group = place([fareCustomer(animations, value=>{ page=value }),['tweed','wait',0,0,0,0,0,.973]])
+  function fingertip(t) {
+    group.update(t,new Vector3(-14,1.62,-2))
+    const [customer,other] = group.group.children
+    const finger = rig => rig.getObjectByName('m_Bip01_L_Finger12').getWorldPosition(new Vector3())
+    assert.ok(finger(other).y<.95)
+    return finger(customer)
+  }
+  assert.ok(fingertip(0).y<.95)
+  assert.equal(page,'fares')
+  const first = fingertip(2.93)
+  assert.equal(page,'single')
+  assert.ok(fingertip(3.6).z > -4.61)
+  assert.equal(page,'single')
+  const second = fingertip(4.4)
+  assert.equal(page,'reader')
+  for (const p of [first,second]) {
+    assert.ok(Math.abs(p.x+11.85)<.22 && p.y>1 && p.y<1.53)
+    assert.ok(p.z > -4.72 && p.z < -4.67,'the last joint stops just short of the glass')
+  }
+  assert.ok(first.y-second.y>.07)
+  assert.ok(fingertip(6).y<.95)
+  assert.equal(page,'reader')
+  assert.ok(fingertip(2.93).distanceTo(first)<1e-6)
+  assert.equal(page,'single')
+})
+
+test('on the Wengen trail the pack follows an upright hiker and a frozen clock fixes the pose', async () => {
+  const { place } = await castFor('wengen',{vest:'m009'})
+  const [walk] = hikingPaths().low
+  const people = place([{person:'vest',walk,pack:0x384556}])
+  const rig = people.group.children[0]
+  const at = name => rig.getObjectByName(name).getWorldPosition(new Vector3())
+  function sample(t) {
+    const step = walk(t)
+    people.update(t,step.position)
+    const torso = at('m_Bip01_Neck').sub(at('m_Bip01_Spine')).normalize()
+    const forward = new Vector3(Math.sin(step.yaw),0,Math.cos(step.yaw))
+    assert.ok(torso.dot(forward)>-.09,'the walker does not pitch back into the hill')
+    const foot = at('m_Bip01_L_Foot')
+    const height = step.position.y + step.gradeX*(foot.x-step.position.x) + step.gradeZ*(foot.z-step.position.z)
+    assert.ok(foot.y-height>.06 && foot.y-height<.38)
+    const pack = rig.getObjectByName('Daypack')
+    return new Vector3(0,122,-22).applyMatrix4(pack.matrixWorld)
+  }
+  const start = sample(73)
+  assert.ok(start.distanceTo(sample(73))<1e-7)
+  assert.ok(start.distanceTo(sample(75))>1)
+  assert.ok(start.distanceTo(sample(73))<1e-7)
+})
+
+test('the passing cabin carries the rendered skin even when the passenger pose is frozen', async () => {
+  const { place } = await castFor('wengen',{shell:'m022'})
+  const people = place([['shell','talk',1.12,.01,-.49,.26,12.03]])
+  const cabin = new Group()
+  cabin.add(people.group)
+  const { skeleton } = people.group.getObjectByProperty('isSkinnedMesh',true)
+  const neck = skeleton.bones.findIndex(b=>b.name.endsWith('_Neck'))
+  skeleton.computeBoneTexture()
+  for (const x of [12,9,12]) {
+    cabin.position.set(x,1700+x*.63,40)
+    people.update(3,new Vector3(0,1706,40))
+    const skin = new Matrix4().fromArray(skeleton.boneMatrices,16*neck)
+    skin.multiply(skeleton.boneInverses[neck].clone().invert())
+    const position = new Vector3().setFromMatrixPosition(skin)
+    assert.ok(position.distanceTo(skeleton.bones[neck].getWorldPosition(new Vector3()))<.001)
+  }
+})
+
+test('on steep ground the uphill lean does not rotate a planted shoe through the trail', async () => {
+  const { place } = await castFor('wengen',{vest:'m009',fleece:'f012'})
+  for (const [i,walk] of hikingPaths().low.entries()) {
+    const rig = place([{person:i ? 'fleece' : 'vest',walk,pack:0x284d4f}])
+    const joint = name => rig.group.getObjectByName(`${i?'f':'m'}_Bip01_${name}`).getWorldPosition(new Vector3())
+    let uphill = 0
+    for (let t=0;t<100;t+=.1) {
+      const step = walk(t)
+      if (Math.abs(step.incline)<.16 || step.speed<1) continue
+      const p = step.position
+      rig.update(t,p)
+      const height = v => v.y-p.y-step.gradeX*(v.x-p.x)-step.gradeZ*(v.z-p.z)
+      for (const side of ['L','R']) assert.ok(height(joint(`${side}_Toe0`))>-.012)
+      if (step.incline>0) {
+        uphill++
+        const torso = joint('Neck').sub(joint('Spine')).normalize()
+        assert.ok(torso.dot(new Vector3(Math.sin(step.yaw),0,Math.cos(step.yaw)))>0)
+      }
+    }
+    assert.ok(uphill>10)
+  }
+})
+
 test('the bay measures clearance from land and moves a near-shore course into open water', () => {
   const sun = new Vector3(-.86,.5,-.26).normalize()
   const coast = buildCoastField((x, z) => Math.hypot(x,z) < 300 ? 24 : 0, sun)
@@ -643,9 +749,36 @@ test('manual island exploration respects the pier entrance, rails and guided ret
   assert.equal(trip.action, 'Ride to Manhattan')
 })
 
+function cityData(file) {
+  const data = readFileSync(new URL(`../public/new-york/${file}`, import.meta.url))
+  return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+}
+
+test('island groves leave headroom along the actual pier walk and reflect only their silhouettes', () => {
+  const maps = { roads:new Texture(), shade:new Texture(), sprigs:new Texture(), crowns:new Texture() }
+  const trees = streetTrees(cityData('trees.bin'),maps,{value:0},{blueHour:{value:false},lampMap:{value:new Texture()}})
+  const reflection = trees.getObjectByName('city-trees-reflection')
+  assert.ok(reflection.layers.isEnabled(1) && !reflection.layers.isEnabled(0))
+  const centre = new Vector3()
+  let besideWalk = 0
+  for (const tree of trees.children) {
+    const { aPosScale } = tree.geometry.attributes
+    if (!aPosScale) continue
+    assert.ok(!tree.layers.isEnabled(1))
+    for (let i=0;i<aPosScale.count;i++) {
+      centre.fromBufferAttribute(aPosScale,i)
+      const radius = aPosScale.getW(i)
+      assert.ok(tree.geometry.boundingSphere.containsPoint(centre))
+      if (centre.z<846 || centre.z>952 || Math.abs(centre.x+24.4)>12) continue
+      besideWalk++
+      assert.ok(centre.y-radius>10 || centre.y+radius<7 || Math.abs(centre.x+24.4)-radius>2)
+    }
+  }
+  assert.ok(besideWalk>0)
+})
+
 function cityFleet(blueHour) {
-  const data = readFileSync(new URL('../public/new-york/lanes.bin', import.meta.url))
-  return avenueTraffic(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), undefined, blueHour)
+  return avenueTraffic(cityData('lanes.bin'), undefined, blueHour)
 }
 
 function streetScene() {
@@ -695,6 +828,26 @@ test('the front of each Second Avenue lane waits behind the crosswalk and starts
   assert.deepEqual(atLight(22),waiting)
   assert.equal(avenueLight(29),'green')
   assert.ok(atLight(29)[0]<20)
+})
+
+test('commuters step off opposite curbs on red and clear the path of the next vehicles', () => {
+  const pedestrians = avenueCrossing()
+  const traffic = streetScene(), eye = new Vector3(6,20,23)
+  for (const t of [16,64]) {
+    const before = pedestrians.map(walk=>walk(t-.25).position.z)
+    assert.equal(avenueLight(t-.25),'amber')
+    assert.ok(pedestrians.every(walk=>walk(t-.25).speed===0))
+    assert.equal(avenueLight(t+1),'red')
+    assert.ok(pedestrians.every(walk=>walk(t+1).speed>0))
+    for (let i=0;i<15;i+=.25) {
+      const vehicles = traffic(t+i,eye)
+      for (const walk of pedestrians) {
+        const {position:p} = walk(t+i)
+        assert.ok(vehicles.every(([x,,z])=>Math.abs(p.x-5.4-x)>3.5 || Math.abs(p.z-z)>1.75))
+      }
+    }
+    assert.deepEqual(pedestrians.map(walk=>walk(t+15).position.z),before.reverse())
+  }
 })
 
 test('the cars along East 60th stay parked as traffic turns past the first tram tower', () => {
@@ -751,4 +904,26 @@ test('a ferry riding the tide is stable at rest and moves continuously through t
     assert.ok(Math.abs(elevations[i]-elevations[i-1]) < .02, 'no abrupt heave between frames')
   }
   assert.equal(height(140),start)
+})
+
+test('the pier wakes stay attached to their hulls when the view changes or the clock is restored', () => {
+  const fleet = ferryService({value:true})
+  const pier = new Vector3(-24,8,847)
+  function snapshot(t, eye) {
+    fleet.update(t,eye)
+    return fleet.wakes.map(({course,scale},i)=>{
+      const hull = fleet.group.children[i]
+      const {x,z} = hull.position
+      assert.ok(Math.hypot(course.x-x,course.y-z)<1e-5)
+      assert.ok(Math.abs(course.z-Math.sin(hull.rotation.y))<1e-5)
+      assert.ok(Math.abs(course.w-Math.cos(hull.rotation.y))<1e-5)
+      assert.equal(scale,hull.scale.x)
+      return [...course.toArray(),hull.position.y,hull.rotation.x,hull.rotation.z]
+    })
+  }
+  const here = snapshot(277.7,pier)
+  assert.ok(here.some(([x,z])=>Math.abs(x-pier.x)<40 && Math.abs(z-pier.z)<150))
+  assert.deepEqual(snapshot(277.7,new Vector3(1,72,500)),here)
+  assert.notDeepEqual(snapshot(278,pier),here)
+  assert.deepEqual(snapshot(277.7,pier),here)
 })

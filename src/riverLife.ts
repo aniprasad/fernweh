@@ -1,9 +1,9 @@
 import * as THREE from 'three'
-import { Architecture } from './architecture'
-import { boatyard } from './boatyard'
-import { halos, type Lamp } from './lamps'
-import { bystanders, trail } from './walkers'
-import { waterHeight } from './tidalWater'
+import { Architecture } from './architecture.ts'
+import { boatyard } from './boatyard.ts'
+import { halos, type Lamp } from './lamps.ts'
+import { bystanders, trail } from './walkers.ts'
+import { waterHeight } from './tidalWater.ts'
 
 export function quays(buffer: ArrayBuffer, blueHour: THREE.IUniform<boolean>) {
   const banks = new Int16Array(buffer)

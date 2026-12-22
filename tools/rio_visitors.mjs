@@ -6,7 +6,7 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 
-const { models, clips, size } = JSON.parse(readFileSync(0, 'utf8'))
+const { route = 'rio', models, clips, size } = JSON.parse(readFileSync(0, 'utf8'))
 const manager = new THREE.LoadingManager()
 // Pillow has already decoded and packed the maps.
 manager.addHandler(/\.tga$/i, { setPath() {}, load: () => new THREE.Texture() })
@@ -144,9 +144,11 @@ globalThis.FileReader = class {
 const credits = readFileSync('public/rio/credits.txt','utf8').replaceAll('\r\n','\n')
 const source = credits.indexOf('Microsoft Rocketbox (MIT)')
 if (source < 0) throw new Error('Missing Rocketbox notice')
+const notice = credits.slice(source).trim()
+const cast = { 'new-york': 'The New York cast', wengen: 'The Alpine cast' }[route]
 const exporter = new GLTFExporter()
 exporter.register(writer => ({
-  afterParse() { writer.json.asset.copyright = credits.slice(source).trim() },
+  afterParse() { writer.json.asset.copyright = cast ? notice.replace('The full journey', cast) : notice },
 }))
 const data = await exporter.parseAsync(scene, { binary: true, animations })
-writeFileSync('public/rio/visitors.glb', new Uint8Array(data))
+writeFileSync(`public/${route}/visitors.glb`, new Uint8Array(data))

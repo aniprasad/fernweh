@@ -1,9 +1,8 @@
 import * as THREE from 'three'
-import { Architecture, loadSurfaces, sign, type Surfaces } from './architecture'
+import { addBicycle, Architecture, bayEntrance, decking, frame, loadSurfaces, sign, wornPaving, type Surfaces } from './architecture'
 import { routes } from './journey'
 import { halos, type Lamp } from './lamps'
-import { bystanders, trail } from './walkers'
-import { avenueLight, avenueSignal } from './traffic'
+import { avenueLight } from './traffic'
 
 type Vec3 = [number, number, number]
 type Finish = THREE.Material | number
@@ -27,15 +26,6 @@ function seeded(seed: number) {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0
     return s / 4294967296
   }
-}
-
-function frame(cx: number, cy: number, cz: number, yaw = 0) {
-  const cos = Math.cos(yaw), sin = Math.sin(yaw)
-  return (lx: number, ly: number, lz: number): Vec3 => [
-    cx + lx * cos + lz * sin,
-    cy + ly,
-    cz - lx * sin + lz * cos,
-  ]
 }
 
 function makePalette(s: Surfaces) {
@@ -124,22 +114,47 @@ function drawArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: num
   ctx.restore()
 }
 
-function makeSigns() {
-  const txt = (
-    ctx: CanvasRenderingContext2D,
-    s: string,
-    x: number,
-    y: number,
-    spec: string,
-    col: string,
-    align: CanvasTextAlign = 'left',
-  ) => {
-    ctx.fillStyle = col
-    ctx.font = `${spec} ${FONT}`
-    ctx.textAlign = align
-    ctx.fillText(s, x, y)
-  }
+type FarePage = 'fares' | 'single' | 'reader'
 
+function txt(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, spec: string, col: string,
+  align: CanvasTextAlign = 'left') {
+  ctx.fillStyle = col
+  ctx.font = `${spec} ${FONT}`
+  ctx.textAlign = align
+  ctx.fillText(s, x, y)
+}
+
+function drawFare(ctx: CanvasRenderingContext2D, page: FarePage) {
+  ctx.fillStyle = '#161b22'; ctx.fillRect(0, 0, 256, 384)
+  ctx.fillStyle = '#c62a24'; ctx.fillRect(0, 0, 256, 56)
+  txt(ctx, 'TRAMWAY FARE', 128, 37, '700 23px', '#f5f4ef', 'center')
+  const button = (label: string, y: number, active: boolean) => {
+    ctx.fillStyle = active ? '#244b3c' : '#252c35'
+    ctx.fillRect(22, y - 24, 212, 48)
+    ctx.strokeStyle = active ? '#28c766' : '#4a5562'; ctx.lineWidth = 2
+    ctx.strokeRect(22, y - 24, 212, 48)
+    txt(ctx, label, 128, y + 7, '600 19px', '#f5f4ef', 'center')
+  }
+  if (page === 'fares') {
+    txt(ctx, 'SELECT A FARE', 128, 91, '500 15px', '#b6c2cb', 'center')
+    button('SINGLE RIDE', 140, true)
+    button('ROUND TRIP', 200, false)
+    button('ADD VALUE', 260, false)
+  } else {
+    txt(ctx, 'SINGLE RIDE', 128, 108, '700 25px', '#f5f4ef', 'center')
+    txt(ctx, 'To Roosevelt Island', 128, 141, '500 18px', '#b6c2cb', 'center')
+    if (page === 'single') {
+      button('CONTINUE', 200, true)
+      button('BACK', 260, false)
+    } else {
+      txt(ctx, 'USE CARD READER', 128, 211, '600 20px', '#5ee39c', 'center')
+      drawArrow(ctx, 128, 262, 26, 'down', '#5ee39c')
+    }
+  }
+  txt(ctx, 'TAP AT GATE TO BOARD', 128, 356, '500 15px', '#9aa5b0', 'center')
+}
+
+function makeSigns() {
   const paintPanelBg = (ctx: CanvasRenderingContext2D, w: number, h: number, accentBottom = true) => {
     const g = ctx.createLinearGradient(0, 0, 0, h)
     g.addColorStop(0, '#1e2228')
@@ -253,20 +268,28 @@ function makeSigns() {
     txt(ctx, 'FARE GATE', 96, 224, '500 17px', '#9ca6b0', 'center')
   }, { roughness: 0.24, metalness: 0.12, emissive: 0.36 })
 
-  const kioskScreen = sign(256, 384, ctx => {
-    ctx.fillStyle = '#161b22'; ctx.fillRect(0, 0, 256, 384)
-    ctx.fillStyle = '#c62a24'; ctx.fillRect(0, 0, 256, 56)
-    txt(ctx, 'TRAMWAY FARE', 128, 37, '700 23px', '#f5f4ef', 'center')
-    const btns = ['SINGLE RIDE', 'ROUND TRIP', 'ADD VALUE', 'INFO & HOURS']
-    btns.forEach((label, i) => {
-      const y = 84 + i * 62
-      ctx.fillStyle = i === 0 ? '#244b3c' : '#252c35'
-      ctx.fillRect(22, y, 212, 48)
-      ctx.strokeStyle = i === 0 ? '#28c766' : '#4a5562'; ctx.lineWidth = 2; ctx.strokeRect(22, y, 212, 48)
-      txt(ctx, label, 128, y + 31, '600 19px', '#f5f4ef', 'center')
-    })
-    txt(ctx, 'TAP AT GATE TO BOARD', 128, 356, '500 15px', '#9aa5b0', 'center')
-  }, { roughness: 0.22, metalness: 0.10, emissive: 0.42 })
+  const glass = { roughness: .22, metalness: .10, emissive: .42 }
+  const fareHeader = sign(512,112,ctx=>{
+    ctx.fillStyle = '#ac281e'; ctx.fillRect(0,0,512,112)
+    drawTramIcon(ctx,55,56,65)
+    txt(ctx,'Tickets',114,78,'700 64px','#faf8f2')
+    txt(ctx,'TRAMWAY',488,68,'600 28px','#f2dacf','right')
+  },{emissive:.16})
+  const kioskScreen = sign(256,384,ctx => drawFare(ctx,'fares'),glass)
+  const pages: FarePage[] = ['fares','single','reader']
+  const activeScreen = sign(256,384*pages.length,ctx => {
+    for (const page of pages) {
+      drawFare(ctx,page)
+      ctx.translate(0,384)
+    }
+  },glass)
+  const display = activeScreen.map
+  if (!display) throw new Error('Missing fare screen texture')
+  display.repeat.y = 1/pages.length
+  const showFare = (page: FarePage) => {
+    display.offset.y = 1-(1+pages.indexOf(page))/pages.length
+  }
+  showFare('fares')
 
   const stairsSign = sign(640, 144, ctx => {
     paintPanelBg(ctx, 640, 144, false)
@@ -403,6 +426,9 @@ function makeSigns() {
     routeBoard,
     gateReader,
     kioskScreen,
+    fareHeader,
+    activeScreen,
+    showFare,
     stairsSign,
     elevatorSign,
     clockFace,
@@ -569,6 +595,12 @@ function addUrbanBench(kit: Architecture, p: Palette, x: number, y: number, z: n
   }
   for (const [sy, sz] of [[0.67, -0.21], [0.82, -0.235]]) {
     kit.box(p.s.timber, ...pt(0, sy, sz), len, 0.10, 0.04, -0.16, yaw)
+  }
+  for (const sx of [-len*.38,len*.38]) {
+    kit.contactPad(...pt(sx,.007,0),.54,.95,yaw)
+    kit.beam(p.s.steel,pt(sx,.406,.117),pt(sx,.641,.117),.037)
+    kit.beam(p.s.steel,pt(sx,.641,-.18),pt(sx,.641,.141),.044)
+    for (const dz of [-.145,.145]) kit.rod(p.s.metal,pt(sx,.478,dz),pt(sx,.484,dz),.012,6)
   }
 }
 
@@ -819,9 +851,24 @@ function secondAvenue(kit: Architecture, p: Palette, planting: GrassSwayer) {
   ].map(light => ({ ...light, lens: new THREE.MeshBasicMaterial() }))
   kit.box(p.s.paving,-12,curb-.16,11.06,48,.32,2.94)
   kit.box(p.s.concrete,-12,curb-.15,12.63,48,.30,.21)
+  kit.box(p.s.paving,-15.2,curb-.17,8.93,3.39,.34,1.33)
+  kit.box(p.s.paving,-6.06,curb-.20,6.21,8.08,.32,3.55)
+  kit.box(p.s.paving,-8.3,curb-.20,8.81,3.49,.32,1.66)
+  for (const x of [-16.74,-13.66]) {
+    kit.rod(C.curbDark,[x,curb,9.16],[x,curb+.78,9.16],.079,8)
+    kit.rod(C.cladSilver,[x,curb+.65,9.16],[x,curb+.72,9.16],.082,8)
+  }
+  for (const x of [-31.3,-9.7,5.5]) {
+    kit.box(C.charcoal,x,-5.606,13.08,1.11,.068,.52)
+    for (let i=-5;i<=5;i++) kit.box(C.curbDark,x+i*.09,-5.563,13.08,.043,.024,.49)
+  }
   for (let i = -34; i < 12; i+=2) {
     kit.box(C.curbDark,i,curb+.002,11.06,.025,.006,2.94)
-    if (i < -13 || i > -6) kit.rod(p.s.steel,[i,curb,12.28],[i,curb+.89,12.28],.081)
+    if ((i < -13 || i > -6) && i < 10) {
+      kit.rod(p.s.steel,[i,curb,12.28],[i,curb+.89,12.28],.081)
+      kit.rod(C.cladSilver,[i,curb+.69,12.28],[i,curb+.74,12.28],.083)
+      kit.contactPad(i,curb+.006,12.28,.52,.48)
+    }
   }
   const street = sign(512,112,ctx => {
     ctx.fillStyle = '#12553f'
@@ -871,6 +918,11 @@ function secondAvenue(kit: Architecture, p: Palette, planting: GrassSwayer) {
     for (let j = -5; j <= 5; j++) {
       kit.box(0xe2a846, x+j*.212, -5.589, z+(z>20 ? -.49 : .49), .17, .012, .43)
     }
+    for (const [x,z] of [[-19.5,19.1],[2,29.6],[15.7,22.14],[-9.12,26.61]]) {
+      kit.rod(C.charcoal,[x,-5.64,z],[x,-5.588,z],.438,18)
+      kit.rod(C.curbDark,[x,-5.588,z],[x,-5.582,z],.36,18)
+      for (let i=-3;i<=3;i++) kit.box(C.charcoal,x,-5.575,z+i*.083,.61-.025*i*i,.01,.023)
+    }
   }
   for (const sx of [-8.75,-6.08,-3.41]) {
     kit.box(p.s.steel,sx,-3.58,4.38,2.5,3.93,.08)
@@ -900,18 +952,9 @@ function secondAvenue(kit: Architecture, p: Palette, planting: GrassSwayer) {
   }
   addCart(kit,p,-23.4,curb,10.07)
   p.lamps.push([-23.4,curb+1.57,10.46,0xffc27d,.067])
-  const pedestrians = trail([[-34,curb,11.18],[-14,curb,11.18],[10,curb,11.18]],1.35,8,[0x455165,0x8d593b],[-.86,-.42])
-  const crossing = trail([[11.4,-5.6,13.27],[11.4,-5.6,34.24]],1.74,.22,[0xb1532c,0x46717f],[-.86,-.42],avenueSignal)
-  const group = new THREE.Group()
-  group.add(pedestrians.group, crossing.group)
-  return {
-    group,
-    update(seconds: number) {
-      const active = avenueLight(seconds)
-      for (const {state,lit,lens} of lamps) lens.color.setHex(state === active ? lit : 0x271f1d)
-      pedestrians.update(seconds)
-      crossing.update(seconds)
-    },
+  return (seconds: number) => {
+    const active = avenueLight(seconds)
+    for (const {state,lit,lens} of lamps) lens.color.setHex(state === active ? lit : 0x271f1d)
   }
 }
 
@@ -954,16 +997,40 @@ function parasol(x: number, y: number, z: number) {
   return mesh
 }
 
+function fareMachines(kit: Architecture, p: Palette, signs: Signs) {
+  const { steel,metal,red,glass,light } = p.s
+  for (const [i,x] of [-11.85,-10.95].entries()) {
+    kit.contactPad(x,.008,-4.98,1.34,1.52)
+    kit.box(steel,x,.975,-5.02,.78,1.95,.47)
+    kit.box(metal,x,1.008,-4.79,.721,1.786,.04)
+    kit.box(C.charcoal,x,1.24,-4.753,.535,.756,.055)
+    kit.panel(i === 0 ? signs.activeScreen : signs.kioskScreen,x,1.24,-4.722,.44,.66,0)
+    kit.panel(glass,x,1.24,-4.719,.473,.692,0)
+    kit.box(red,x,1.804,-4.751,.716,.176,.047)
+    kit.panel(signs.fareHeader,x,1.804,-4.725,.698,.151)
+    kit.box(steel,x,1.682,-4.679,.739,.053,.23)
+    kit.box(light,x,1.65,-4.632,.58,.014,.035)
+    kit.box(C.charcoal,x,.537,-4.76,.49,.201,.053)
+    kit.box(metal,x,.45,-4.706,.52,.027,.132)
+    kit.box(C.charcoal,x-.092,.812,-4.73,.316,.097,.09)
+    kit.box(p.signalGreen,x-.092,.826,-4.679,.214,.012,.008)
+    kit.box(steel,x+.19,.792,-4.721,.138,.19,.134,-.12)
+    for (let i=0;i<12;i++) {
+      kit.box(i===11 ? 0x479778 : 0x929591,x+.151+(i%3)*.039,.842-Math.floor(i/3)*.032,
+        -4.641,.027,.019,.009)
+    }
+    for (let i=0;i<7;i++) kit.box(C.charcoal,x,.184+i*.021,-4.761,.497,.011,.025)
+    for (const side of [-1,1]) {
+      for (const y of [.357,1.02,1.62]) kit.rod(steel,[x+side*.319,y,-4.768],[x+side*.319,y,-4.751],.011,6)
+    }
+    p.lamps.push([x,1.612,-4.633,0xffe7bc,.043,.47])
+  }
+}
+
 function buildManhattan(p: Palette, signs: Signs) {
   const kit = new Architecture()
   const grass = new GrassSwayer()
-  const pavement = secondAvenue(kit,p,grass)
-  const people = bystanders([
-    [-11.74,0,-4.17,3.08,9],[-10.85,0,2.11,.77,4],
-    [-7.42,0,2.18,.89,14],[-21.93,0,1.83,-1.62,2],
-    [-23.37,-5.59,9.18,.30,16],[-21.79,-5.44,10.06,-1.74,5],
-    [-9.84,-5.44,12.15,.45,25],[4.94,-5.44,12.08,2.27,8],
-  ],true)
+  const updateSignal = secondAvenue(kit,p,grass)
   const groundY = -5.6
   const footY = -7.2
   const subH = Math.abs(footY)
@@ -1027,15 +1094,7 @@ function buildManhattan(p: Palette, signs: Signs) {
     addPlazaLamp(kit, p, lx, 0, lz, 3.85)
   }
 
-  // Twin NYC stainless-steel Transit Fare Vending Machines tucked at z=-4.95 (facing +Z, outside |z|<=3.65)
-  for (const kx of [-11.85, -10.95]) {
-    kit.contactPad(kx, 0.005, -4.92, 0.88, 0.68)
-    kit.box(p.s.steel, kx, 0.96, -5.02, 0.74, 1.92, 0.44)
-    kit.box(p.s.metal, kx, 0.96, -4.79, 0.68, 1.82, 0.04)
-    kit.panel(signs.kioskScreen, kx, 1.24, -4.762, 0.44, 0.66, 0)
-    kit.box(p.s.red, kx, 1.78, -4.76, 0.64, 0.14, 0.03)
-    kit.box(C.charcoal, kx, 0.54, -4.76, 0.48, 0.24, 0.04)
-  }
+  fareMachines(kit,p,signs)
 
   // 2. Street-Level Circulation Cue A: Steel Switchback Staircase (-Z side down to street y=-5.6)
   for (const sx of [-17.58, -14.92]) {
@@ -1110,6 +1169,13 @@ function buildManhattan(p: Palette, signs: Signs) {
   kit.box(p.s.metal, elX, elTop + 0.32, elZ, elW + 0.38, 0.03, elD + 0.38)
   kit.box(p.s.metal, elX - 0.42, 1.14, elZ - elD * 0.5 + 0.04, 0.80, 2.24, 0.06)
   kit.box(p.s.metal, elX + 0.42, 1.14, elZ - elD * 0.5 + 0.04, 0.80, 2.24, 0.06)
+  for (const side of [-1,1]) {
+    kit.box(p.s.metal,elX+side*.43,groundY+1.27,elZ+elD*.5+.041,.848,2.23,.06)
+    kit.box(C.charcoal,elX+side*1.08,groundY+1.27,elZ+elD*.5+.041,.39,2.27,.13)
+    kit.box(p.s.steel,elX+side*.88,.64,elZ-.74,.08,9.71,.09)
+  }
+  kit.box(p.s.steel,elX,groundY+2.64,elZ+elD*.5+.04,2.61,.48,.14)
+  addSignPanel(kit,p,signs.elevatorSign,elX,groundY+2.64,elZ+elD*.5+.126,2.12,.43,.03,0)
   kit.box(p.s.steel, elX, 1.14, elZ - elD * 0.5 + 0.03, 0.03, 2.24, 0.07)
   kit.box(p.s.steel, elX + 1.04, 1.02, elZ - elD * 0.5 - 0.02, 0.16, 0.34, 0.05)
   kit.box(p.signalGreen, elX + 1.04, 1.06, elZ - elD * 0.5 - 0.05, 0.04, 0.04, 0.02)
@@ -1174,8 +1240,9 @@ function buildManhattan(p: Palette, signs: Signs) {
     4.36,
     8.55,
   )
-  addQueueStanchions(kit, p, [-6.45, -5.05, -3.65], 3.45)
-  addQueueStanchions(kit, p, [-6.45, -5.05, -3.65], -3.45)
+  // Keep the seat and its approach on the public side of the queue belt.
+  addQueueStanchions(kit, p, [-7.28, -6.56], 3.45)
+  addQueueStanchions(kit, p, [-7.28, -6.56], -3.45)
   addUrbanBench(kit, p, -5.05, 0, -3.96, 2.5, 0)
   addUrbanBench(kit, p, -5.05, 0, 3.96, 2.5, Math.PI)
   for (const qz of [-2.88, 2.88]) kit.box(p.s.metal, -4.85, 0.002, qz, 3.8, 0.003, 0.045)
@@ -1206,6 +1273,17 @@ function buildManhattan(p: Palette, signs: Signs) {
   kit.box(C.cladSilver, -11.42, 3.58, 0, 2.40, 0.05, 9.96)
   kit.box(p.s.metal, -11.42, 3.91, 0, 2.58, 0.04, 10.26)
   kit.box(p.s.red, -12.69, 3.62, 0, 0.04, 0.06, 10.22)
+  for (let i=0;i<14;i++) {
+    const z = -4.87+i*.75
+    kit.box(p.s.steel,-11.42,3.552,z,2.39,.012,.018)
+    for (const x of [-12.54,-10.28]) kit.rod(p.s.metal,[x,3.539,z],[x,3.556,z],.024,6)
+  }
+  for (const z of [-4.77,4.77]) {
+    kit.rod(p.s.metal,[-11.84,3.367,z],[-11.84,3.586,z],.049)
+    kit.rod(0xc4bca9,[-11.84,3.345,z],[-11.84,3.427,z],.125,12)
+    kit.rod(0x20242a,[-11.84,3.268,z],[-11.84,3.347,z],.089,12)
+    kit.contactPad(-11.55,.009,.83*z,2.25,1.78)
+  }
   for (const lz of [-3.3, -1.1, 1.1, 3.3]) {
     kit.box(p.s.steel, -11.4, 3.53, lz, 1.85, 0.04, 0.20)
     kit.box(p.s.light, -11.4, 3.515, lz, 1.76, 0.024, 0.12)
@@ -1266,6 +1344,7 @@ function buildManhattan(p: Palette, signs: Signs) {
     kit.beam(p.s.steel, [7.55, 6.65, rz], [3.25, 8.48, rz], 0.11, 0.11)
   }
   for (const lz of [-1.4, 1.4, 3.8]) kit.box(p.s.light, 5.4, 8.42, lz, 0.20, 0.05, 1.9)
+  bayEntrance(kit,p.s,signs.manhattanDockWall,5.04,8.91)
 
   kit.box(p.s.steel, 14.18, 8.82, 0.72, 2.34, 0.22, 8.38, 0, 0, 0.05)
   kit.box(C.cladSilver, 14.18, 8.68, 0.72, 2.20, 0.08, 8.22, 0, 0, 0.05)
@@ -1326,7 +1405,7 @@ function buildManhattan(p: Palette, signs: Signs) {
   const group = kit.finish()
   group.name = 'manhattan-tram-station'
   const swayingGrass = grass.finish()
-  group.add(...clock.hands, elevatorCab, swayingGrass.mesh, pavement.group, people.group, parasol(-23.4,-5.44,10.07))
+  group.add(...clock.hands, elevatorCab, swayingGrass.mesh, parasol(-23.4,-5.44,10.07))
   group.position.set(-5.4, 25.6, 0)
 
   return {
@@ -1334,8 +1413,7 @@ function buildManhattan(p: Palette, signs: Signs) {
     update(seconds: number, stationSeconds: number) {
       updateClock(clock, stationSeconds)
       swayingGrass.update(seconds)
-      pavement.update(seconds)
-      people.update(seconds)
+      updateSignal(seconds)
       const cycle = ((seconds % 36) + 36) % 36
       let elevFrac = 0
       if (cycle >= 14 && cycle < 20) {
@@ -1371,6 +1449,9 @@ function addRiverWalk(kit: Architecture, p: Palette) {
     addGlassCableRail(kit,p,inner,end,outer,end,1.06,true,true,false)
     addGlassCableRail(kit,p,outer,end,outer,-111.35,1.06,true,true,false)
     kit.box(s.steel, inner, -.3, centre, .18,.52,length)
+    kit.box(s.timberDark,inner-side*.121,.004,centre,.164,.018,length)
+    kit.box(s.timberDark,outer-side*.121,.004,-103.75,.164,.018,15.42)
+    kit.contactStrip(inner-side*.19,.014,centre,.38,length,side<0 ? Math.PI : 0)
     for (const z of [-10,-22,-34,-46,-58,-71,-90]) {
       kit.rod(s.concrete,[pier+side*1.48,-6.8,z],[pier+side*1.48,-.32,z],.35)
       kit.box(s.steel, pier+side*1.48, -.47,z,.9,.52,1.4)
@@ -1408,10 +1489,6 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
   const groundY = -1.7
   const footY = -3.4
   const subH = Math.abs(footY)
-  const visitors = bystanders([
-    [-21.91,0,-2.49,-2.57,107],[-21.87,0,-1.44,-2.81,7],
-    [-9.64,0,2.51,1.07,0],[-7.27,0,-2.51,1.20,15],
-  ],true)
 
   // 1. Track Bays, Operations Island & Rear (+Z) Return Machinery Substructure (grounded down to y=-3.4)
   kit.box(p.s.paving, -6.18, -0.14, 0, 8.44, 0.28, 7.50)
@@ -1647,7 +1724,7 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
   const group = kit.finish()
   group.name = 'roosevelt-island-tram-station'
   const swayingGrass = grass.finish()
-  group.add(...clock.hands, plaqueMesh, swayingGrass.mesh, visitors.group)
+  group.add(...clock.hands, plaqueMesh, swayingGrass.mesh)
   group.position.set(-5.4, 7.2, 957)
 
   return {
@@ -1655,7 +1732,6 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
     update(seconds: number, stationSeconds: number) {
       updateClock(clock, stationSeconds)
       swayingGrass.update(seconds)
-      visitors.update(seconds)
     },
   }
 }
@@ -1663,24 +1739,6 @@ function buildRooseveltIsland(p: Palette, signs: Signs) {
 function riversidePark(p: Palette, blueHour: THREE.IUniform<boolean>) {
   const kit = new Architecture()
   const planting = new GrassSwayer()
-  const west = trail([
-    [-42,3.3,881.3],[-42,4,890],[-42,4.66,899],[-40.2,5.10,905.8],
-    [-38.5,5.35,912.7],[-36.7,5.49,919.5],[-35,5.5,926],[-34.5,5.51,937],[-34,5.51,947],
-  ],1.24,4,[0x9d4936,0xf1d39a],[-.86,-.42])
-  const east = trail([
-    [-13,5.5,945],[-10,5.5,935],[-7,5.5,925],[-6,5.5,922],[-3,5.5,920.8],
-    [7,5.5,917],[16,5.49,915.8],
-  ],1.08,22,[0x477e86,0xd48e45],[-.86,-.42])
-  const bridge = trail([
-    [-39,5.05,904.6],[-33.6,4.85,901.9],[-25.3,4.54,897.9],
-    [-16.9,4.18,893.8],[-9,3.8,890],[0,3.77,890],[17,3.75,890],
-  ],1.48,34,[0x405675,0xc0a984],[-.86,-.42])
-  const regulars = bystanders([
-    [-44.1,5.71,941,-2.25,9],[-44.65,5.71,940.42,.59,17],
-    [-45.02,5.71,951.2,-1.47,25],[-45.5,5.71,934.01,1.27,8],
-    [-38.72,5.49,922.63,.68,12],[-38.2,5.5,923.4,-2.51,2],
-    [-6.93,5.5,934.52,-1.38,6],[13.3,5.48,915.02,1.59,15],
-  ],true)
   // The low waterfront recreation building fronts the path beneath the bridge.
   const signboard = sign(1024,138,ctx => {
     ctx.fillStyle = '#244c47'
@@ -1776,39 +1834,19 @@ function riversidePark(p: Palette, blueHour: THREE.IUniform<boolean>) {
   addBicycle(kit,17.78,5.49,933.57,1.84,0x457989)
   const group = kit.finish()
   const border = planting.finish()
-  const people = [east,west,bridge,regulars]
-  group.add(border.mesh,...people.map(guest=>guest.group))
+  group.add(border.mesh)
   return {
     group,
     update(seconds: number) {
       border.update(seconds)
-      for (const guest of people) guest.update(seconds)
     },
   }
 }
 
-function addBicycle(kit: Architecture, x: number, y: number, z: number, angle: number, paint: number) {
-  const point = frame(x,y,z,angle)
-  for (const dx of [-.51,.51]) {
-    for (let i=0;i<14;i++) {
-      const rim = (j: number) => point(dx+.345*Math.cos(j*TAU/14),.364+.345*Math.sin(j*TAU/14),0)
-      kit.beam(0x202529,rim(i),rim(i+1),.043)
-      if (i%2===0) kit.beam(0x84878b,rim(i),point(dx,.364,0),.011)
-    }
-  }
-  const crank = point(-.1,.36,0), rear = point(-.51,.364,0), seat = point(-.22,.87,0), bar = point(.35,.85,0)
-  for (const [a,b] of [[rear,crank],[crank,seat],[seat,rear],[bar,crank],[seat,bar],[point(.51,.364,0),bar]]) {
-    kit.beam(paint,a,b,.044)
-  }
-  kit.beam(C.charcoal,seat,point(-.25,.97,0),.034)
-  kit.box(0x4c3121,...point(-.24,.98,0),.25,.07,.14,0,angle)
-  kit.beam(C.charcoal,bar,point(.35,1.084,0),.038)
-  kit.beam(C.charcoal,point(.35,1.084,-.29),point(.35,1.084,.29),.035)
-  kit.contactPad(x,y+.012,z,1.85,.31,angle)
-}
-
 export async function createTramStops(blueHour: THREE.IUniform<boolean>) {
   const surfaces = await loadSurfaces()
+  surfaces.planks = decking(surfaces,'z',0xd6d1bf)
+  wornPaving(surfaces)
   const palette = makePalette(surfaces)
   const signs = makeSigns()
 
@@ -1858,5 +1896,6 @@ export async function createTramStops(blueHour: THREE.IUniform<boolean>) {
   }
 
   update(0, routes.nyc.start, manhattan.group.position)
-  return { group, update, lamps, surfaces }
+  return { group, update, lamps, surfaces, showFare:signs.showFare,
+    manhattan:manhattan.group, island:island.group, park:park.group }
 }

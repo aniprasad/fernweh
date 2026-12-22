@@ -5,10 +5,19 @@ import {
   buildFigureBatch,
   hashInt,
   resolveFigureSpec,
-} from './humanFigure'
+} from './humanFigure.ts'
 
 type Site = [east: number, elevation: number, south: number]
 export type BystanderSite = [x: number, y: number, z: number, yaw: number, style: number]
+export type Footpath = (seconds: number) => {
+  position: THREE.Vector3
+  yaw: number
+  distance: number
+  speed: number
+  gradeX: number
+  gradeZ: number
+  incline: number
+}
 
 // Footpaths traced on SWISSIMAGE, with elevations sampled on the rendered
 // terrain. Both paths are outside the playable station and cabin floors.
@@ -134,51 +143,15 @@ function trailSeed(samples: Site[], start: number, jacket: number, i: number): n
   ) % 100000
 }
 
-export function trail(
-  samples: Site[],
-  pace: number,
-  start: number,
-  jackets: [number, number],
-  sun: [number, number] = [9, 5],
-  crossing?: { cycle: number, offset: number },
-) {
-  const points = samples.map(p => new THREE.Vector3(p[0], p[1], p[2]))
-  const path = new THREE.CatmullRomCurve3(points)
+// The foreground skins and distant pedestrians follow the same timed paths.
+// Sample by distance, so a slow frame or time spent behind the camera can't
+// advance a walker's feet independently of the ground or the traffic lights.
+export function footpaths(samples: Site[], pace: number, start: number,
+  crossing?: { cycle: number, offset: number }): Footpath[] {
+  const path = new THREE.CatmullRomCurve3(samples.map(p => new THREE.Vector3(...p)))
   const length = path.getLength()
-  const sunLen = Math.hypot(sun[0], sun[1]) || 1
-  const shadowDirX = -sun[0] / sunLen
-  const shadowDirZ = -sun[1] / sunLen
-  const shadowYaw = Math.atan2(shadowDirX, shadowDirZ)
-
-  // Swiss trails live above 1000m; NYC sidewalks and East River quays live near sea level.
-  const hiker = samples.length > 0 && samples[0][1] > 100
-
-  const bounds = new THREE.Sphere().setFromPoints(points)
-  const origin = bounds.center.clone()
-  const localSphere = new THREE.Sphere(new THREE.Vector3(), bounds.radius + 3)
-
-  const specs = jackets.map((jacket, i) =>
-    resolveFigureSpec(trailSeed(samples, start, jacket, i), hiker ? 'hiker' : 'urban', jacket, false),
-  )
-  const { mesh: people, rigs, clock } = buildFigureBatch(specs)
-  people.position.copy(origin)
-  people.boundingSphere = localSphere
-
-  // Quad spans x in [-0.55, 0.55], z in [-0.36, 1.68] around (0, 0, 0) in shadow local space
-  const shadowGeo = new THREE.PlaneGeometry(1.10, 2.04)
-  shadowGeo.rotateX(-Math.PI / 2)
-  shadowGeo.translate(0, 0, 0.66)
-  const shadows = new THREE.InstancedMesh(shadowGeo, createTrailShadowMaterial(), jackets.length)
-  shadows.position.copy(origin)
-  shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  shadows.boundingSphere = localSphere
-  shadows.castShadow = false
-  shadows.receiveShadow = false
-
-  const group = new THREE.Group()
-  group.add(people, shadows)
-
-  const walkerParams = jackets.map((_, i) => {
+  const hiker = samples[0][1] > 100
+  return [0,1].map(i => {
     const walkerPace = pace * (i === 0 ? 1.0 : hiker ? 0.965 : 0.935)
     const duration = length / walkerPace + 1
     const rest = crossing ? crossing.cycle - duration : hiker ? (i === 0 ? 8.8 : 10.6) : (i === 0 ? 7.5 : 9.8)
@@ -196,22 +169,9 @@ export function trail(
       const targetTravel = Math.max(2, Math.min(length - 2, length - pace * start - Math.min(12, length * 0.25)))
       offset = duration + rest + targetTravel / walkerPace
     }
-    const strideFreq = (1 / (0.68 * (specs[i].height / 1.72))) * Math.PI
     const baseLane = i === 0 ? (hiker ? -0.32 : -0.40) : (hiker ? 0.34 : 0.42)
-    return { walkerPace, duration, rest, offset, strideFreq, baseLane }
-  })
-
-  const point = new THREE.Vector3()
-  const tangent = new THREE.Vector3()
-  const shadowObj = new THREE.Object3D()
-  shadowObj.rotation.order = 'YXZ'
-  function update(time: number) {
-    if (time === clock.value) return
-    clock.value = time
-
-    for (let i = 0; i < rigs.length; i++) {
-      const rig = rigs[i]
-      const { walkerPace, duration, rest, offset, strideFreq, baseLane } = walkerParams[i]
+    const point = new THREE.Vector3(), tangent = new THREE.Vector3()
+    return time => {
       const cycle = 2 * (duration + rest)
       const t = (((time + offset) % cycle) + cycle) % cycle
       const back = t >= duration + rest
@@ -229,27 +189,68 @@ export function trail(
       const horizLen = Math.hypot(tangent.x, tangent.z) || 1
       const heading = Math.atan2(tangent.x, tangent.z)
       const lane = baseLane + Math.sin(u * Math.PI * 3 + i * 2.1) * 0.08
-      const px = point.x + lane * Math.cos(heading)
-      const py = point.y
-      const pz = point.z - lane * Math.sin(heading)
+      point.x += lane * Math.cos(heading)
+      point.z -= lane * Math.sin(heading)
 
       const turnStart = rest * 0.52
       const turnEnd = rest * 0.88
       const turn = THREE.MathUtils.smoothstep(leg - duration, turnStart, turnEnd)
       const yaw = heading + Math.PI * (Number(back) + turn)
 
-      // Slope along walking direction (uphill positive, downhill negative)
-      const dirSign = back ? -1 : 1
-      const walkSlope = (tangent.y / horizLen) * dirSign
-      const phase = travel * strideFreq + i * 1.93
-
-      applyWalkPose(rig, px - origin.x, py - origin.y, pz - origin.z, yaw, phase, speed, walkSlope, time)
-
-      // Ground-hugging shadow aligned with supplied sun vector and local terrain slope along shadowDir
-      const pathDirX = tangent.x / horizLen
-      const pathDirZ = tangent.z / horizLen
       const grade = tangent.y / horizLen
-      const shadowSlope = grade * (shadowDirX * pathDirX + shadowDirZ * pathDirZ)
+      return {
+        position: point, yaw, distance: travel, speed,
+        gradeX: grade*(tangent.x/horizLen), gradeZ: grade*(tangent.z/horizLen),
+        incline: grade*Math.cos(yaw-heading),
+      }
+    }
+  })
+}
+
+export function trail(
+  samples: Site[],
+  pace: number,
+  start: number,
+  jackets: [number, number],
+  sun: [number, number] = [9, 5],
+) {
+  const paths = footpaths(samples,pace,start)
+  const sunLen = Math.hypot(sun[0], sun[1]) || 1
+  const shadowDirX = -sun[0] / sunLen
+  const shadowDirZ = -sun[1] / sunLen
+  const shadowYaw = Math.atan2(shadowDirX, shadowDirZ)
+  const bounds = new THREE.Sphere().setFromPoints(samples.map(p => new THREE.Vector3(...p)))
+  const origin = bounds.center.clone()
+  const localSphere = new THREE.Sphere(new THREE.Vector3(), bounds.radius + 3)
+  const specs = jackets.map((jacket, i) =>
+    resolveFigureSpec(trailSeed(samples, start, jacket, i), 'urban', jacket, false),
+  )
+  const { mesh: people, rigs, clock } = buildFigureBatch(specs)
+  people.position.copy(origin)
+  people.boundingSphere = localSphere
+  const shadowGeo = new THREE.PlaneGeometry(1.10, 2.04)
+  shadowGeo.rotateX(-Math.PI / 2)
+  shadowGeo.translate(0, 0, 0.66)
+  const shadows = new THREE.InstancedMesh(shadowGeo, createTrailShadowMaterial(), jackets.length)
+  shadows.position.copy(origin)
+  shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  shadows.boundingSphere = localSphere
+  shadows.castShadow = false
+  shadows.receiveShadow = false
+  const group = new THREE.Group()
+  group.add(people, shadows)
+  const shadowObj = new THREE.Object3D()
+  shadowObj.rotation.order = 'YXZ'
+  function update(time: number) {
+    if (time === clock.value) return
+    clock.value = time
+    for (let i = 0; i < rigs.length; i++) {
+      const rig = rigs[i]
+      const {position:{x:px,y:py,z:pz},yaw,distance,speed,gradeX,gradeZ,incline} = paths[i](time)
+      const strideFreq = (1 / (0.68 * (specs[i].height / 1.72))) * Math.PI
+      const phase = distance * strideFreq + i * 1.93
+      applyWalkPose(rig, px - origin.x, py - origin.y, pz - origin.z, yaw, phase, speed, incline, time)
+      const shadowSlope = gradeX*shadowDirX+gradeZ*shadowDirZ
       const shadowPitch = -Math.atan(Math.max(-0.45, Math.min(0.45, shadowSlope)))
       shadowObj.position.set(px - origin.x, py - origin.y + 0.016, pz - origin.z)
       shadowObj.rotation.set(shadowPitch, shadowYaw, 0, 'YXZ')
@@ -266,7 +267,7 @@ export function trail(
   return { group, update }
 }
 
-export function bystanders(sites: BystanderSite[], castShadow = false) {
+export function bystanders(sites: BystanderSite[], archetype: 'urban' | 'hiker' = 'urban') {
   const group = new THREE.Group()
   if (sites.length === 0) {
     return {
@@ -281,13 +282,11 @@ export function bystanders(sites: BystanderSite[], castShadow = false) {
   const localSphere = new THREE.Sphere(new THREE.Vector3(), bounds.radius + 2.5)
 
   const specs = sites.map(([, , , , style]) =>
-    resolveFigureSpec(style, 'urban', undefined, true),
+    resolveFigureSpec(style, archetype, undefined, true),
   )
   const { mesh: people, rigs, clock } = buildFigureBatch(specs)
   people.position.copy(origin)
   people.boundingSphere = localSphere
-  people.castShadow = castShadow
-  people.receiveShadow = castShadow
 
   const contactShadows = createContactShadowMesh(sites, origin)
   contactShadows.position.copy(origin)
@@ -308,18 +307,6 @@ export function bystanders(sites: BystanderSite[], castShadow = false) {
   return { group, update }
 }
 
-export function walkers() {
-  const high = trail(ridge, 1.07, 38, [0xd34822, 0x21809b])
-  const low = trail(village, 1.24, 16, [0xd6a035, 0x367563])
-  const group = new THREE.Group()
-  group.add(high.group, low.group)
-  return {
-    group,
-    update(time: number, fraction: number) {
-      high.group.visible = fraction > .6
-      low.group.visible = fraction < .4
-      if (high.group.visible) high.update(time)
-      if (low.group.visible) low.update(time)
-    },
-  }
+export function hikingPaths() {
+  return { high: footpaths(ridge,1.07,38), low: footpaths(village,1.24,16) }
 }
