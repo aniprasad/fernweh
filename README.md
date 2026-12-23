@@ -4,7 +4,9 @@
 
 Fernweh is a first-person cable car game for desktop browsers. Cross the East River at blue hour or climb above Tromsø under the northern lights. Change windows, step off at the far station and take your time finding a photograph. The cabin waits for you.
 
-**[Play Fernweh](https://aniprasad.github.io/fernweh/)** in a desktop browser with WebGL 2 and hardware acceleration. No installation or account needed.
+**[Play Fernweh](https://aniprasad.github.io/fernweh/)** in a desktop browser with WebGL 2 and hardware acceleration enabled. No installation or account needed.
+
+**You don't need a dedicated graphics card.** Your browser can use your computer's built-in graphics instead. [How smoothly it runs](#graphics-and-performance) depends on your device.
 
 **Mobile support is limited.** You can tap the controls and drag to look around, but walking freely requires a keyboard (**WASD**). Performance on phones and tablets hasn't been tested.
 
@@ -31,11 +33,13 @@ These are in-game times, not live schedules. The address bar follows your select
 
 ## Graphics and performance
 
-Your connection affects how quickly the [scenery downloads](docs/scenery.md#loading-and-performance). After that, your browser renders each frame locally on your GPU. The target is a steady **30 FPS**, not a guaranteed minimum.
+Your connection affects how quickly the [scenery downloads](docs/scenery.md#loading-and-performance). Hardware acceleration lets your browser use a graphics processor (GPU) to draw the ride. In our tests, using the CPU alone was too slow to play.
+
+Fernweh aims for a steady **30 frames per second (FPS)**, not a guaranteed minimum. If the frame rate stays low, all four journeys can automatically lower the resolution without removing scenery. Pause with **P** or open the camera with **C** to restore normal detail.
 
 On an **NVIDIA Quadro P620 at 1280 × 720**, the four default departures averaged **44–51 FPS in Preview** and **38–47 FPS during the guided walk to the cabin**. These are short samples from one PC, not full-trip benchmarks: 12 seconds per route and mode after a 3-second warm-up in headless Chromium 143. Integrated graphics haven't been measured.
 
-**If the ride stutters**, check that hardware acceleration is on and try a smaller browser window. All four journeys can automatically lower the rendering resolution during slow stretches. Pause with **P** or open the camera with **C** to restore normal detail.
+**If the ride stutters**, check that hardware acceleration is on in your browser settings and try a smaller browser window.
 
 ## Run locally
 
