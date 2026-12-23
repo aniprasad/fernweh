@@ -6,6 +6,8 @@ Fernweh is a first-person cable car game for desktop browsers. Cross the East Ri
 
 **[Play Fernweh](https://aniprasad.github.io/fernweh/)** in a desktop browser with WebGL 2 and hardware acceleration. No installation or account needed.
 
+**Mobile support is limited.** You can tap the controls and drag to look around, but walking freely requires a keyboard (**WASD**). Performance on phones and tablets hasn't been tested.
+
 [![Fernweh's departure screen: a red cabin passes above Wengen, with four selectable postcards along the window](docs/departures.webp)](https://aniprasad.github.io/fernweh/)
 
 ## Take a ride
