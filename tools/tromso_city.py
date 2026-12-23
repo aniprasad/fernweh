@@ -118,6 +118,51 @@ def write_paths(paths):
                 file.write(points.tobytes())
 
 
+def harbor_field(earth, surface, paths):
+    # A 4 m shoreline field shared by the snow and the water. The first
+    # channel measures shelter from open water, not surveyed sea depth.
+    n, step, cx, cz = GRIDS['harbor']
+    # Keep the inner 4 km around the bridge, both shores and the lift.
+    half = 1024
+    crop = slice(n//2-half, n//2+half)
+    earth, surface = earth[crop, crop], surface[crop, crop]
+    n = 2*half
+    coast = earth <= .015
+    reach = ndimage.distance_transform_edt(coast).astype(np.float32)*step
+    shelter = np.exp(-reach/66)
+    lights = Image.new('L', (n, n))
+    pen = ImageDraw.Draw(lights)
+    for kind, path in paths:
+        if kind < QUAY:
+            continue
+        xy = (path-[cx, cz])/step + (n-1)*.5
+        pen.line(xy.ravel().tolist(), [255, 49, 121][kind-QUAY], width=3)
+    quays = np.asarray(lights, np.float32)/255
+    spill = 2.6*ndimage.gaussian_filter(quays, 4) + 4.3*ndimage.gaussian_filter(quays, 18)
+
+    # Snow in the lee of a roof or stand of birches takes less direct
+    # light. Keep ferry and bridge returns out of the land shadow.
+    raised = np.where(coast, 0, np.clip(surface-earth, 0, 26))
+    # The original halls are replaced by the two walkable stations.
+    for x, z in [(-196, -273), (188, 262)]:
+        i, j = round((x-cx)/step)+half, round((z-cz)/step)+half
+        raised[j-14:j+14, i-14:i+14] = 0
+    top = earth + raised
+    shade = np.zeros_like(raised)
+    for i in (1, 2, 4, 7, 11, 16, 23):
+        j = round(i*.414)
+        block = (top[j:, :-i]-earth[:n-j, i:]-.346*i*step)/(3.+i*.54)
+        block *= np.clip(raised[j:, :-i]/1.7, 0, 1)
+        np.maximum(shade[:n-j, i:], block, out=shade[:n-j, i:])
+    shade = ndimage.gaussian_filter(shade.clip(0, 1), 1.19)
+    shade *= (~coast)*np.clip((earth-1.)/3., 0, 1)
+    data = np.stack([shelter, spill.clip(0, 1), shade], axis=2)
+    small = data.reshape(n//2, 2, n//2, 2, 3).mean(axis=(1, 3))
+    # Preserve small pier lights without WebP chroma subsampling.
+    pixels = (np.rint(small*15)*17).astype('uint8')
+    Image.fromarray(pixels).save(DEST/'harbor.webp', lossless=True, method=6)
+
+
 def use(t):
     if t in (181, 182, 183, 214, 231, 999):
         return HUT
@@ -418,6 +463,7 @@ def bake():
             if not skip[i]:
                 file.write(struct.pack('<hhHHBBBB', *building))
     write_paths(paths)
+    harbor_field(harbor.earth, harbor.surface, paths)
     print(sum(~skip), 'roofs;', len(paths), 'road and waterfront runs')
 
 

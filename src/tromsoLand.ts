@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { sceneryFiles } from './assets.ts'
 import { fjellheisen } from './lift.ts'
 import { birchWoods } from './tromsoLandBirch.ts'
-import { tromsoHaze, type TromsoLight } from './tromsoLight.ts'
+import { harborField, tromsoHaze, type TromsoLight } from './tromsoLight.ts'
 
 // Two right triangles, bisected recursively at their hypotenuses. Heights
 // occur once per shared vertex; one split bit per node describes the mesh.
@@ -87,6 +87,7 @@ export function parseRidge(buffer: ArrayBuffer) {
 
 const snowShader = `
   ${tromsoHaze}
+  ${harborField}
   uniform sampler2D closeMap, townMap, rangeMap, gullies, streets, crust, strata, gneiss, apron;
   varying vec3 world;
   varying vec2 yard;
@@ -124,16 +125,17 @@ const snowShader = `
     // Broad, blown ridges, cross-grain crust and centimetre-scale pits.
     mat2 wind = mat2(.892,.452,-.452,.892);
     vec2 run = wind*world.xz;
-    vec3 drift = texture2D(crust,run/vec2(91.,47.)).rgb-.5;
+    vec3 bank = texture2D(crust,(run+vec2(.31,-.83)*world.y)/vec2(341.,169.)).rgb-.5;
+    vec3 drift = texture2D(crust,(run+13.*bank.gb)/vec2(91.,47.)).rgb-.5;
     vec3 ridge = texture2D(crust,(run+1.18*drift.gb)/vec2(17.2,6.7)).rgb-.5;
     vec3 ice = texture2D(crust,(world.xz+.18*ridge.bg)/2.12).rgb-.5;
     if (d > 2650. && world.y > 58.) {
       vec2 uv = (world.xz + vec2(25600.,20480.))/30720.;
       vec3 erosion = textureGrad(gullies,uv,dx.xz/30720.,dy.xz/30720.).rgb;
       float mixIn = border(uv)*erosion.b*smoothstep(2650.,5100.,d);
-      relief.r *= 1.+(erosion.r-.55)*.74*mixIn;
-      relief.g = mix(relief.g,max(0.,1.24*erosion.r-.28),.73*mixIn);
-      relief.b = mix(relief.b,erosion.g+.23*drift.r,.84*mixIn);
+      relief.r *= 1.+(erosion.r-.55)*1.07*mixIn;
+      relief.g = mix(relief.g,max(0.,1.47*erosion.r-.38),.86*mixIn);
+      relief.b = mix(relief.b,erosion.g+.32*drift.r+.19*bank.r,.86*mixIn);
     }
     vec2 ripple = .29*drift.gb + .61*ridge.gb + .84*ice.gb;
     vec3 key = normalize(vec3(-.924,.32,.382));
@@ -147,13 +149,21 @@ const snowShader = `
       relief.b *= 1.-.94*precinct;
       relief.r = mix(relief.r,.88,precinct*.57);
     }
-    float sky = relief.r*(1.-.27*street.b);
-    float sun = max(0.,relief.g + dot(key.xz,ripple)*(.15+.35*relief.g));
+    // The same low sun catches the wind lip of each drift and leaves
+    // blue shadow in the lee of the birches and roofs below the car.
+    vec3 port = waterfront(world.xz);
+    float lee = port.b*(1.-.5*street.b);
+    float sky = relief.r*(1.-.28*street.b)*(1.-.23*lee);
+    float snowbank = .6*bank.r+.33*drift.r-.31*bank.g;
+    float sun = max(0.,relief.g + dot(key.xz,ripple)*(.19+.41*relief.g)+.37*snowbank);
+    sun *= 1.-.68*lee;
     float light = .56*sun + .44*sqrt(sun);
-    vec3 ambient = mix(vec3(.505,.598,.769),vec3(.064,.093,.157),night);
-    vec3 beam = mix(vec3(.607,.356,.185),vec3(.084,.094,.145),night);
+    vec3 ambient = mix(vec3(.416,.553,.772),vec3(.069,.103,.18),night);
+    vec3 beam = mix(vec3(.79,.427,.186),vec3(.116,.153,.192),night);
     vec3 snow = ambient*sky + beam*light;
-    snow *= 1. + .123*drift.r + .18*ridge.r + .176*ice.r;
+    snow *= 1. + .28*snowbank + .165*drift.r + .22*ridge.r + .21*ice.r;
+    float crest = smoothstep(225.,720.,world.y)*smoothstep(.12,.66,relief.g);
+    snow += crest*mix(vec3(.156,.071,.024),vec3(.038,.051,.062),night);
     vec3 crystals = normalize(normal+vec3(ripple.x,0.,ripple.y));
     float glint = pow(max(0.,dot(crystals,normalize(view+key))),24.);
     snow += beam*glint*sun*.42*(1.-smoothstep(45.,280.,d));
@@ -175,8 +185,8 @@ const snowShader = `
       vec3 grain = textureGrad(gneiss,wall/2.53,gx/2.53,gy/2.53).rgb;
       float bedding = .64*(shelf.r-.66)+.42*(slab.r-.48)+.25*(grain.r-.48);
       vec2 cleft = .64*(shelf.gb-.5)+.59*(slab.gb-.5)+.38*(grain.gb-.5);
-      float erosion = relief.b - .66*bedding - .53*cleft.y + .24*drift.r - .27*ridge.r;
-      float bare = smoothstep(.49,.663,erosion)*smoothstep(.16,.31,relief.b);
+      float erosion = relief.b - .75*bedding - .53*cleft.y - .36*snowbank + .24*drift.r - .27*ridge.r;
+      float bare = smoothstep(.435,.615,erosion)*smoothstep(.16,.31,relief.b);
       float lip = .48*max(0.,cleft.y)*smoothstep(.63,1.,relief.b);
       vec3 tint = mix(vec3(.208,.227,.271),vec3(.446,.378,.325),.5+.92*drift.r);
       vec3 face = tint*(ambient*sky+beam*(light+.16*cleft.y-.22*cleft.x));
@@ -185,6 +195,7 @@ const snowShader = `
     }
     color *= 1.-road*(.66-.18*ridge.r);
     color += vec3(1.,.58,.251)*street.r*lamps*(.32+.73*night)*(1.-.14*road);
+    color += vec3(1.,.57,.235)*lamps*port.g*(.23+.47*night)*(1.-.6*lee);
     color *= 1.-paving.r*(.79-.21*ice.r);
     color += vec3(.55,.322,.169)*lamps*paving.b*(.33+.46*night);
     color *= 1.-.69*paving.g;
@@ -192,7 +203,7 @@ const snowShader = `
   }
 `
 
-export async function tromsoLand(scene: THREE.Scene, light: TromsoLight) {
+export async function tromsoLand(scene: THREE.Scene, light: TromsoLight, harbor: THREE.Texture) {
   const { binary, photo } = sceneryFiles('tromso/land')
   const [ground, trees, branches, near, town, fells, streets, crust, strata, gneiss, yard, gullies] = await Promise.all([
     binary('ridge.bin').then(parseRidge), binary('birches.bin'), photo('twigs.webp', 2),
@@ -205,7 +216,7 @@ export async function tromsoLand(scene: THREE.Scene, light: TromsoLight) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       ...light, closeMap: { value: near }, townMap: { value: town }, rangeMap: { value: fells },
-      gullies: { value: gullies },
+      gullies: { value: gullies }, harbor: { value: harbor },
       streets: { value: streets }, crust: { value: crust }, strata: { value: strata }, gneiss: { value: gneiss },
       apron: { value: yard }, origin: { value: fjellheisen.bottom }, across: { value: fjellheisen.right },
     },
@@ -252,6 +263,7 @@ export async function tromsoLand(scene: THREE.Scene, light: TromsoLight) {
     geometry.setIndex(indices)
     geometry.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
     const patch = new THREE.Mesh(geometry, material)
+    patch.renderOrder = 1
     patch.layers.enable(1)
     scene.add(patch)
   }

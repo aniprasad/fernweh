@@ -24,6 +24,8 @@ https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer
 https://hoydedata.no/arcgis/rest/services/NHM_DOM_25833/ImageServer
 Cropped, resampled, simplified and locally graded around the lift. Snow,
 albedo, relief shading, vegetation and building shapes are reconstructions.
+The harbour field combines these heights with mapped quays and breakwaters
+to estimate shelter, reflected light and shadows on snow.
 
 N50 Kartdata: cable alignment, roads, bridge and geographic context.
 https://kartkatalog.geonorge.no/metadata/ea192681-d039-42ec-b1bc-f3ce04c189ac

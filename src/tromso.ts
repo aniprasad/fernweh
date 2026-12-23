@@ -12,9 +12,9 @@ export async function tromso(scene: THREE.Scene, passing: THREE.Group, rig: Ligh
   progress: (fraction: number) => void) {
   const { photo } = sceneryFiles('tromso')
   const bay = sceneryFiles('rio/bay')
-  const [dusk, stars, curtains, reflection, waves, streaks] = await Promise.all([
+  const [dusk, stars, curtains, reflection, waves, streaks, harbor] = await Promise.all([
     photo('dusk.webp'), photo('stars.webp'), photo('curtains.webp'),
-    photo('reflection.webp'), bay.photo('waves.png'), bay.photo('streaks.png'),
+    photo('reflection.webp'), bay.photo('waves.png'), bay.photo('streaks.png'), photo('city/harbor.webp', 2),
   ])
   progress(.14)
   reflection.flipY = true
@@ -23,11 +23,11 @@ export async function tromso(scene: THREE.Scene, passing: THREE.Group, rig: Ligh
   scene.environment = reflection
   const sky = polarSky(scene, rig, dusk, stars, curtains, streaks)
   const [land, stations] = await Promise.all([
-    tromsoLand(scene, sky.light), tromsoStops(scene, passing, sky.light),
+    tromsoLand(scene, sky.light, harbor), tromsoStops(scene, passing, sky.light),
   ])
   progress(.7)
   const city = await tromsoCity(scene, sky.light, land.height)
-  const water = tromsoWater(scene, sky.light, dusk, curtains, waves, city.shore)
+  const water = tromsoWater(scene, sky.light, dusk, curtains, waves, city.shore, harbor)
   progress(1)
   return {
     reflect: water.reflect,

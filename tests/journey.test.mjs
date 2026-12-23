@@ -11,7 +11,8 @@ import { fjellheisen, hangerHeight, placeCar, rioLower } from '../src/lift.ts'
 import { clearOfRoad, onPraiaRoad, ring } from '../src/praiaRoads.ts'
 import { rioBayFleet } from '../src/rioBayBoats.ts'
 import { buildCoastField } from '../src/rioBayCoast.ts'
-import { parseElevation } from '../src/rioLand.ts'
+import { parseElevation, parseTerrain } from '../src/rioLand.ts'
+import { urcaLedges } from '../src/rioLandCanopy.ts'
 import { rioSun } from '../src/rioLight.ts'
 import { rioVisitors } from '../src/rioVisitors.ts'
 import { ferryService } from '../src/riverLife.ts'
@@ -98,13 +99,13 @@ test('a full lap waits at both stops, opens only after stopping and can be repea
   assert.equal(trip.phase, 'closing')
 })
 
-test('the Wengen guide frames the other car from the preview and both full-journey directions', () => {
+function checkPassingView(route) {
   const rider = { car: new Group(), bogie: new Group() }
   const other = { car: new Group(), bogie: new Group() }
   const camera = new PerspectiveCamera(86, 390 / 844, .12, 36000)
   rider.car.add(camera)
-  const full = new Journey('round')
-  for (const trip of [new Journey('quick'), full, full]) {
+  const full = new Journey('round', route)
+  for (const trip of [new Journey('quick', route), full, full]) {
     if (!trip.quick) {
       walk(trip)
       trip.interact()
@@ -122,14 +123,22 @@ test('the Wengen guide frames the other car from the preview and both full-journ
       assert.ok(Math.abs(centre.x) < .5 && Math.abs(centre.y) < .4 && Math.abs(centre.z) < 1)
       assert.ok(Math.abs(trip.x) <= 1.52 && Math.abs(trip.z) <= 2.48)
     }
+    if (route === 'nyc' && (trip.quick || trip.origin === 'Manhattan')) {
+      trip.advance(trip.quick ? 22 : 34)
+      trip.move(1 / 60, 0, 0, false)
+      assert.ok(trip.x > 1 && Math.sin(trip.yaw) < -.95, 'turn away from the bridge and look upriver')
+    }
     if (!trip.quick) {
-      trip.advance(trip.duration / 2 + 3)
+      trip.advance(trip.duration - trip.seconds + 3)
       walk(trip)
     }
   }
-})
+}
 
-test('the Wengen passing view stays paused and yields permanently to rider input or reduced motion', () => {
+test('Wengen frames the passing car in preview and both full-journey directions', () => checkPassingView('wengen'))
+test('East River frames the passing tram and opens onto the river', () => checkPassingView('nyc'))
+
+test('the passing view stays paused and yields permanently to rider input or reduced motion', () => {
   const pose = trip => [trip.x, trip.z, trip.yaw, trip.pitch]
   for (const takeOver of [
     trip => trip.look(.3, .2),
@@ -137,16 +146,18 @@ test('the Wengen passing view stays paused and yields permanently to rider input
     trip => trip.cancelGuidedView(),
     trip => trip.move(.05, 0, 0, false, true),
   ]) {
-    const trip = new Journey('quick')
-    const before = pose(trip)
-    trip.advance(25)
-    trip.move(.05, 0, 0, true)
-    assert.deepEqual(pose(trip), before)
-    takeOver(trip)
-    const manual = pose(trip)
-    trip.advance(5)
-    trip.move(.05, 0, 0, false)
-    assert.deepEqual(pose(trip), manual)
+    for (const route of ['wengen', 'nyc']) {
+      const trip = new Journey('quick', route)
+      const before = pose(trip)
+      trip.advance(25)
+      trip.move(.05, 0, 0, true)
+      assert.deepEqual(pose(trip), before)
+      takeOver(trip)
+      const manual = pose(trip)
+      trip.advance(5)
+      trip.move(.05, 0, 0, false)
+      assert.deepEqual(pose(trip), manual)
+    }
   }
 })
 
@@ -645,6 +656,40 @@ function rioData(file) {
   const bytes = readFileSync(new URL(`../public/rio/${file}`,import.meta.url))
   return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)
 }
+
+test('Urca plantings stay below both moving cars and cast contact shade on the bank', () => {
+  const geometry = parseTerrain(rioData('land/terrain.bin'))
+  const { crowns, roots, grid } = urcaLedges(geometry)
+  const sites = crowns.getAttribute('iPos')
+  const sizes = crowns.getAttribute('iScaleTilt')
+  const { width, height, data } = roots.image
+  const car = new Vector3()
+  const plant = new Vector3()
+  for (const lane of [-5.4, 5.4]) {
+    let planted = false
+    for (let step = 0; step < 340; step++) {
+      rioLower.sample(car, 1 - step / 1000, lane)
+      for (let i = 0; i < sites.count; i++) {
+        plant.fromBufferAttribute(sites, i)
+        const radius = sizes.getX(i)
+        // Enclose the full tilted, swaying crown and the cabin corners.
+        const reach = 4 + 2 * radius
+        if ((plant.x-car.x)**2 + (plant.z-car.z)**2 > reach**2) continue
+        assert.ok(plant.y + 2.3 * radius < car.y - 1, 'clear the underside, not just the cable')
+        planted = true
+      }
+    }
+    assert.ok(planted, 'plant both sides of the approach')
+  }
+  for (let i = 0; i < sites.count; i++) {
+    const x = Math.floor(width * (sites.getX(i) - grid.x) / grid.z)
+    const z = Math.floor(height * (sites.getZ(i) - grid.y) / grid.z)
+    assert.ok(data[z * width + x] > 0, 'contact follows the planted site')
+  }
+  geometry.dispose()
+  crowns.dispose()
+  roots.dispose()
+})
 
 test('a boat crosses the Praia view and the coasting ship and wakes stay off mapped land', () => {
   const elevation = parseElevation(rioData('land/elev.bin'))

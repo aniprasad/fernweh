@@ -10,6 +10,17 @@ export type TromsoLight = {
   streaks: THREE.IUniform<THREE.Texture>
 }
 
+// Kartverket's 2 m harbor grid, packed at 4 m per texel. Fade the edge
+// rather than extending the last row of quays across the open sound.
+export const harborField = `
+  uniform sampler2D harbor;
+  vec3 waterfront(vec2 point) {
+    vec2 uv = (point+vec2(1330.,928.))/4096.;
+    float edge = max(abs(uv.x),abs(uv.y));
+    return texture2D(harbor,uv+.5).rgb*(1.-smoothstep(.455,.499,edge));
+  }
+`
+
 // Display-space scattering for the custom terrain, city and water shaders.
 export const tromsoHaze = `
   uniform float night, time, lamps, aurora;

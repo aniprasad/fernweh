@@ -15,7 +15,7 @@ Approximate scenery sizes on a cold cache, including shared textures but excludi
 | First Lift | 21.9 MB | 9.1 MB |
 | East River | 9.3 MB | 4.3 MB |
 | Sugarloaf | 14.4 MB | 7.2 MB |
-| Polar Night | 8.2 MB | 5.2 MB |
+| Polar Night | 8.5 MB | 5.2 MB |
 
 On slower devices, all four journeys can lower the rendering resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter.
 
@@ -49,7 +49,7 @@ Terrain is based on [Copernicus DEM GLO-30](https://doi.org/10.5270/ESA-c5d3d65)
 
 Keep the [Rio data credits, licences and liability notices](../public/rio/credits.txt) with the scenery and derived media. The [WorldDEM-30 licence, Article 6](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf) requires attribution, a liability notice and passing those obligations on to subsequent users. No data provider endorses this game.
 
-The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings. Moving wind patches, wakes and shore breaks use the ride clock. Scans from [Poly Haven](https://polyhaven.com/license) supply the street, grass, bark, leaves, rock and beach detail. The one-metre canopy shade, nearby roofs, gardens, boats and café are interpretations, not records of what was there on a particular day.
+The light on the hills, clouds, windows, cabin and water follows one sun direction. The bay samples a lower-resolution reflection of the actual coastline and buildings. Moving wind patches, wakes and shore breaks use the ride clock. Scans from [Poly Haven](https://polyhaven.com/license) supply the street, grass, bark, leaves, rock and beach detail. On the final approach to Urca, the game places shrubs on the rendered rock faces and creates a small contact shadow map from their roots. The planting, nearby roofs, gardens, boats and café are interpretations, not records of what was there on a particular day.
 
 ### Tromsø
 
@@ -112,5 +112,7 @@ Run `python -m tools.rio_visitors wengen`, `python -m tools.rio_visitors new-yor
 For Tromsø, run `python -m tools.tromso_land` and `python -m tools.tromso_sky` from the project root. The bakes cache Kartverket surveys and Poly Haven scans under `.cache\north`. `ridge.bin` stores quantized heights and a triangle subdivision tree: the buildings, trees and cabin-clearance tests sample the same surface drawn by the game. The closest grid uses 1 m samples; the outermost uses 30 m. Additional 10 m samples capture gullies on the western and northern ridges. The sky bake produces a midspan reflection probe, twilight and star maps and a three-channel field of folded auroral emissions. Keep the shared Swiss and Rio rock textures and the Rio wind and wave textures with the local assets.
 
 `python -m tools.tromso_city` fits roof forms to registered building points, surface heights, larger outlines and street bearings. It also generates the room atlas and road, bridge and quay paths. The two cathedrals, Polaria, bridge structure, boats and traffic are modelled locally. Update the steamer's course if the clearance span in `tromsoCityRoads.ts` changes.
+
+The same command builds `city\harbor.webp` from the central 4 km of the harbour survey. The three channels describe shelter near shore, light spill from mapped quays and shade on the snow from buildings and trees. The water shading is not a depth chart.
 
 `python -m tools.tromso_stops` rebuilds the walking surfaces, station approach and island map. It also uses Node, the project's installed dependencies and the shipped Wengen cast to build simplified preview passengers. The full journey loads those original meshes and adds winter clothing. Retain the [station and visitor notices](../public/tromso/stops/credits.txt).

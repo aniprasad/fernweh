@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { sceneryFiles } from './assets.ts'
-import { tropicalCanopy } from './rioLandCanopy.ts'
+import { tropicalCanopy, urcaLedges } from './rioLandCanopy.ts'
 import { rioHazeGlsl, type RioLight } from './rioLight.ts'
 import { urcaDeck } from './rioWalk.ts'
 
@@ -109,11 +109,8 @@ interface TerrainMaps {
   canopyHeight: THREE.Texture
 }
 
-function buildTerrainMesh(
-  buffer: ArrayBuffer,
-  maps: TerrainMaps,
-  light: RioLight,
-): THREE.Mesh {
+export function parseTerrain(buffer: ArrayBuffer) {
+  if (buffer.byteLength < 4) throw new Error('Missing Rio terrain mesh header.')
   const count = new DataView(buffer).getUint32(0, true)
   const start = 4 + count * 6 + (count % 2) * 2
   if (count < 3 || buffer.byteLength <= start || (buffer.byteLength - start) % 12 !== 0) {
@@ -141,6 +138,12 @@ function buildTerrainMesh(
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setIndex(new THREE.BufferAttribute(indices, 1))
   geo.computeVertexNormals()
+  return geo
+}
+
+function buildTerrainMesh(buffer: ArrayBuffer, maps: TerrainMaps, light: RioLight) {
+  const geo = parseTerrain(buffer)
+  const ledges = urcaLedges(geo)
 
   maps.granite.wrapS = maps.granite.wrapT = THREE.RepeatWrapping
   maps.joints.wrapS = maps.joints.wrapT = THREE.RepeatWrapping
@@ -161,6 +164,8 @@ function buildTerrainMesh(
       ground: { value: maps.ground },
       streets: { value: maps.streets },
       canopyHeight: { value: maps.canopyHeight },
+      roots: { value: ledges.roots },
+      bankGrid: { value: ledges.grid },
       ...light,
     },
     vertexShader: `
@@ -175,6 +180,8 @@ function buildTerrainMesh(
     fragmentShader: `
       ${rioHazeGlsl}
       uniform sampler2D albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, streets, canopyHeight, cover, ground;
+      uniform sampler2D roots;
+      uniform vec3 bankGrid;
       varying vec3 world;
       varying vec3 facing;
 
@@ -347,15 +354,24 @@ function buildTerrainMesh(
         // detail at arm's length. Keep small outcrops and soil on the bench
         // as well as the vertical face; never stretch the cliff down its top.
         vec2 foundation = world.xz-vec2(-516.,196.);
-        float bank = 1.-smoothstep(22.,73.,length(foundation));
+        float bank = 1.-smoothstep(22.,66.,length(foundation));
         vec3 outcrop = texture2D(joints,(world.xz+world.y*vec2(.19,-.54))/8.4).rgb;
         vec2 floorUV = world.xz+world.y*vec2(.19,-.54);
         vec3 coverDetail = texture2D(ground,floorUV/4.4).rgb-.5;
-        float growth = texture2D(granite,world.xz/38.).b;
-        float soil = smoothstep(.47,.87,.76*growth+.25*n.y+.19*outcrop.r+.52*coverDetail.g);
-        vec3 bed = mix(vec3(.364,.296,.247),vec3(.118,.185,.093),soil);
-        bed *= .43+1.18*outcrop.r+.58*coverDetail.b+1.24*coverDetail.g;
-        rgb = mix(rgb,mix(bed,stone*(.51+outcrop.r),smoothstep(.14,.48,steepness)),bank);
+        vec2 bankUV = (world.xz-bankGrid.xy)/bankGrid.z;
+        vec2 seamUV = (world.xz+world.y*vec2(.32,-.16))/38.;
+        vec2 seamDx = dFdx(seamUV), seamDy = dFdy(seamUV);
+        float shade = 0.;
+        if (max(abs(bankUV.x-.5),abs(bankUV.y-.5)) < .5) {
+          shade = textureGrad(roots,bankUV,dx/bankGrid.z,dy/bankGrid.z).r;
+          float growth = textureGrad(granite,seamUV,seamDx,seamDy).b;
+          float soil = smoothstep(.47,.85,.76*growth+.25*n.y+.19*outcrop.r+.52*coverDetail.g+.44*shade);
+          vec3 bed = mix(vec3(.324,.256,.182),vec3(.127,.212,.107),soil);
+          bed *= .43+1.18*outcrop.r+.58*coverDetail.b+1.24*coverDetail.g;
+          float ledges = smoothstep(.12,.41,steepness-.24*ledge-.14*soil);
+          rgb = mix(rgb,mix(bed,stone*(.30+1.43*outcrop.r),ledges),bank);
+          rgb = mix(rgb,bed,.53*shade);
+        }
 
         // Clip the projected wall shadows and street paving to the surveyed flats.
         vec2 blockUv = (world.xz + vec2(4544.,3772.)) / 6144.;
@@ -383,8 +399,9 @@ function buildTerrainMesh(
         // The western horizon is an angle, not a painted late-afternoon shadow.
         vec3 blocks = district(world.xz);
         sunVis = mix(sunVis,sunlightAt(blocks.r)*(1.-.93*shaded),gold);
+        sunVis *= 1.-.91*shade;
         skyAo *= 1.-.46*blocks.b;
-        skyAo = max(skyAo,bank*.79);
+        skyAo = max(skyAo,bank*.76) * (1.-.54*shade);
         float macroInc = mix(dot(n,sunDir),rel.r*2.-1.,(1.-gold)*smoothstep(550.,3200.,maxNear)*.75);
         float incidence = macroInc + rockRelief*rockBlend*.19 + canopyBump*forestW*.36;
         float directSun = max(0.,incidence)*sunVis*cloudSun(world);
@@ -417,7 +434,7 @@ function buildTerrainMesh(
   // Let cabin walls and the close station floor reject expensive landscape
   // fragments first, then draw the trees, city and open water against it.
   mesh.renderOrder = 1
-  return mesh
+  return { mesh, ledges: ledges.crowns }
 }
 
 export async function rioLand(
@@ -466,14 +483,14 @@ export async function rioLand(
 
   light.horizonMap.value = horizon
   const elevation = parseElevation(elevBuf)
-  const terrain = buildTerrainMesh(
+  const { mesh: terrain, ledges } = buildTerrainMesh(
     terrainBuf,
     { albedoNear, albedoFar, landclassNear, landclassFar, reliefNear, reliefFar, granite, joints, cover, ground, streets, canopyHeight },
     light,
   )
   const canopy = tropicalCanopy(
     treesBuf,
-    terrain.geometry,
+    ledges,
     { reliefNear, albedoNear, granite, canopyHeight, crowns },
     rioHazeGlsl,
     time,

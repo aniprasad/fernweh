@@ -59,7 +59,7 @@ export class Journey {
   private doorTime = 0
   private visit: 'boarding' | 'arrived' | 'exploring' = 'boarding'
   private path: Point[] = []
-  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay' | 'transfer' | 'summit' | 'pass' | 'terrace'
+  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'transfer' | 'summit' | 'pass' | 'terrace'
   private telescopeRequested = false
 
   constructor(mode: Mode, route: Route = 'wengen', evening = false) {
@@ -74,25 +74,27 @@ export class Journey {
     this.origin = this.upperLine ? routes.rio.via : this.line.from
     this.duration = this.upperLine ? routes.rio.previewSeconds : this.quick ? quickDuration : this.line.minutes * 60
     this.phase = this.quick ? 'moving' : 'station'
+    if (this.quick) this.guideView = 'pass'
     if (this.upperLine) {
-      this.guideView = 'bay'
       this.x = -.16
       this.z = 1.51
       this.yaw = -3.02
       this.pitch = -.154
     } else if (this.quick && route === 'tromso') {
-      this.guideView = 'pass'
       this.x = .13
       this.z = -2.31
       this.yaw = .38
       this.pitch = this.aurora ? -.046 : -.15
+    } else if (this.quick && route === 'nyc') {
+      this.x = .08
+      this.z = 2.23
+      this.yaw = 3.34
+      this.pitch = -.17
     } else if (this.quick) {
-      const city = route === 'nyc'
-      if (route === 'wengen') this.guideView = 'pass'
-      this.x = city ? -1.36 : .14
-      this.z = city ? -1.65 : -1.83
-      this.yaw = city ? 1.15 : .37
-      this.pitch = city ? -.145 : -.18
+      this.x = .14
+      this.z = -1.83
+      this.yaw = .37
+      this.pitch = -.18
     } else {
       this.x = this.line.approach
       this.z = 0
@@ -385,26 +387,15 @@ export class Journey {
       this.cancelGuidedView()
       this.path = []
     }
-    if (this.guideView === 'bay' && !paused) {
-      if (reducedMotion) this.cancelGuidedView()
-      else this.bayView(this.seconds)
-    }
     // A guided passenger first sees the doors close, then the floor fall away.
     // Any manual look, walk or camera use cancels the turn for this departure.
-    const boarding = this.guideView === 'board' && this.phase === 'moving' && !paused
-    if ((this.guideView === 'pass' && !paused) || (boarding && (this.route === 'tromso' || this.route === 'wengen'))) {
+    if (this.phase === 'moving' && !paused && (this.guideView === 'pass' || this.guideView === 'board')) {
       if (reducedMotion) this.cancelGuidedView()
+      else if (this.route === 'nyc') this.riverView()
       else if (this.route === 'wengen') this.valleyView()
-      else this.fjordView(this.seconds - this.duration / 2)
-    } else if (boarding && this.route === 'rio') {
-      if (reducedMotion) this.cancelGuidedView()
+      else if (this.route === 'tromso') this.fjordView(this.seconds - this.duration / 2)
+      else if (this.quick) this.bayView(this.seconds)
       else this.rioView()
-    } else if (boarding && !reducedMotion) {
-      const t = smooth(Math.min(1, this.seconds / 10))
-      const yaw = 2.21 * (1 - t) + .36 * t
-      this.yaw += limit(Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)), dt * 1.6)
-      this.pitch = -.05 - .035 * t
-      if (t === 1 && Math.cos(yaw - this.yaw) > .999) this.cancelGuidedView()
     }
     if (this.guided && !paused) {
       const [x, z] = this.path[0]
@@ -440,6 +431,10 @@ export class Journey {
             if (deck && !this.upperLine) {
               const glance = ease(deck[1], 22, 32) * ease(deck[1], 48, 36)
               facing += (this.guideView === 'transfer' ? 1 : -1) * 1.32 * glance
+            } else if (deck) {
+              const ocean = ease(deck[1], 89, 101) * ease(deck[1], 123, 110)
+              facing += (this.guideView === 'transfer' ? 1 : -1) * .79 * ocean
+              pitch -= .145 * ocean
             }
           }
           if (this.guideView === 'river' && this.path.length === 1) facing = .12
@@ -557,6 +552,31 @@ export class Journey {
     if (pass >= 27) this.cancelGuidedView()
   }
 
+  private riverView() {
+    // The preview meets the tram over water on the bridge side. The
+    // walk-in car passes on the opposite side, just before the river tower.
+    const t = (this.ascending ? 1 : -1) * (this.seconds - this.duration / 2)
+    const side = this.quick ? -1 : 1
+    const window = ease(t, -7, -2.6) * ease(t, 8, 2.5)
+    const follow = ease(t, -10, -2.5) * ease(t, 10, 2.5)
+    const river = this.quick ? ease(t, 10, 23) : ease(t, 13, 32) * ease(t, 66, 44)
+    const outside = this.quick ? 1 : ease(Math.min(this.seconds, this.duration - this.seconds), 0, 10)
+    const street = this.quick ? 0 : ease(t, -86, -71) * ease(t, -38, -63)
+    const front = this.quick ? 1 - ease(t, 2, 12) : 0
+    this.x = .08 + 1.33 * river + (side * 1.5 - .08) * window
+    this.z = -2.23 + 4.46 * front + .56 * river + (side * .44 + .56 * Math.tanh(.78*t)) * window
+    // Hand off from the front to the rear pane while the guide is looking
+    // sideways. Blending both end views during the walk would turn us back.
+    const yaw = this.quick ? (t < 0 ? 3.34 : .13 - 1.62 * river) : .36 - .35 * street - 1.82 * river
+    const pitch = -.11 - .06 * front - .21 * street - .08 * river
+    // The cars close at about 11 m/s across a 9.3 m sightline. Account
+    // for the rider standing 1.8 m ahead of or behind the car's centre.
+    const track = -Math.PI / 2 + Math.atan(1.14 * (t - side * .16))
+    const level = -.024 - side * .145 * Math.tanh(t)
+    this.yaw = 2.21 + outside * (yaw - 2.21) + follow * (side * track - yaw)
+    this.pitch = -.05 + outside * (pitch + .05) + follow * (level - pitch)
+  }
+
   // Use the same 30-second window-to-window walk on the full upper crossing.
   private bayView(t: number) {
     const approach = ease(t, 1, 5.5)
@@ -576,7 +596,7 @@ export class Journey {
     const t = this.seconds
     const leave = ease(t, 0, 11)
     const pass = t - this.duration / 2
-    const dock = ease(this.duration - t, 9, 1)
+    const dock = ease(this.duration - t, this.ascending ? 14 : 9, 1)
     if (this.ascending && this.upperLine) {
       if (pass >= -15) return this.bayView(pass + 15)
       this.yaw = .84 + (2 * Math.PI - 3.02 - .84) * leave

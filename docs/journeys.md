@@ -27,6 +27,8 @@ At the Männlichen lookout, select **Telescope** or press **T** to walk to the i
 
 Look left at the ticket machines on the way in. The display follows a commuter's taps. As you leave Tramway Plaza, watch pedestrians wait for Second Avenue traffic to stop. At blue hour, step back from the window to see the cabin lights reflected in the glass. Raise the camera with **C** to cut the glare.
 
+Preview starts facing Roosevelt Island. Leave the controls untouched to follow the red tram past the bridge at 30 seconds, then look upriver. In the full journey the cars meet near the Manhattan tower at 1:30. You can take over at any time.
+
 From the island terrace press **R** or choose **Walk to river** for a one-minute stroll past the park to the pier. Watch ferry wakes break up the reflections of the Queensboro Bridge and Midtown. Press **E** to head back to the tram. The promenade is an imagined connection to the real riverbank.
 
 ## 03 · Sugarloaf
@@ -36,7 +38,7 @@ From the island terrace press **R** or choose **Walk to river** for a one-minute
 - Daylight, 16:34 — `?route=rio`
 - Sunset, 17:20 — `?route=rio&time=sunset`
 
-Watch the palms and traffic around Praça General Tibúrcio fall away beneath the first car. At Morro da Urca, press **E** to walk past the historic cabin to the ocean terrace. Press **E** again to reach the upper cabin, then depart for Pão de Açúcar. On the return, change to the lower cabin at Urca. A round trip with guided walks takes about 14 minutes, plus your time at the stops.
+Watch the palms and traffic around Praça General Tibúrcio fall away beneath the first car. At Morro da Urca, press **E** to walk past the historic cabin to the ocean terrace. Press **E** again to follow the wave-patterned promenade toward the upper cabin. Look for Pão de Açúcar between the palms and the sea. On the return, change to the lower cabin at Urca. A round trip with guided walks takes about 14 minutes, plus your time at the stops.
 
 At sunset, head straight to the 396 m lookout for the last sun over the ridge. Stay to see the city light up. On the way down, listen for insects on Urca and look for station lights reflected in the glass. **P** pauses the sky as well as the ride. The winter sun arc is compressed; the crossings and station clocks run at normal speed.
 

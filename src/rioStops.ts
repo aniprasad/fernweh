@@ -367,12 +367,14 @@ function bridge(shell: Architecture, k: Architecture, s: Surfaces, upper: boolea
   const edge = (z: number) => frame.toCar(4.02, frame.along(4.02, z))[0]
   const outer = Math.min(edge(-1.74), edge(1.74))
   const length = -11.69 - outer
-  shell.box(s.planks, outer+length/2,-.163,0,length,.32,3.48)
+  shell.box(decking(s,'x'), outer+length/2,-.163,0,length,.32,3.48)
   for (const z of [-1.65,1.65]) {
     rail(k, [-11.57,0,z], [edge(z),0,z])
     for (const x of [-13.3,-18.25,-23.2]) {
       shell.box(cream,x,-8.38,z, .27,23.26,.27)
       if (x > -23) k.beam(green,[x,2.11,z],[x,3.17,z*.42],.133)
+      shell.beam(slate,[x,-5.24,z],[x+2.28,-.53,z],.19,.24)
+      shell.beam(slate,[x,-5.24,z],[x-2.28,-.53,z],.19,.24)
     }
     k.box(green,-17.46,3.24,z,12.7,.25,.17)
     shell.box(slate,outer+length/2,-.51,z,length,.41,.22)
@@ -404,8 +406,13 @@ function urcaBank(k: Architecture, s: Surfaces, terrain: THREE.BufferGeometry,
     for (let p=left+2.1;p<right;p+=2.1) k.box(0x605d53,p,-5.96,-4.756,.032,6.51,.031)
     k.rod(s.metal,[left+.42,-10.3,-5],[left+.42,-.48,-5],.107,10)
     k.box(s.steel,right-.58,-4.97,-4.91,.13,8.63,.17)
-    k.box(s.stone,x,-8.72,-4.93,w,2.05,.63)
-    k.box(0x716956,x,-7.71,-5.08,w+.14,.19,.6)
+    k.box(s.stone,x,-11.74,-4.93,w,8.06,1.23)
+    k.box(0x716956,x,-7.71,-5.08,w+.14,.19,1.26)
+    for (const side of [-1,1]) {
+      const post = x+side*(w*.5-.46)
+      k.box(s.concrete,post,-8.29,-5.37,.54,10.52,.61)
+      k.beam(s.steel,[post,-6.94,-5.61],[x+side*.35,-3.07,-5.42],.22,.23)
+    }
     k.box(s.metal,right-.58,-4.87,-5.15,.72,1.06,.41)
     k.box(0x38423d,right-.58,-4.86,-5.37,.53,.85,.06)
     for (let i=0;i<5;i++) k.box(s.metal,right-.58,-4.64-i*.11,-5.42,.48,.053,.115,.34)
@@ -433,11 +440,12 @@ function urcaBank(k: Architecture, s: Surfaces, terrain: THREE.BufferGeometry,
       const {x,y,z} = p
       if (z > -5.23 || z < -43 || x < -31 || x > 21 || y > -6.5) continue
       const cable = Math.min(Math.abs(x),Math.abs(x-10.8)) < 2.94
-      const patch = Math.sin(x*.62+z*.13)+Math.cos(z*.83+x*.18)+random()
-      if (patch < .28 && z < -8) continue
-      const r = (cable ? .37 : .86)*(1+.38*patch)*(.46+random()*.57)
-      if (r<.4) forest.tuft(x,y-.076,z,r)
-      else forest.thicket(x,y-.08,z,r,true)
+      const patch = Math.sin(x*.44+z*.13)+Math.cos(z*.61+x*.18)+random()
+      if (patch < -.15 && z < -8) continue
+      const r = (cable ? .57 : 1.17)*(1+.38*patch)*(.46+random()*.57)
+      if (r<.5) forest.tuft(x,y-.076,z,r)
+      else if (r<1 && random()<.29) forest.shrub(x,y-.12,z,r,true)
+      else forest.thicket(x,y-.13,z,r,true)
     }
   }
   const bank = forest.finish()
@@ -694,7 +702,7 @@ function shades(k: Architecture, s: Surfaces, breeze: THREE.IUniform<number>) {
   const points: number[] = [], indices: number[] = [], colors: number[] = [], slack: number[] = []
   const masts = [
     [-6.16,4.32,12], [3.69,5.36,16.51], [-6.16,4.03,26], [3.69,4.61,31],
-    [-6.16,4.12,106], [3.67,5.27,112], [-6.16,4.05,121], [3.67,4.92,128],
+    [3.67,4.39,102], [3.67,5.16,110], [3.67,4.37,118], [3.67,5.04,126],
   ].map(([x,h,z]) => {
     const y = urcaDeck.height(z)-urcaDeck.start.y
     k.rod(s.steel,[x,y,z],[x,y+h+.12,z],.075)
@@ -702,6 +710,15 @@ function shades(k: Architecture, s: Surfaces, breeze: THREE.IUniform<number>) {
     k.rod(s.bronze,[x,y+h-.12,z],[x,y+h+.093,z],.097)
     return new THREE.Vector3(x,y+h,z)
   })
+  // Suspend the uphill sails from the gallery, leaving the view of
+  // Sugarloaf down the centre of the promenade open between the palms.
+  for (const i of [4,6]) {
+    const mast = masts[i]
+    const tip = mast.clone().add(new THREE.Vector3(-3.38,-.79,0))
+    k.beam(green,mast.toArray(),tip.toArray(),.13,.17)
+    k.rod(s.steel,[mast.x,mast.y-1.97,mast.z],tip.toArray(),.054)
+    masts[i] = tip
+  }
   function panel(a: THREE.Vector3,b: THREE.Vector3,c: THREE.Vector3) {
     const mid = a.clone().add(b).add(c).multiplyScalar(1/3)
     const steps = 10
@@ -849,11 +866,19 @@ function promenade(shell: Architecture, k: Architecture, s: Surfaces, plants: Ga
   const y = (z: number) => height(z)-urcaDeck.start.y
   const west = urcaDeck.from(false), east = urcaDeck.from(true)
   const deck = decking(s)
+  const wave = mosaic(1,1)
+  wave.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+      #include <uv_vertex>
+      vMapUv = vBumpMapUv = vec2(position.z/2.64, (position.x-1.36)/1.14);`)
+  }
   for (const [a,b] of [[first,86],[86,140],[140,last]]) {
     const h0 = y(a), h1 = y(b), middle = (left+right)/2
     shell.beam(deck,[middle,h0-.15,a],[middle,h1-.15,b],right-left,.3)
     for (const x of [left+.38,right-.38]) shell.beam(slate,[x,h0-.56,a],[x,h1-.56,b],.28,.54)
     for (const x of [left+.17,right-.17]) k.beam(s.timberDark,[x,h0-.016,a],[x,h1-.016,b],.29,.05)
+    k.beam(wave,[1.93,h0,a],[1.93,h1,b],1.14,.018)
+    for (const x of [1.34,2.52]) k.beam(s.timberDark,[x,h0,a],[x,h1,b],.049,.023)
     if (a === first) {
       rail(k,[left,0,a],[left,0,low],s.timber)
       rail(k,[left,0,high],[left,0,b],s.timber)
@@ -958,18 +983,25 @@ function promenade(shell: Architecture, k: Architecture, s: Surfaces, plants: Ga
     k.panel(back,1.34,base+2.77,z+.069,3.16,.711)
   }
   for (const z of [14,55,64,145]) bench(k,3.69,y(z),z)
+  // Step the planted loggia down the grade while its roof follows the
+  // ramp. Recess the glazing behind the timber screens and columns.
+  shell.beam(cream,[10.21,y(91.85)+4.52,91.85],[10.21,y(129.65)+4.52,129.65],11.8,.36)
+  shell.beam(green,[4.26,y(91.85)+4.46,91.85],[4.26,y(129.65)+4.46,129.65],.23,.47)
   for (let j=0;j<6;j++) {
     const z = 95 + 6.3*j
     const h = y(z)
-    shell.box(0xa49374,10.5,h-8.3,z,13,17,6.38)
-    shell.box(0x28423f,11.3,h+2,z,10.5,4.16,6.3)
-    shell.box(cream,11.47,h+4.24,z,11.46,.26,6.33)
-    k.box(s.glass,6.03,h+2,z,.029,3.71,6.21)
-    for (let i=0;i<15;i++) k.box(s.timber,5.93,h+2.1,z-2.94+i*.42,.31,4,.064,0,.49)
+    shell.box(s.stone,10.5,h-8.3,z,13,17,6.3)
+    shell.box(0x254643,12.17,h+2.24,z,7.4,4.53,6.3)
+    shell.box(cream,5.97,h+2.13,z-3.08,.32,4.85,.3)
+    shell.beam(green,[5.97,h+2.52,z-3.08],[4.42,h+4.52,z-3.08],.19)
+    k.panel(s.glass,6.03,h+2.27,z,6.18,3.49,-quarterTurn)
+    k.box(s.timberDark,6.08,h+3.98,z,.24,.28,6.32)
+    for (const dz of [-2.04,0,2.04]) k.box(s.metal,6.02,h+2.18,z+dz,.08,3.71,.054)
+    for (let i=0;i<6;i++) k.box(s.timber,5.93,h+2.12,z+(j%2 ? 1 : -1)*(.84+i*.39),.41,3.77,.086,0,.79)
     k.box(s.stone,4.99,h+.18,z,1.74,.66,6.32)
     k.box(0x483925,5,h+.522,z,1.46,.053,6.23)
-    for (let j=0;j<8;j++) plants.shrub(4.9+.37*Math.sin(j*12.2),h+.54,z-2.74+j*.772,.68+.42*Math.cos(j*8+z)**2,j%3!==0)
-    if (j%2) plants.palm(4.46,h+.51,z,5.43+.62*Math.sin(z),3.43,z+.49)
+    for (let i=0;i<10;i++) plants.shrub(4.9+.37*Math.sin(i*12.2),h+.54,z-2.74+i*.62,.83+.66*Math.cos(i*8+z)**2,i%3!==0)
+    if (j===0 || j===5) plants.palm(4.18,h+.51,z,8.68,3.1,z+.49)
   }
 }
 
@@ -1047,6 +1079,7 @@ export async function createRioStations(light: RioLight, terrain: THREE.BufferGe
     ['stripes','picture',-6.01,0,40.56,-1.27,6.28],['orchid','listen',-6.04,0,41.76,-1.97,9.03,.973],
     stroll('runner',9,8.78,.974),stroll('blue',89,6.84,.956),
     ['singlet','watch',-14.39,0,80.21,-1.95,1.35,.981],['umber','wait',-14.46,0,79.17,-1.26,5.56],
+    ['denim','picture',-6.04,-4,145.86,-.67,8.76,.969],['grey','listen',-6.03,-4,147.23,-1.62,16.34],
   ])
   const terrace = shell.finish()
   const detail = k.finish()

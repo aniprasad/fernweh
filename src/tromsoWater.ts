@@ -3,7 +3,7 @@ import { Architecture } from './architecture'
 import { boatyard } from './boatyard'
 import { halos, type Lamp } from './lamps'
 import { shorelineReflection, waterHeight, waterMirror } from './tidalWater'
-import { northernLights, tromsoHaze, type TromsoLight } from './tromsoLight'
+import { harborField, northernLights, tromsoHaze, type TromsoLight } from './tromsoLight'
 
 // A coastal steamer in the main channel, on a course through the high span.
 // Keep its wake in the boat's frame, including when the clock is stopped.
@@ -102,13 +102,14 @@ function lightTrails(light: TromsoLight, sources: Lamp[], waves: THREE.Texture) 
         vec2 fwd = toEye/d;
         float run = d*source.y/(cameraPosition.y+source.y);
         float bridge = smoothstep(16.,35.,source.y);
-        float stretch = min(.78*d,run*(2.88-bridge)+44.);
-        float width = 5.6+min(10.,.03*run)+.00155*d;
-        ribbon = vec2(position.x, (position.y*stretch-run)/(.66*run+21.));
+        float reach = .81*run+31.+.014*d;
+        float stretch = min(.84*d,run+2.24*reach);
+        float width = 7.4+min(11.,.035*run)+.0021*d;
+        ribbon = vec2(position.x, (position.y*stretch-run)/reach);
         water = source.xz+fwd*(stretch*position.y)+vec2(fwd.y,-fwd.x)*(width*position.x);
         float air = exp(-.000342*d)*(1.-smoothstep(3600.,5800.,d));
-        float gain = air*source.w*tint.w*lamps*(.34+1.39*night);
-        energy = tint.rgb*tint.rgb*gain*mix(1.,.54,bridge);
+        float gain = air*source.w*tint.w*lamps*(.71+1.46*night);
+        energy = tint.rgb*tint.rgb*gain*mix(1.,.61,bridge);
         gl_Position = projectionMatrix*viewMatrix*vec4(water.x,.036,water.y,1.);
       }`,
     fragmentShader: `
@@ -121,13 +122,13 @@ function lightTrails(light: TromsoLight, sources: Lamp[], waves: THREE.Texture) 
         vec2 tide = texture2D(streaks,flow/vec2(249.,83.)).rg-.5;
         vec2 wind = texture2D(waves,(flow+time*vec2(.1,1.1))/215.).rg-.5;
         vec2 chop = texture2D(waves,(water-time*vec2(.7,-.21))/71.).gr-.5;
-        float axis = ribbon.x+.61*tide.y+.76*wind.y+.36*chop.x;
-        float bands = clamp(.49+2.2*wind.x+2.9*chop.y+.68*tide.x,.025,1.25);
-        float beam = exp(-1.52*ribbon.y*ribbon.y);
+        float axis = ribbon.x+.57*tide.y+.79*wind.y+.48*chop.x;
+        float bands = clamp(.51+2.7*wind.x+3.6*chop.y+.94*tide.x,.009,1.41);
+        float beam = exp(-1.17*ribbon.y*ribbon.y);
         float soft = exp(-5.2*axis*axis);
         float hard = exp(-31.*axis*axis);
         float falloff = 1.-smoothstep(.7,1.,abs(ribbon.x));
-        gl_FragColor = vec4(energy*beam*falloff*(.29*soft+.94*hard)*bands,1.);
+        gl_FragColor = vec4(energy*beam*falloff*(.34*soft+1.11*hard)*bands,1.);
       }`,
   })
   const mesh = new THREE.Mesh(g, material)
@@ -143,6 +144,7 @@ const fragmentShader = `
   uniform mat4 projected;
   varying vec3 world;
   ${tromsoHaze}
+  ${harborField}
   ${northernLights}
 
   vec3 wash(vec2 p, vec2 ripple, vec2 eye, float footprint) {
@@ -169,6 +171,7 @@ const fragmentShader = `
 
   void main() {
     vec2 p = world.xz;
+    vec3 port = waterfront(p);
     vec3 sight = world-cameraPosition;
     float range = length(sight);
     vec3 ray = sight/range;
@@ -183,7 +186,7 @@ const fragmentShader = `
     float slick = smoothstep(-.17,.19,gust.r*.83+.66*bands.r+.25*threads.g);
     vec3 longWave = texture2D(waves,(flow+gust.rg*12.+vec2(.1,1.1)*time)/215.).rgb-.5;
     vec3 grain = texture2D(waves,(p-vec2(.7,-.21)*time)/71.).rgb-.5;
-    float chop = (.93-.53*slick+.42*bands.y+.35*threads.b);
+    float chop = (.93-.53*slick+.42*bands.y+.35*threads.b)*(1.-.43*port.r);
     vec2 slope = (longWave.rg*.174+grain.rg*.106+threads.xy*.047)*chop;
     vec3 n = normalize(vec3(slope.x,1.,slope.y));
     vec3 bounce = reflect(ray,n);
@@ -191,7 +194,7 @@ const fragmentShader = `
     vec3 sky = textureLod(duskMap,skyUV,5.2+chop).rgb;
     sky = mix(sky,vec3(.033,.079,.155)+vec3(.1,.13,.17)*exp(-4.*max(0.,bounce.y)),night);
     sky = mix(horizon(bounce),sky,smoothstep(.006,.135,bounce.y));
-    sky += .54*borealis(bounce,3.7);
+    sky += .78*borealis(bounce,3.7);
 
     // Distort the *remaining* part of the reflected ray. The bottom of
     // every pier stays attached to the deck above its moving reflection.
@@ -210,11 +213,14 @@ const fragmentShader = `
     float warm = smoothstep(.024,.27,reflection.r-reflection.b);
     vec3 light = max(vec3(0.),landscape-vec3(.49,.36,.27))*reflection.a*warm;
     float grazing = clamp(1.+dot(ray,n),0.,1.);
-    float fresnel = .045+.68*pow(grazing,4.);
+    float fresnel = .063+.69*pow(grazing,4.);
     float wind = .756+.16*slick+.26*bands.g+.29*threads.x+.33*longWave.g+.36*grain.x;
-    vec3 sea = mix(vec3(.113,.194,.27),vec3(.045,.051,.083),night);
+    vec3 sea = mix(vec3(.075,.172,.253),vec3(.025,.053,.099),night);
+    sea += (1.-.48*night) * (vec3(.014,.104,.112)*port.r + vec3(.043,.063,.077)*slick);
+    sea *= 1.-.45*smoothstep(.62,1.,port.r);
     vec3 color = sqrt(mix(sea*sea,landscape*landscape,fresnel)) * wind;
     color += light*(.44+.96*night)*(.8+.68*threads.g);
+    color += port.g*vec3(.29,.146,.07)*lamps*max(0.,.7+1.87*threads.r+1.42*grain.g);
     vec3 wake = wash(p,bands.xy+grain.yz,-ray.xz/max(.054,-ray.y),span);
     color *= 1.-.44*wake.z;
     color += wake.x*mix(vec3(.36,.39,.42),vec3(.105,.14,.167),night);
@@ -223,7 +229,7 @@ const fragmentShader = `
   }`
 
 export function tromsoWater(scene: THREE.Scene, light: TromsoLight, dusk: THREE.Texture,
-  curtains: THREE.Texture, waves: THREE.Texture, sources: Lamp[]) {
+  curtains: THREE.Texture, waves: THREE.Texture, sources: Lamp[], harbor: THREE.Texture) {
   waves.wrapS = waves.wrapT = THREE.RepeatWrapping
   waves.anisotropy = 4
   const mirror = waterMirror(scene, 896, 504)
@@ -231,7 +237,7 @@ export function tromsoWater(scene: THREE.Scene, light: TromsoLight, dusk: THREE.
   const surface = new THREE.Mesh(new THREE.PlaneGeometry(64000,64000).rotateX(-Math.PI/2), new THREE.ShaderMaterial({
     uniforms: {
       ...mirror.uniforms, ...light, course: { value: ship.course }, duskMap: { value: dusk },
-      curtains: { value: curtains }, waves: { value: waves },
+      curtains: { value: curtains }, waves: { value: waves }, harbor: { value: harbor },
     },
     vertexShader: `
       varying vec3 world;

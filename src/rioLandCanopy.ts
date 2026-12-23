@@ -95,37 +95,72 @@ function distanceToLine(x: number, y: number, z: number, { from, to, sample }: t
   return Math.hypot(x-car.x,y-car.y,z-car.z)
 }
 
-// Short plants in seams below Urca. Use barycentric sites on the actual
-// triangles: the interpolated height grid can miss a steep face by metres.
-function ledges(terrain: THREE.BufferGeometry, material: THREE.ShaderMaterial) {
+// The cable crosses exposed granite, not closed forest. Plant in seams
+// on the actual triangles; the height grid can miss this face by metres.
+export function urcaLedges(terrain: THREE.BufferGeometry) {
   const triangles = terrain.getIndex()
   if (!triangles) throw new Error('Missing Rio terrain faces.')
   const points = terrain.getAttribute('position')
   const position: number[] = [], shape: number[] = [], color: number[] = [], detail: number[] = []
   const rand = makeRng(2201912)
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
-  const root = new THREE.Vector3()
-  for (let i=0; i<triangles.count; i+=3) {
-    a.fromBufferAttribute(points,triangles.getX(i))
-    if (a.x < -650 || a.x > -336 || a.z < 198 || a.z > 360 || a.y < 72 || a.y > 215) continue
-    b.fromBufferAttribute(points,triangles.getX(i+1))
-    c.fromBufferAttribute(points,triangles.getX(i+2))
-    const along = a.x*.915 + a.z*.41
-    const patch = .52*Math.sin(along*.16) + .29*Math.sin(a.y*.48+along*.11) + .21*Math.cos(a.z*.25)
-    if (patch < .19 || rand() < .23) continue
-    for (let j=0;j<6;j++) {
-      const u = rand(), v = rand()*(1-u)
-      root.copy(a).multiplyScalar(u).addScaledVector(b,v).addScaledVector(c,1-u-v)
-      const {x,y,z} = root
-      if (y>213 || overlapsStation(x,z,1.5)) continue
-      const size = (.4 + rand()**2*1.35)*(.56+patch)
-      const tint = rand()
-      position.push(x,y+size*.22,z)
-      shape.push(size,size*1.21,.12*rand(),.67)
-      color.push(.103+.117*tint,.177+.14*tint,.077+.05*tint)
-      detail.push(rand()*TAU,Math.floor(rand()*3),.72+.33*rand(),rand()*TAU)
+  const root = new THREE.Vector3(), normal = new THREE.Vector3()
+  const { smoothstep } = THREE.MathUtils
+  const grid = new THREE.Vector3(-688,128,256)
+  const size = 512
+  const shade = new Uint8Array(size*size)
+  function contact(x: number, z: number, radius: number) {
+    const u = (x-grid.x)*size/grid.z-.5, v = (z-grid.y)*size/grid.z-.5
+    const r = radius*size/grid.z
+    for (let j=Math.max(0,Math.ceil(v-r));j<=v+r && j<size;j++) {
+      for (let i=Math.max(0,Math.ceil(u-r));i<=u+r && i<size;i++) {
+        const falloff = Math.max(0,1-((i-u)**2+(j-v)**2)/(r*r))
+        shade[j*size+i] = Math.max(shade[j*size+i],Math.round(255*falloff**2))
+      }
     }
   }
+  for (let i=0; i<triangles.count; i+=3) {
+    a.fromBufferAttribute(points,triangles.getX(i))
+    if (a.x < -675 || a.x > -428 || a.z < 134 || a.z > 376 || a.y < 55 || a.y > 220) continue
+    b.fromBufferAttribute(points,triangles.getX(i+1)).sub(a)
+    c.fromBufferAttribute(points,triangles.getX(i+2)).sub(a)
+    normal.crossVectors(b,c)
+    const count = Math.floor(normal.y*.133 + rand())
+    if (normal.normalize().y < .52) continue
+    for (let j=0;j<count;j++) {
+      const u = Math.sqrt(rand()), v = u*rand()
+      root.copy(a).addScaledVector(b,u-v).addScaledVector(c,v)
+      const {x,y,z} = root
+      const dx = x-rioLower.to.x, dz = z-rioLower.to.z
+      const across = dx*rioLower.right.x + dz*rioLower.right.z
+      const down = dx*rioLower.right.z - dz*rioLower.right.x
+      const edge = Math.min(166-down,78-Math.abs(across),y-65)
+      if (down < 8 || y > 211 || rand() >= smoothstep(edge,0,19)) continue
+      // Taper to low ground cover below the concrete abutments and
+      // both car lanes instead of cutting a circular hole in the planting.
+      const opening = smoothstep(down,8,38)
+      const lane = smoothstep(Math.abs(Math.abs(across)-5.4),2.8,8)
+      const flank = smoothstep(Math.abs(across),9,36)
+      const seam = .54*Math.sin(across*.24+y*.083+Math.sin(z*.15)) +
+        .42*Math.cos(down*.21-across*.074) + .33*Math.sin(.091*x+.105*z)
+      const growth = smoothstep(seam+.59*flank+.46*(1-smoothstep(down,18,73)), -.23,.74)
+      if (rand() > growth) continue
+      const spread = .46 + (.34+rand()**2*1.71+.63*flank)*growth
+      const radius = spread*(.35+.65*opening + .29*lane*(1-opening))
+      const tint = rand()*.44+.33*Math.sin(x*.54+z*.71)+.22
+      position.push(x,y+radius*.29,z)
+      shape.push(radius,radius*(.77+.75*rand()),normal.x/normal.y,normal.z/normal.y)
+      color.push(.093+.091*tint,.174+.084*tint,.124-.054*tint)
+      detail.push(rand()*TAU,Math.floor(rand()*3),.61+.44*rand(),rand()*TAU)
+      contact(x,z,radius*1.34)
+    }
+  }
+  if (!position.length) throw new Error('No planting sites on the Urca bank.')
+  const roots = new THREE.DataTexture(shade,size,size,THREE.RedFormat)
+  roots.magFilter = THREE.LinearFilter
+  roots.minFilter = THREE.LinearMipmapLinearFilter
+  roots.generateMipmaps = true
+  roots.needsUpdate = true
   const geo = createCanopyPuffGeometry()
   geo.instanceCount = position.length/3
   geo.setAttribute('iPos',new THREE.InstancedBufferAttribute(new Float32Array(position),3))
@@ -133,8 +168,8 @@ function ledges(terrain: THREE.BufferGeometry, material: THREE.ShaderMaterial) {
   geo.setAttribute('iColor',new THREE.InstancedBufferAttribute(new Float32Array(color),3))
   geo.setAttribute('iMeta',new THREE.InstancedBufferAttribute(new Float32Array(detail),4))
   geo.boundingSphere = new THREE.Box3().setFromArray(position).getBoundingSphere(new THREE.Sphere())
-  geo.boundingSphere.radius += 6
-  return new THREE.Mesh(geo,material)
+  geo.boundingSphere.radius += 10
+  return { crowns: geo, roots, grid }
 }
 
 export interface CanopyMaps {
@@ -147,7 +182,7 @@ export interface CanopyMaps {
 
 export function tropicalCanopy(
   buffer: ArrayBuffer,
-  terrain: THREE.BufferGeometry,
+  ledges: THREE.InstancedBufferGeometry,
   maps: CanopyMaps,
   hazeGlsl: string,
   time: THREE.IUniform<number>,
@@ -419,7 +454,7 @@ export function tropicalCanopy(
   const group = new THREE.Group()
   group.name = 'rioTropicalCanopy'
   group.renderOrder = 2
-  group.add(ledges(terrain,canopyMat))
+  group.add(new THREE.Mesh(ledges,canopyMat))
   const distant = distantLeaves(atlas,hazeGlsl,light)
   // The cabin can face either way on two different hills. Reject entire
   // groves behind it before running the wind shader on every leaf cluster.
