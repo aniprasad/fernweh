@@ -142,14 +142,6 @@ function makeSigns() {
     drawDownArrow(ctx, 694, 31, 80, 62)
   }, { roughness: 0.28, metalness: 0.10, emissive: 0.36 })
 
-  const gateHeader = sign(768, 144, ctx => {
-    ctx.fillStyle = '#1e2228'; ctx.fillRect(0, 0, 768, 144)
-    ctx.fillStyle = '#2ab359'; ctx.fillRect(0, 0, 18, 144)
-    text(ctx, 'LUFTSEILBAHN MÄNNLICHEN', 40, 64, '700 34px', '#f2f0ea')
-    text(ctx, 'BEREIT ZUM EINSTIEG · READY FOR BOARDING', 40, 106, '500 20px', '#b4bcc4')
-    drawDownArrow(ctx, 696, 32, 80, 64)
-  }, { roughness: 0.26, metalness: 0.10, emissive: 0.38 })
-
   const gateReader = sign(192, 256, ctx => {
     ctx.fillStyle = '#1a1e24'; ctx.fillRect(0, 0, 192, 256)
     ctx.strokeStyle = '#3a424c'; ctx.lineWidth = 4; ctx.strokeRect(8, 8, 176, 240)
@@ -176,7 +168,7 @@ function makeSigns() {
     }, { roughness: 0.42, metalness: 0.14, emissive: 0.12 })
 
   return {
-    entryFascia, dockWall, transom, routeBoard, ticketHeader, clock, gateHeader, gateReader, exit,
+    entryFascia, dockWall, transom, routeBoard, ticketHeader, clock, gateReader, exit,
     trailUpL: wanderweg('Männlichen', '2 h 30', false), trailUpR: wanderweg('Männlichen', '2 h 30', true),
     trailDownR: wanderweg('Lauterbrunnen', '1 h 10', true), trailDownL: wanderweg('Lauterbrunnen', '1 h 10', false),
   }
@@ -481,6 +473,61 @@ function addBullwheel(kit: Architecture, s: Surfaces, cx: number, cy: number, cz
   kit.box(s.steel, cx, cy - 1.95, cz, 1.85, 0.75, 1.85)
 }
 
+function entryCanopy(kit: Architecture, s: Surfaces, fascia: THREE.Material) {
+  // A rooflight between the eave and the facade lets the morning sun
+  // through the rafters onto the ticket windows and the gates.
+  for (const [x,w] of [[-13.18,.6],[-10.5,1.08]]) {
+    kit.box(s.steel,x,4.14,0,w,.44,11.24)
+    kit.box(s.metal,x,4.37,0,w+.04,.04,11.28)
+    kit.box(s.timber,x,3.89,0,w,.1,11.04)
+  }
+  kit.box(s.glass,-11.96,4.27,0,1.88,.025,11.08)
+  for (let i=-8; i<=8; i++) {
+    const z = i*.66
+    kit.box(s.timber,-11.74,3.84,z,3.44,.26,.126)
+    kit.box(s.steel,-11.96,4.12,z,1.86,.326,.072)
+    if (Math.abs(i)%4===2) kit.box(s.light,-11.77,3.706,z,2.82,.026,.064)
+  }
+  for (const side of [-1,1]) {
+    for (const z of [1.98*side,5.28*side]) {
+      kit.box(s.steel,-10.21,2.74,z,.32,.46,.26)
+      kit.beam(s.timber,[-10.26,2.67,z],[-13.22,3.76,z],.2,.24)
+      kit.box(s.steel,-13.15,3.77,z,.42,.22,.235)
+    }
+    const z = side*1.98
+    kit.box(s.timber,-8.86,3.69,z,2.54,.32,.25)
+    kit.box(s.timber,-7.72,1.84,z,3.68,.22,.25,0,0,Math.PI/2)
+    kit.box(s.steel,-7.72,.13,z,.26,.26,.29)
+    kit.contactPad(-7.72,.005,z,.76,.7)
+    kit.beam(s.timber,[-7.72,2.72,z],[-7.72,3.62,side*1.07],.18,.22)
+  }
+  kit.box(s.timber,-7.72,3.72,0,.28,.34,4.24)
+  kit.box(s.red,-13.495,3.97,0,.04,.085,11.24)
+  kit.box(s.steel,-13.49,4.46,0,.13,1.08,5.65)
+  kit.box(s.metal,-13.5,5.01,0,.19,.04,5.72)
+  kit.panel(fascia,-13.565,4.46,0,5.54,1.04,-Math.PI/2)
+}
+
+function ticketOffice(kit: Architecture, s: Surfaces) {
+  // A single counter wraps from the square to the platform. Keep both
+  // returns glazed so the clerk is visible from the car at departure.
+  kit.contactPad(-8.66,.006,3.27,3.55,2.64)
+  kit.contactStrip(-8.58,.005,1.92,.42,2.92,Math.PI/2)
+  kit.contactStrip(-6.9,.005,3.27,.46,2.32)
+  kit.box(s.timberDark,-10.23,.52,3.24,.18,1.04,2.12)
+  kit.box(s.timber,-8.59,.52,2.22,2.84,1.04,.19)
+  kit.box(s.timber,-7.22,.52,3.27,.18,1.04,2.28)
+  kit.box(s.stone,-10.13,1.04,3.24,.72,.09,2.26)
+  kit.box(s.stone,-8.44,1.04,2.3,2.66,.09,.48)
+  kit.box(s.stone,-7.35,1.04,3.45,.48,.09,1.82)
+  kit.panel(s.glass,-8.57,1.82,2.23,2.84,1.48,Math.PI)
+  kit.panel(s.glass,-7.2,1.82,3.27,2.12,1.48,Math.PI/2)
+  for (const z of [2.22,4.32]) kit.box(s.steel,-7.21,1.8,z,.1,1.56,.1)
+  kit.box(s.timberDark,-8.56,2.72,3.24,2.97,.42,2.34)
+  kit.box(s.timber,-8.56,2.48,3.24,2.97,.08,2.34)
+  kit.box(s.light,-8.85,2.428,3.25,1.85,.036,.16)
+}
+
 export function createWengen(s: Surfaces, boxes: THREE.Texture) {
   const kit = new Architecture()
   const signs = makeSigns()
@@ -492,8 +539,6 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
   kit.box(s.concrete, -22.8, -3.15, 0.1, 25.6, 5.7, 10.7)
   kit.box(s.paving, -37.2, -0.48, 0.1, 3.6, 0.3, 10.7, 0, 0, 0.20)
   kit.box(s.concrete, -37.2, -3.45, 0.1, 3.6, 5.6, 10.7)
-  for (const sz of [-1.76, 1.76, -4.96, 4.96]) kit.box(s.stone, -22.6, 0.0015, sz, 24.0, 0.003, 0.105)
-  for (let gx = -32; gx <= -12.8; gx += 3.2) kit.box(s.stone, gx, 0.0015, 0, 0.065, 0.003, 9.8)
   kit.box(C.darkMat, -10.68, 0.0012, 0, 0.14, 0.0024, 9.6)
   for (let dz = -4.65; dz <= 4.66; dz += 0.24) kit.box(s.metal, -10.68, 0.0028, dz, 0.12, 0.0024, 0.08)
   kit.box(s.metal, -10.0, 0.0025, 0, 1.24, 0.005, 3.30)
@@ -626,8 +671,8 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
   kit.box(s.concrete, -5.98, -3.15, -0.5, 8.04, 5.7, 8.2)
   kit.box(s.paving, -6.07, -0.15, 5.5, 7.86, 0.3, 3.8)
   kit.box(s.concrete, -6.07, -3.15, 5.5, 7.86, 5.7, 3.8)
-  kit.box(s.concrete, -6.1, -3.0, -7.5, 8.2, 6.0, 5.8)
-  kit.box(s.concrete, 6.7, -3.18, -6.86, 17.4, 5.65, 7.08)
+  kit.box(s.concrete, -6.08, -3, -7.5, 8.24, 6, 5.8)
+  kit.box(s.concrete, 6.72, -3, -6.875, 17.36, 6, 7.05)
 
   kit.box(s.concrete, 0.12, -3.92, 1.9, 4.16, 4.15, 10.6)
   kit.box(s.concrete, 10.78, -3.92, 1.9, 4.36, 4.15, 10.6)
@@ -681,8 +726,8 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
     kit.box(s.steel, -10.05, 0.04, side * 1.88, 0.64, 0.08, 0.46)
     kit.beam(s.timber, [-10.05, 2.95, side * 1.72], [-10.05, 3.62, side * 1.05], 0.24, 0.42)
     kit.panel(s.glass, -10.0, 2.28, side * 3.72, 3.3, 3.2, -Math.PI / 2)
-    for (const mz of [2.08, 3.18, 4.28, 5.38]) kit.box(s.steel, -10.0, 2.28, side * mz, 0.14, 3.24, 0.09)
-    kit.box(s.steel, -10.0, 1.38, side * 3.72, 0.12, 0.05, 3.32)
+    for (const mz of [2.08, 4.28, 5.38]) kit.box(s.steel, -10.0, 2.28, side * mz, 0.14, 3.24, 0.09)
+    kit.box(s.steel, -10.0, 1.06, side * 3.72, 0.12, 0.05, 3.32)
     kit.box(s.steel, -10.0, 2.48, side * 3.72, 0.14, 0.08, 3.32)
     kit.box(s.steel, -10.0, 3.86, side * 3.72, 0.18, 0.12, 3.36)
     // Dark smoked-larch recessed wall behind warm honey-larch vertical architectural fins
@@ -692,12 +737,14 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
     for (let fz = 5.45; fz <= 6.72; fz += 0.42) kit.box(s.timber, -10.28, 4.35, side * fz, 8.58, 0.20, 0.09, 0, 0, Math.PI / 2)
   }
   kit.box(s.timber, -10.05, 3.72, 0, 0.56, 0.36, 4.14)
-  kit.box(s.steel, -10.20, 3.24, 0, 0.08, 0.56, 2.66)
-  kit.panel(signs.transom, -10.26, 3.24, 0, 2.58, 0.50, -Math.PI / 2)
-
-  kit.box(s.stone, -10.24, 1.04, 3.32, 0.44, 0.09, 2.05)
+  kit.box(s.steel, -10.05, 3.28, 0, 0.4, 0.56, 2.66)
+  kit.panel(signs.transom, -10.26, 3.28, 0, 2.58, 0.50, -Math.PI / 2)
+  kit.panel(signs.exit, -9.84, 3.28, 0, 2.58, 0.48, Math.PI / 2)
+  ticketOffice(kit, s)
   kit.box(s.steel, -10.16, 2.66, 3.32, 0.07, 0.48, 1.92)
   kit.panel(signs.ticketHeader, -10.21, 2.66, 3.32, 1.84, 0.44, -Math.PI / 2)
+  kit.box(s.timber, -10.01, 2.26, -3.28, .22, 3.18, 1.58)
+  for (const z of [-4.06, -2.5]) kit.box(s.steel, -10.01, 2.26, z, .26, 3.2, .06)
   kit.box(s.steel, -10.16, 1.62, -3.28, 0.08, 1.56, 1.24)
   kit.panel(signs.routeBoard, -10.22, 1.62, -3.28, 1.18, 1.48, -Math.PI / 2)
   // Swiss SBB-style station clock (exact coordinates for animated hands)
@@ -705,29 +752,18 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
   kit.rod(s.metal, [-10.27, 3.22, -3.12], [-10.305, 3.22, -3.12], 0.398, 24)
   kit.panel(signs.clock, -10.31, 3.22, -3.12, 0.78, 0.78, -Math.PI / 2)
 
-  // Entry canopy with bolted strut gusset plates, recessed light channels & brushed aluminum drip cap
-  kit.box(s.steel, -11.5, 4.14, 0, 3.05, 0.44, 11.2)
-  kit.box(s.metal, -11.5, 4.37, 0, 3.09, 0.04, 11.26)
-  kit.box(s.timber, -11.5, 3.90, 0, 2.92, 0.08, 10.9)
-  kit.box(s.red, -13.03, 3.95, 0, 0.04, 0.07, 11.24)
-  for (const lz of [-3.6, -1.2, 1.2, 3.6]) {
-    kit.box(s.steel, -11.45, 3.86, lz, 2.20, 0.04, 0.21)
-    kit.box(s.light, -11.45, 3.845, lz, 2.10, 0.025, 0.13)
-  }
-  for (const sz of [-5.1, -2.02, 2.02, 5.1]) {
-    kit.box(s.steel, -10.06, 2.55, sz, 0.14, 0.34, 0.22)
-    kit.box(s.steel, -12.55, 3.87, sz, 0.32, 0.12, 0.22)
-    kit.beam(s.steel, [-10.08, 2.55, sz], [-12.55, 3.90, sz], 0.13, 0.13)
-  }
-  kit.box(s.steel, -13.01, 4.42, 0, 0.12, 0.96, 4.92)
-  kit.box(s.metal, -13.03, 4.91, 0, 0.16, 0.03, 4.96)
-  kit.panel(signs.entryFascia, -13.08, 4.42, 0, 4.80, 0.90, -Math.PI / 2)
+  entryCanopy(kit, s, signs.entryFascia)
 
   kit.panel(s.glass, -10.0, 6.52, 0, 10.7, 4.25, -Math.PI / 2)
   for (const mz of [-5.35, -3.56, -1.78, 0, 1.78, 3.56, 5.35]) kit.box(s.steel, -10.0, 6.52, mz, 0.18, 4.3, 0.12)
   kit.box(s.steel, -10.0, 6.52, 0, 0.16, 0.12, 10.76)
+  for (const side of [-1,1]) {
+    kit.box(s.timber,-10.15,6.55,side*5.35,4.4,.34,.24,0,0,Math.PI/2)
+    kit.beam(s.timber,[-10.14,4.52,side*5.33],[-10.14,8.63,side*1.78],.24,.29)
+    kit.box(s.timber,-10.16,8.69,side*2.7,.32,.27,5.46)
+  }
 
-  // Ticket gates, boarding hall and attendant booth
+  // Ticket gates and boarding hall
   for (const side of [-1, 1]) {
     kit.contactPad(-9.55, 0.005, side * 1.62, 0.34, 0.34)
     kit.rod(s.steel, [-9.55, 0, side * 1.62], [-9.55, 0.03, side * 1.62], 0.095, 10)
@@ -740,23 +776,13 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
     kit.box(C.greenOk, -8.25, 0.95, side * 1.55, 1.05, 0.04, 0.03)
     kit.panel(signs.gateReader, -8.91, 0.74, side * 1.68, 0.21, 0.28, -Math.PI / 2)
     kit.panel(s.glass, -7.85, 0.56, side * 1.53, 0.62, 0.74, side > 0 ? Math.PI : 0)
-    kit.panel(s.glass, -8.25, 0.56, side * 3.1, 2.5, 0.92, -Math.PI / 2)
-    kit.rod(s.metal, [-8.25, 1.04, side * 1.82], [-8.25, 1.04, side * 4.42], 0.024, 8)
-    for (const gz of [1.85, 3.15, 4.4]) {
-      kit.rod(s.steel, [-8.25, 0, side * gz], [-8.25, 0.035, side * gz], 0.055, 8)
-      kit.rod(s.metal, [-8.25, 0, side * gz], [-8.25, 1.04, side * gz], 0.022, 8)
-    }
   }
-  kit.box(s.steel, -8.1, 3.14, 0, 0.08, 0.52, 2.66)
-  kit.panel(signs.gateHeader, -8.15, 3.14, 0, 2.58, 0.48, -Math.PI / 2)
-  kit.panel(signs.exit, -8.05, 3.14, 0, 2.58, 0.48, Math.PI / 2)
-  for (const rz of [-1.05, 1.05]) kit.rod(s.steel, [-8.1, 3.40, rz], [-8.1, 8.55, rz], 0.018, 6)
-
-  kit.contactPad(-8.35, 0.005, 3.35, 2.86, 0.96)
-  kit.box(s.timber, -8.35, 0.52, 3.35, 2.6, 1.04, 0.68)
-  kit.box(s.concrete, -8.35, 1.06, 3.35, 2.68, 0.06, 0.76)
-  kit.box(s.timberDark, -8.4, 2.1, 4.35, 2.7, 2.6, 0.14)
-  kit.box(s.light, -8.4, 3.35, 3.4, 2.2, 0.06, 0.24)
+  kit.panel(s.glass,-7.72,.56,-3.2,2.2,.92,-Math.PI/2)
+  kit.rod(s.metal,[-7.72,1.04,-2.08],[-7.72,1.04,-4.32],.024)
+  for (const z of [-3.2,-4.32]) {
+    kit.rod(s.steel,[-7.72,0,z],[-7.72,.035,z],.055)
+    kit.rod(s.metal,[-7.72,0,z],[-7.72,1.04,z],.022)
+  }
   addBench(kit, s, -5.0, 0, -3.95, 2.6, 0); addBench(kit, s, -8.8, 0, -3.95, 1.8, 0)
   kit.box(s.red, -6.12, 1.38, 4.36, 0.22, 0.34, 0.10); kit.box(s.metal, -6.12, 1.44, 4.30, 0.12, 0.12, 0.04)
 
@@ -767,6 +793,14 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
     kit.panel(s.glass, -6.08, 4.72, side * 4.55, 7.6, 7.6, side > 0 ? Math.PI : 0)
     for (const gx of [-9.88, -8.0, -6.12, -4.24, -2.26]) kit.box(s.steel, gx, 4.72, side * 4.55, 0.16, 7.65, 0.18)
     for (const gy of [3.5, 6.1, 8.5]) kit.box(s.steel, -6.08, gy, side * 4.55, 7.66, 0.12, 0.14)
+    const z = side*4.34
+    kit.box(s.timber,-6.08,3.42,z,7.66,.36,.38)
+    kit.box(s.light,-5.06,3.224,z,4.82,.036,.069)
+    for (const x of [-9.78,-6.12,-2.39]) {
+      kit.box(s.timber,x,2.13,z,2.58,.21,.19,0,0,Math.PI/2)
+      kit.beam(s.timber,[x,3.47,z],[x,6.14,side*2.96],.22,.29)
+      kit.beam(s.timber,[x,6.14,side*2.96],[x,8.79,side*2.96],.22,.26)
+    }
   }
   kit.box(s.concrete, -3.88, 0.56, 5.95, 3.05, 1.12, 2.55)
   kit.box(s.steel, -3.88, 1.14, 5.95, 3.12, 0.05, 2.62)
@@ -795,20 +829,32 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
     kit.box(s.steel, -6.12, 4.5, cz, 0.28, 9.0, 0.28)
     kit.beam(s.steel, [-6.12, 6.85, cz], [-2.28, 8.66, cz], 0.14, 0.16)
   }
+  // Close the uphill end of the waiting room above the control booth.
+  kit.panel(s.glass,-6.09,5.83,7.2,7.56,5.42)
+  kit.panel(s.glass,-7.72,1.74,7.2,4.26,2.78)
+  kit.box(s.stone,-7.72,.18,7.18,4.3,.36,.25)
+  for (const h of [3.14,5.83,8.58]) kit.box(s.timber,-6.08,h,7.26,7.7,.27,.31)
+  kit.box(s.steel,-8,4.29,7.2,.19,8.58,.2)
+  for (const x of [-4.24,-2.36]) kit.box(s.steel,x,5.84,7.2,.19,5.48,.2)
+  for (const side of [-1,1]) {
+    kit.beam(s.timber,[-6.12,3.17,7.29],[-6.12+side*3.7,8.56,7.29],.24,.29)
+  }
 
   kit.box(s.slate, 5.4, 9.18, 2.15, 6.36, 0.24, 10.95)
   kit.box(s.timber, 5.4, 9.00, 2.15, 6.18, 0.12, 10.75)
   for (const ex of [2.24, 8.56]) kit.box(s.steel, ex, 9.08, 2.15, 0.16, 0.56, 11.0)
+  for (const x of [3.25,7.55]) kit.box(s.timber,x,8.54,2.1,.38,.39,10.4)
+  // The lengthwise girders span the open sightline through the cabin.
   for (let rz = -3.0; rz <= 7.4; rz += 2.6) {
     kit.beam(s.timber, [2.30, 8.82, rz], [8.50, 8.82, rz], 0.24, 0.44)
-    if (rz < 6.0) {
+    if (rz < 6.0 && Math.abs(rz) > .5) {
       kit.box(s.steel, 3.25, 4.45, rz, 0.28, 8.9, 0.28); kit.box(s.steel, 7.55, 4.45, rz, 0.28, 8.9, 0.28)
       kit.beam(s.steel, [3.25, 6.8, rz], [7.55, 8.65, rz], 0.12, 0.12)
       kit.beam(s.steel, [7.55, 6.8, rz], [3.25, 8.65, rz], 0.12, 0.12)
     }
   }
   for (const lz of [-1.2, 2.4, 5.6]) kit.box(s.light, 5.4, 8.62, lz, 0.22, 0.06, 2.2)
-  bayEntrance(kit,s,signs.dockWall,7.05,9.12)
+  bayEntrance(kit,s,signs.dockWall,7.18,8.57)
   for (const x of [-10.8,-2.48,2.54,8.23,13.38,15.15]) {
     kit.box(s.metal,x,9.48,2.08,.084,.081,10.72)
     for (let z=-3.04;z<7.4;z+=1.47) kit.box(s.steel,x,9.27,z,.074,.47,.082)
@@ -827,7 +873,10 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
   kit.box(s.slate, 2.2, 9.48, -7.12, 26.8, 0.30, 7.50)
   kit.box(s.timber, 2.2, 9.26, -7.12, 26.4, 0.14, 7.30)
   for (const tz of [-3.48, -6.8, -10.3]) kit.beam(s.steel, [-11.0, 8.95, tz], [15.4, 8.95, tz], 0.36, 0.52)
-  kit.box(s.concrete, 2.2, 1.4, -10.35, 25.8, 2.8, 0.44)
+  kit.box(s.concrete, 2.2, .48, -10.35, 25.8, .96, .44)
+  kit.box(s.timber, 2.2, 2.66, -10.35, 25.8, .28, .44)
+  kit.panel(s.glass, 2.2, 1.74, -10.35, 25.2, 1.58)
+  for (let x=-8.42; x<15; x+=3.15) kit.box(s.steel,x,1.74,-10.35,.08,1.6,.18)
   kit.box(s.timber, 2.2, 4.65, -10.35, 25.8, 3.7, 0.36)
   kit.panel(s.glass, 2.2, 7.68, -10.35, 25.2, 2.35, 0)
   for (let mx = -10.0; mx <= 15.2; mx += 3.15) kit.box(s.steel, mx, 4.5, -10.35, 0.24, 9.0, 0.28)
@@ -842,18 +891,13 @@ export function createWengen(s: Surfaces, boxes: THREE.Texture) {
 
   // Rear dock wall stripe (clamped strictly inside x >= -9.75 so it never pokes through west flank), signs & louvers
   kit.box(s.red, 2.6, 2.86, -10.11, 24.4, 0.14, 0.08)
-  for (const ry of [0.95, 1.9]) kit.box(C.stoneDark, 2.6, ry, -10.12, 24.4, 0.05, 0.04)
+  kit.box(s.steel, 2.6, .95, -10.12, 24.4, .08, .15)
   for (const bx of [0, 10.8]) {
     kit.box(s.steel, bx, 3.68, -10.13, 4.24, 0.84, 0.08)
     kit.panel(signs.dockWall, bx, 3.68, -10.08, 4.12, 0.78, 0)
   }
   for (const [x0, x1] of [[-9.4, -2.9], [2.9, 7.9], [13.5, 14.8]] as [number, number][]) {
     for (let lx = x0; lx <= x1 + 0.01; lx += 0.42) kit.box(s.steel, lx, 4.72, -10.09, 0.08, 3.4, 0.16)
-  }
-  for (const wx of [-6.85, -3.5, 3.5, 7.3, 13.6]) {
-    kit.box(s.steel, wx, 2.38, -10.06, 0.22, 0.34, 0.14)
-    kit.box(s.light, wx, 2.57, -10.06, 0.18, 0.05, 0.12)
-    kit.box(s.light, wx, 2.19, -10.06, 0.18, 0.05, 0.12)
   }
   kit.box(s.red, -9.78, 2.86, -7.45, 0.08, 0.14, 5.5)
   for (let lz = -9.8; lz <= -5.0; lz += 0.46) kit.box(s.steel, -9.77, 4.72, lz, 0.16, 3.4, 0.08)

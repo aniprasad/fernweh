@@ -112,7 +112,7 @@ export class Ride {
       const createCoast = this.route === 'tromso' ? (await import('./tromso')).tromso : (await import('./rio')).rio
       this.coast = await createCoast(this.scene, this.other.car, rig, progress)
     } else {
-      this.landscape = await addScenery(this.scene, this.other.car, progress)
+      this.landscape = await addScenery(this.scene, this.passenger, this.other.car, this.sun, progress)
     }
     await this.waitForGraphics()
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) {
@@ -194,7 +194,7 @@ export class Ride {
   setMotion(playing: boolean, viewfinder: boolean) {
     this.passenger.setViewfinder(viewfinder)
     const active = playing && !viewfinder
-    if ((!this.city && !this.coast) || this.motion === active) return
+    if (this.motion === active) return
     this.motion = active
     this.sampleSeconds = this.sampleFrames = 0
     this.resize()
@@ -206,7 +206,7 @@ export class Ride {
     this.sampleSeconds += Math.min(.2, dt)
     if (this.sampleSeconds < 2) return
     const fps = this.sampleFrames / this.sampleSeconds
-    const floor = (this.coast ? fps < 30 : this.blueHour.value && fps < 24) ? 650_000 : 1_000_000
+    const floor = (this.city ? this.blueHour.value && fps < 24 : fps < 30) ? 650_000 : 1_000_000
     const area = this.canvas.width * this.canvas.height
     if (fps < 33 && area > floor * 1.01) {
       this.motionPixels = Math.max(floor, area * .71)
@@ -314,7 +314,7 @@ export class Ride {
     placeCar(this.other, trip, false, sway)
     const eye = this.camera.getWorldPosition(this.sun.target.position)
     const time = sway ? (this.route === 'tromso' ? trip.polarSeconds : trip.clock) : 0
-    this.landscape?.update(time, this.passenger.car.position, this.other.car.position, !trip.quick)
+    this.landscape?.update(time, trip)
     this.city?.update(time, this.passenger.car.position, this.camera, trip.stationSeconds, trip.quick)
     if (this.coast) {
       this.coast.update(time, trip, eye)

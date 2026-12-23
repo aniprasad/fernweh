@@ -1977,6 +1977,7 @@ function buildPassengerCabin(mats: PassengerMaterials, route: Route, light: THRE
   return {
     car: root,
     bogie,
+    doors: [doorNegZ, doorPosZ] as const,
     setDoorOpening({ phase, doorPlug, doorSlide }: Pick<Journey, 'phase' | 'doorPlug' | 'doorSlide'>) {
       const x = -DOOR_PLUG_X * doorPlug;
       const z = DOOR_SLIDE_Z * doorSlide;

@@ -14,6 +14,8 @@ The links below are query strings to add to the game's address. You can also pic
 
 Look for the yellow-billed Alpine chough on Wengen's railing, the clay courts below the departing car and hikers on the hillside paths. Follow a cloud shadow across the chalets and forest. Pausing the ride also pauses the scenery.
 
+In Preview or after a guided walk to the cabin, leave the controls untouched to follow the other car through the side window at midspan. On the full journey the view also turns from the village toward the valley and back to the doors on arrival. Drag, walk or open the camera to take over. Reduced motion disables the turns in the air.
+
 At the Männlichen lookout, select **Telescope** or press **T** to walk to the instrument. Drag to pan, or use the left and right arrows to move between eight summits. The pin marks the visible crest; the readout shows the summit elevation and approximate horizontal distance. Press **Space** to take a photo, then **Esc** to return to the deck.
 
 ## 02 · East River

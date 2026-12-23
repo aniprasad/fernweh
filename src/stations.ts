@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { Architecture, decking, loadSurfaces, wornPaving, type Surfaces } from './architecture'
+import { Architecture, loadSurfaces, wornPaving, type Surfaces } from './architecture'
 import { sceneryFiles } from './assets'
 import { perchedChough } from './birds'
 import type { Journey } from './journey'
@@ -7,7 +7,40 @@ import { placeStation } from './lift'
 import { createMaennlichen } from './maennlichen'
 import { createWengen, villageGreen } from './wengen'
 import { loadVisitors } from './visitors'
-import { hikingPaths } from './walkers'
+import { footpaths, hikingPaths } from './walkers'
+
+// The same six-course stone scan runs through both halls. Lay it in station
+// metres so the joints and the paler, worn aisle continue across slab boundaries.
+function platformStone(s: Surfaces) {
+  wornPaving(s)
+  const floor = s.paving
+  floor.bumpScale = .012
+  const finish = floor.onBeforeCompile.bind(floor)
+  floor.customProgramCacheKey = () => 'wengen-platform'
+  floor.onBeforeCompile = (shader, renderer) => {
+    finish(shader, renderer)
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+      #include <uv_vertex>
+      if (normal.y > .9) {
+        vMapUv = (position.xz + vec2(10.,0.)) / vec2(2.7,-2.88);
+        vBumpMapUv = vRoughnessMapUv = vMapUv;
+      }`)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec2 block = vMapUv * vec2(3.,6.);
+      block.x += .5*mod(floor(block.y),2.);
+      float fleck = fract(dot(floor(block),vec2(.38197,.71413)));
+      vec2 gap = abs(fract(block+.5)-.5)*vec2(.9,.48);
+      float seam = min(gap.x,gap.y);
+      float pixel = max(.001,length(fwidth(vArchPos.xz)));
+      float bevel = 1.-smoothstep(.001,.006+pixel,seam);
+      float approach = 1.-smoothstep(-2.5,-2.,vArchPos.x);
+      float outer = smoothstep(1.44-pixel,1.44+pixel,abs(vArchPos.z));
+      vec3 stone = mix(vec3(1.06,1.045,1.),vec3(.66,.71,.77),outer);
+      stone *= (.85+.3*fleck)*(1.-.68*bevel/(1.+pixel*72.));
+      diffuseColor.rgb *= mix(vec3(1.),stone,approach*max(0.,vArchNorm.y));`)
+  }
+}
 
 function villageSpruces(atlas: THREE.Texture, planting: ArrayBuffer) {
   const kit = new Architecture()
@@ -172,29 +205,42 @@ export async function createStations(spruce: THREE.Texture, passing: THREE.Group
       parka:'f004', fleece:'f012', cardigan:'f017', vest:'m009', shell:'m022', runner:'m024',
     }),
   ])
-  wornPaving(surfaces)
+  platformStone(surfaces)
+  surfaces.glass.opacity = .155
   const lower = createWengen(surfaces,boxes)
   const atlas = spruce.clone()
   atlas.colorSpace = THREE.SRGBColorSpace
   const spruces = villageSpruces(atlas,planting)
   const chough = perchedChough()
   lower.group.add(spruces.grove, chough.body)
-  const upper = createMaennlichen({ ...surfaces, planks:decking(surfaces,'x',0xe4d6bd) })
+  const upper = createMaennlichen(surfaces)
   const nearby = gondolas(surfaces)
   placeStation(lower.group, 'Wengen')
   placeStation(upper.group, 'Männlichen')
   const rust = 0xaa4d2c, pine = 0x284d4f, marine = 0x34435c
+  // Local paths stay off the passenger floor: behind the kiosk, across
+  // the tracks and along the recessed edge of the lookout.
+  const [queue] = footpaths([
+    [-15.25,0,6.03], [-13.18,0,6.19], [-11.82,0,5.94], [-11.37,0,5.14], [-11.31,0,3.71], [-10.92,0,3.58],
+  ], 1.03, 1.2)
+  const [island] = footpaths([
+    [3.82,.015,6.12], [3.64,.015,1.24], [3.78,.015,-3.22], [3.06,0,-5.57], [.37,0,-5.84],
+  ], 1.08, -4)
+  const [rim] = footpaths([[-25.96,0,-2.48],[-25.96,0,-5.17]], .78, 3.1)
   const village = place([
     ['fleece','bench',-16.18,.006,-5.18,0,4.91,1.016],
     ['parka','watch',-11.14,0,-3.26,1.51,1.7,.969],
     ['shell','listen',-11.18,0,2.87,1.72,9.1,1.019,rust],
-    ['cardigan','talk',-9.45,0,2.64,-1.48,5.13,.964],
-    ['runner','wait',-15.86,0,6.51,-.29,7.37,.961],
+    ['cardigan','talk',-9.38,0,3.04,-1.48,5.13,.964],
+    {person:'runner',walk:queue,scale:.961},
+    {person:'shell',walk:island,scale:.965},
     ['vest','watch',-4.87,0,3.32,1.92,12.06,.975,marine],
   ])
   const lookout = place([
+    ['shell','watch',4.06,0,-.35,-1.85,7.18],
     ['cardigan','bench',-6.55,0,3.17,Math.PI,21.13],
     ['parka','bench',-25.02,0,3.47,-Math.PI/2,9.32],
+    {person:'runner',walk:rim,scale:.99},
     ['vest','picture',-34.26,0,4.43,-1.95,2.17,.99,rust],
     ['fleece','listen',-35.69,0,3.53,-1.29,16.17,.957,pine],
   ])
@@ -228,8 +274,12 @@ export async function createStations(spruce: THREE.Texture, passing: THREE.Group
       const time = sway ? trip.clock : 0
       if (passengers.group.visible) passengers.update(time,eye)
       hikers.update(time,eye)
-      village.update(time,eye)
-      lookout.update(time,eye)
+      // Don't sample local footpaths mid-flight. The 200 m approach
+      // includes the visitors' individual 185 m visibility cutoff.
+      village.group.visible = fraction < .12
+      lookout.group.visible = fraction > .88
+      if (village.group.visible) village.update(time,eye)
+      if (lookout.group.visible) lookout.update(time,eye)
       const nearWengen = fraction < .08
       chough.body.visible = nearWengen
       if (nearWengen) {

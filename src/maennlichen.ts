@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { Architecture, type Surfaces, sign } from './architecture'
+import { Architecture, decking, type Surfaces, sign } from './architecture'
 import { placeStation } from './lift'
 
 const TAU = Math.PI * 2
@@ -218,8 +218,8 @@ function addCableRail(
   const nx = dx / len
   const nz = dz / len
   // Warm oiled timber top cap (grain runs along rail) + brushed sub-rail + low steel toe curb
-  kit.box(s.timber, mx, 1.032, mz, len + 0.06, 0.044, 0.082, 0, yaw)
-  kit.box(s.metal, mx, 0.996, mz, len + 0.04, 0.022, 0.032, 0, yaw)
+  kit.box(s.timber, mx, 1.032, mz, len + 0.06, 0.065, 0.123, 0, yaw)
+  kit.box(s.steel, mx, 0.986, mz, len + 0.04, 0.032, 0.073, 0, yaw)
   kit.box(s.steel, mx, 0.048, mz, len + 0.04, 0.076, 0.036, 0, yaw)
   for (const ry of [0.21, 0.41, 0.61, 0.81]) {
     kit.rod(s.metal, [x1, ry, z1], [x2, ry, z2], 0.007, 6)
@@ -433,6 +433,54 @@ export function alpineTerrace(herbs: THREE.Texture, sward: THREE.Texture, limest
   return terrace
 }
 
+function cliffSupports(kit: Architecture, s: Surfaces) {
+  // Recess the foundations into the slope. The inclined guides follow the
+  // last span on either side of each well, never crossing a car's envelope.
+  for (const [x, width, top] of [[-5.3,6.2,-.22],[5.4,6.3,-.12],[14.05,2,0]]) {
+    kit.box(s.concrete,x,(top-1)/2,.05,width,1+top,7.1)
+    kit.box(s.steel,x,-1.04,.05,width+.14,.23,7.22)
+    kit.box(s.timber,x,(top-.75)/2,-3.55,width,.75+top,.18)
+    kit.box(s.red,x,-.85,-3.57,width,.14,.1)
+    kit.box(s.concrete,x,-8.97,1.7,width-.42,15.94,3.8)
+    kit.box(s.stone,x,-12.86,.94,width-.28,10.1,5.32)
+    for (const side of [-1,1]) {
+      const edge = x+side*(width/2-.27)
+      kit.beam(s.steel,[edge,-7.93,-1.48],[edge,-1.04,-3.21],.39,.47)
+      kit.beam(s.steel,[edge,-4.18,-2.43],[edge,-1.04,2.54],.32,.39)
+      kit.beam(s.light,[edge+side*.16,-4.09,-2.29],[edge+side*.16,-1.18,2.31],.075,.075)
+      if (width>3) kit.beam(s.steel,[x+side*.37,-7.93,-1.48],[edge,-1.04,-3.21],.32,.38)
+    }
+  }
+  kit.box(s.concrete,3.35,-3.75,6.3,23.5,7.5,5.8)
+  for (const x of [0,10.8]) {
+    kit.box(s.stone,x,-3.8,3.34,4.5,7.6,.16)
+    kit.box(s.steel,x,-.43,3.26,4.69,.86,.18)
+    kit.box(s.red,x,-.29,3.16,4.64,.14,.04)
+    for (const side of [-1,1]) {
+      kit.beam(s.steel,[x+side*.2,-4.65,3.27],[x+side*1.88,-.83,3.27],.26,.33)
+    }
+  }
+}
+
+function driveGallery(kit: Architecture, s: Surfaces) {
+  // Keep a band of daylight visible through the machinery as the car rises.
+  kit.box(s.concrete,6.4,.48,9.1,17.3,.96,.32)
+  kit.panel(s.glass,6.4,2.62,9.1,17.2,3.36,Math.PI)
+  kit.box(s.timberDark,6.4,6.75,9.1,17.3,4.9,.32)
+  kit.box(s.timber,6.4,.97,9.04,17.3,.12,.47)
+  for (const x of [-1.05,1.05,5.4,9.75,11.85,14.02]) {
+    kit.box(s.steel,x,2.62,9.1,.11,3.42,.2)
+  }
+  kit.box(s.steel,6.4,4.48,7.28,17.3,.34,3.57)
+  kit.box(s.timber,6.4,4.25,7.33,17.24,.13,3.37)
+  for (const x of [-2.17,2.38,8.42,13.18,14.82]) {
+    kit.beam(s.steel,[x,1.24,8.94],[x,4.35,5.63],.21,.32)
+    kit.box(s.steel,x,5.17,5.56,.07,1.1,.07)
+  }
+  for (const y of [5.18,5.69]) kit.rod(0xddab33,[-2.17,y,5.56],[14.82,y,5.56],.032)
+  for (const x of [0,10.8]) kit.box(s.light,x,4.16,5.84,3.76,.06,.11)
+}
+
 export function createMaennlichen(s: Surfaces) {
   const kit = new Architecture()
   const signs = createSigns()
@@ -441,10 +489,7 @@ export function createMaennlichen(s: Surfaces) {
   const opticalLens = 0x101d28
 
   // 1. Track hall, central island & drive bay (Tracks 1 & 2 clear within x +/-2.08, y=-9..8.6 for z<=+3.1)
-  kit.box(s.concrete, -5.3, -5.61, 0.1, 6.2, 10.78, 7.0)
-  kit.box(s.concrete, 5.4, -6.25, 0.05, 6.3, 12.5, 7.1)
-  kit.box(s.concrete, 14.05, -6.25, 0.05, 2.0, 12.5, 7.1)
-  kit.box(s.concrete, 3.35, -3.75, 6.3, 23.5, 7.5, 5.8)
+  cliffSupports(kit, s)
 
   for (const pz of [-3.12, 3.35, 6.2, 8.9]) {
     for (const [cx, w] of [[-2.26, 0.24], [2.38, 0.28], [8.42, 0.28], [13.18, 0.28], [14.85, 0.24]]) {
@@ -477,9 +522,14 @@ export function createMaennlichen(s: Surfaces) {
   }
 
   // Control booth, inspection catwalk & uphill machinery enclosure
-  kit.box(s.paving, 5.4, -0.06, 0.05, 6.2, 0.12, 7.0)
-  kit.box(s.concrete, 5.4, 0.46, 0.7, 4.6, 0.92, 4.6)
-  kit.box(s.steel, 5.4, 0.94, 0.7, 4.68, 0.05, 4.68)
+  kit.box(s.paving, 5.4, -0.06, -0.025, 6.2, 0.12, 6.85)
+  kit.box(s.concrete,5.4,.46,1.89,4.6,.92,2.22)
+  kit.box(s.concrete,5.4,.46,-1.39,4.6,.92,.42)
+  kit.box(s.steel,5.4,.94,-1.37,4.68,.06,.62)
+  for (const side of [-1,1]) {
+    kit.box(s.concrete,5.4+side*2.09,.46,-.2,.42,.92,2)
+    kit.box(s.steel,5.4+side*2.03,.94,-.13,.62,.06,1.89)
+  }
   kit.box(s.timber, 5.4, 1.85, 1.9, 4.55, 1.9, 2.2)
   kit.box(s.steel, 5.4, 3.0, 0.7, 4.85, 0.34, 4.9)
   kit.panel(signs.stationBrow, 5.4, 3.02, -1.78, 3.6, 0.56, Math.PI)
@@ -496,7 +546,7 @@ export function createMaennlichen(s: Surfaces) {
   }
 
   kit.box(s.timber, 14.9, 4.5, 2.75, 0.18, 8.8, 12.6)
-  kit.box(s.concrete, 6.4, 4.6, 9.1, 17.3, 9.2, 0.32)
+  driveGallery(kit, s)
   kit.box(s.concrete, -5.3, 3.2, 9.1, 6.1, 6.4, 0.32)
   kit.box(s.timber, 5.4, 6.1, 3.55, 6.1, 6.0, 0.22)
   kit.box(s.red, 5.4, 3.22, 3.42, 6.1, 0.24, 0.08)
@@ -511,6 +561,9 @@ export function createMaennlichen(s: Surfaces) {
   kit.box(s.steel, -8.37, 4.82, 6.25, 0.08, 1.08, 3.84)
   kit.panel(s.glass, -8.4, 4.82, 6.25, 3.72, 0.94, -Math.PI / 2)
   for (let lz = 4.65; lz <= 7.85; lz += 0.32) kit.box(s.timberDark, -8.42, 4.82, lz, 0.06, 0.94, 0.04)
+  kit.box(s.timberDark,-8.38,2.24,6.29,.09,2.46,5.24)
+  for (let i=0;i<13;i++) kit.box(s.timber,-8.56,2.24,3.82+i*.41,2.48,.35,.13,0,0,Math.PI/2)
+  kit.box(s.steel,-8.52,3.55,6.29,.64,.18,5.6)
 
   // End buffers, track shoes & return bullwheels behind both tracks (z >= +3.35)
   for (const tx of [0, 10.8]) {
@@ -556,20 +609,21 @@ export function createMaennlichen(s: Surfaces) {
 
   const hallSlope = Math.atan2(0.92, 6.45)
   const hallRoofY = (x: number) => 4.5 + (x + 8.65) * (0.92 / 6.45)
-  for (const [rx, rz, w, d] of [[-5.46, -2.54, 6.56, 1.84], [-5.46, 2.64, 6.56, 2.04], [-3.28, 0, 2.2, 3.24], [-7.65, 0, 2.22, 3.24]]) {
+  // Put the rooflight on the sunny side of the pitch. At 08:15 its
+  // light falls across the walking line rather than out past the glass.
+  for (const [rx, rz, w, d] of [[-5.46,-1.4,6.66,4.12], [-5.46,3.28,6.66,.76], [-2.67,1.78,1.05,2.24], [-8.45,1.78,.62,2.24]]) {
     kit.box(s.timber, rx, hallRoofY(rx) + 0.02, rz, w, 0.12, d, 0, 0, hallSlope)
-    kit.box(s.steel, rx, hallRoofY(rx) + 0.16, rz, w + 0.04, 0.14, d + (rz ? 0.08 : 0), 0, 0, hallSlope)
+    kit.box(s.steel, rx, hallRoofY(rx) + 0.16, rz, w + 0.04, 0.14, d, 0, 0, hallSlope)
   }
-  const skyY = hallRoofY(-5.46)
-  for (const sz of [-1.62, 1.62]) kit.box(s.steel, -5.46, skyY + 0.24, sz, 2.3, 0.22, 0.12, 0, 0, hallSlope)
-  for (const sz of [-0.54, 0.54]) kit.box(s.steel, -5.46, skyY + 0.28, sz, 2.26, 0.08, 0.06, 0, 0, hallSlope)
-  kit.box(s.glass, -5.46, skyY + 0.3, 0.0, 2.24, 0.03, 3.2, 0, 0, hallSlope)
-  for (const rz of [-3.02, -1.62, 0.0, 1.62, 3.02]) {
+  for (let i=0; i<=4; i++) {
+    const x = -8.14+i*1.24
+    kit.box(s.timber,x,hallRoofY(x)-.07,1.78,.125,.29,2.26)
+    kit.box(s.steel,x,hallRoofY(x)+.15,1.78,.084,.18,2.27)
+  }
+  kit.box(s.glass,-5.66,hallRoofY(-5.66)+.18,1.78,5.02,.03,2.24,0,0,hallSlope)
+  for (const rz of [-3.02, -1.28, .66, 2.9]) {
     kit.beam(s.timber, [-8.55, 4.38, rz], [-2.26, 5.27, rz], 0.16, 0.26)
-    if (rz !== 0) {
-      const lz = rz + (rz < 0 ? 0.16 : -0.16)
-      kit.beam(s.light, [-8.0, 4.36, lz], [-2.7, 5.12, lz], 0.06, 0.04)
-    }
+    kit.beam(s.light, [-8.0, 4.32, rz], [-2.7, 5.07, rz], .053, .035)
   }
   kit.beam(s.steel, [-2.26, 5.45, -3.12], [-2.26, 5.45, 3.35], 0.22, 0.24)
   kit.panel(s.glass, -2.26, 7.2, 0.12, 6.2, 3.4, Math.PI / 2)
@@ -598,6 +652,14 @@ export function createMaennlichen(s: Surfaces) {
   kit.box(s.steel, -3.45, 0.89, 3.05, 2.42, 0.04, 0.22)
   kit.box(s.timber, -3.45, 2.94, 3.08, 2.4, 4.14, 0.16)
   kit.contactStrip(-3.45, 0.004, 2.77, 0.44, 2.4, Math.PI / 2)
+  kit.box(s.timberDark,-6.42,1.97,3.426,3.57,2.19,.075)
+  kit.box(s.timber,-6.46,3.15,3.12,3.79,.22,.76)
+  for (const x of [-8.15,-4.59]) {
+    const height = hallRoofY(x)
+    kit.box(s.timber,x,height/2,3.25,height,.23,.44,0,0,Math.PI/2)
+    kit.box(s.steel,x,.12,3.25,.26,.24,.46)
+  }
+  kit.box(s.light,-6.36,3.026,2.82,3.28,.035,.056)
   // Grounded hall bench with steel baseplates, soft contact AO & hooded warm LED strip
   kit.contactPad(-6.35, 0.004, 3.22, 2.86, 0.68)
   for (let i = 0; i < 4; i++) kit.box(s.timber, -6.35, 0.45, 3.03 + i * 0.115, 2.65, 0.04, 0.095)
@@ -608,44 +670,44 @@ export function createMaennlichen(s: Surfaces) {
   }
   kit.box(s.steel, -6.35, 0.395, 3.04, 2.48, 0.035, 0.048)
   kit.box(s.light, -6.35, 0.376, 3.055, 2.38, 0.018, 0.022)
-  kit.box(s.steel, -6.08, 2.1, 3.42, 2.72, 1.42, 0.055)
-  kit.box(s.metal, -6.08, 2.82, 3.40, 2.74, 0.025, 0.08)
-  kit.panel(signs.wallBoard, -6.08, 2.1, 3.39, 2.6, 1.3, Math.PI)
-  kit.box(s.light, -6.08, 2.86, 3.39, 2.52, 0.028, 0.045)
+  kit.box(s.steel, -6.08, 2.1, 3.37, 2.72, 1.42, 0.055)
+  kit.box(s.metal, -6.08, 2.82, 3.35, 2.74, 0.025, 0.08)
+  kit.panel(signs.wallBoard, -6.08, 2.1, 3.34, 2.6, 1.3, Math.PI)
   kit.box(s.steel, -3.35, 2.45, 2.97, 1.28, 0.62, 0.055)
   kit.panel(signs.departure, -3.35, 2.45, 2.94, 1.18, 0.52, Math.PI)
 
-  // Glazed wind-vestibule exit portal with baseplates, manifestation bars & overhead door pelmet
+  // Lift the header clear of the ridge line seen through the open car.
   for (const dz of [-1.66, 1.66]) {
-    kit.contactPad(-8.25, 0.004, dz, 0.32, 0.32)
-    kit.box(s.steel, -8.25, 0.016, dz, 0.20, 0.032, 0.20)
-    kit.box(s.steel, -8.25, 2.26, dz, 0.14, 4.52, 0.12)
+    kit.contactPad(-8.25, .004, dz, .62, .54)
+    kit.box(s.timber,-8.25,2.26,dz,4.52,.34,.215,0,0,Math.PI/2)
+    kit.box(s.steel,-8.25,.14,dz,.38,.28,.26)
+    kit.beam(s.timber,[-8.25,2.79,dz],[-8.25,3.68,dz*.47],.21,.22)
+    kit.beam(s.timber,[-8.34,2.74,dz],[-10.34,3.94,dz],.19,.22)
   }
-  kit.box(s.steel, -8.25, 3.3, 0.0, 0.20, 0.28, 6.2)
-  kit.panel(s.glass, -8.25, 3.94, 0.0, 6.0, 1.08, -Math.PI / 2)
+  kit.box(s.timber,-8.25,3.68,.14,.31,.34,6.48)
+  kit.panel(s.glass,-8.25,4.15,0,6.0,.64,-Math.PI/2)
   for (const dz of [-2.36, 2.36]) {
-    kit.panel(s.glass, -8.25, 1.62, dz, 1.36, 3.16, -Math.PI / 2)
+    kit.panel(s.glass, -8.25, 1.76, dz, 1.36, 3.52, -Math.PI / 2)
     // Subtle Swiss architectural glass safety manifestation bars
     for (const my of [1.05, 1.52]) kit.box(s.metal, -8.25, my, dz, 0.018, 0.024, 1.32)
   }
   for (const dz of [-2.2, 2.2]) {
-    kit.box(s.metal, -8.32, 1.56, dz, 0.04, 3.06, 0.04)
-    kit.box(rubber, -8.32, 1.56, dz - Math.sign(dz) * 0.026, 0.026, 3.04, 0.018)
+    kit.box(s.metal, -8.32, 1.76, dz, 0.04, 3.52, 0.04)
+    kit.box(rubber, -8.32, 1.76, dz - Math.sign(dz) * 0.026, 0.026, 3.51, 0.018)
     kit.box(s.steel, -8.32, 0.06, dz, 0.04, 0.12, 0.92)
   }
-  kit.box(s.steel, -8.14, 3.22, 0.0, 0.04, 0.52, 2.66)
-  kit.panel(signs.exitWayfinding, -8.11, 3.22, 0.0, 2.6, 0.48, Math.PI / 2)
-  kit.box(s.steel, -8.42, 3.24, 0.0, 0.05, 0.54, 2.68)
-  kit.panel(signs.returnWayfinding, -8.45, 3.24, 0.0, 2.6, 0.48, -Math.PI / 2)
+  kit.box(s.steel,-8.25,3.68,0,.39,.54,2.68)
+  kit.panel(signs.exitWayfinding,-8.047,3.68,0,2.6,.48,Math.PI/2)
+  kit.panel(signs.returnWayfinding,-8.453,3.68,0,2.6,.48,-Math.PI/2)
 
   // 3. Breezeway canopy (front Männlichen 2 230 m fascia facing -X) & timber skywalk
-  kit.box(s.timber, -9.4, 3.92, 0.0, 2.25, 0.12, 4.4)
-  kit.box(s.steel, -9.4, 4.06, 0.0, 2.35, 0.16, 4.52)
-  kit.box(s.metal, -9.4, 4.15, 0.0, 2.39, 0.025, 4.56)
+  kit.box(s.timber, -9.4, 4.04, 0.0, 2.25, 0.12, 4.4)
+  kit.box(s.steel, -9.4, 4.18, 0.0, 2.35, 0.16, 4.52)
+  kit.box(s.metal, -9.4, 4.27, 0.0, 2.39, 0.025, 4.56)
   kit.box(s.steel, -10.52, 4.3, 0.0, 0.14, 0.68, 4.22)
   kit.panel(signs.stationBrow, -10.6, 4.3, 0.0, 4.12, 0.6, -Math.PI / 2)
-  kit.box(s.steel, -9.35, 3.86, 0.0, 0.16, 0.03, 2.88)
-  kit.box(s.light, -9.35, 3.845, 0.0, 0.09, 0.022, 2.78)
+  kit.box(s.steel, -9.35, 3.98, 0.0, 0.16, 0.03, 2.88)
+  kit.box(s.light, -9.35, 3.965, 0.0, 0.09, 0.022, 2.78)
   // Flush recessed stainless alpine snow-scraper grate at exit vestibule & transition plate at skywalk start
   kit.box(rubber, -8.40, 0.0015, 0.0, 0.24, 0.003, 3.28)
   for (const gx of [-8.48, -8.40, -8.32]) kit.box(s.metal, gx, 0.003, 0.0, 0.03, 0.003, 3.24)
@@ -665,9 +727,12 @@ export function createMaennlichen(s: Surfaces) {
   }
 
   const walkLen = 14.85; const walkMidX = -17.725
-  kit.box(s.planks, walkMidX, -0.035, 0.0, 3.72, 0.07, walkLen, 0, Math.PI / 2)
+  // Lengthwise planks on the bridge open onto wider transverse courses.
+  const bridge = decking(s,'x',0xf3cea7)
+  const lookout = decking(s,'z',0xf3ddc3)
+  kit.box(bridge, walkMidX, -0.035, 0.0, 3.72, 0.07, walkLen, 0, Math.PI / 2)
   for (const side of [-1, 1]) {
-    kit.box(s.planks, walkMidX, -0.035, side * 1.96, walkLen, 0.07, 0.2)
+    kit.box(s.timber, walkMidX, -0.035, side * 1.96, walkLen, 0.07, 0.2)
     kit.box(s.steel, walkMidX, -0.19, side * 2.04, walkLen + 0.08, 0.28, 0.08)
     kit.box(s.steel, walkMidX, -0.34, side * 1.42, walkLen, 0.34, 0.18)
     // Soft ambient contact shadow along both steel toe-curbs of the timber skywalk
@@ -694,9 +759,9 @@ export function createMaennlichen(s: Surfaces) {
 
   // 4. Broad cantilevered panorama deck (x[-36.48,-25.15], z[-5.78,+5.78])
   const deckLenX = 11.34; const deckMidX = -30.82
-  kit.box(s.planks, deckMidX, -0.035, 0.0, 11.12, 0.07, deckLenX - 0.44, 0, Math.PI / 2)
-  for (const ex of [-36.38, -25.26]) kit.box(s.planks, ex, -0.035, 0.0, 11.56, 0.07, 0.22, 0, Math.PI / 2)
-  for (const ez of [-5.67, 5.67]) kit.box(s.planks, deckMidX, -0.035, ez, deckLenX - 0.44, 0.07, 0.22)
+  kit.box(lookout, deckMidX, -0.035, 0.0, 11.12, 0.07, deckLenX - 0.44, 0, Math.PI / 2)
+  for (const ex of [-36.38, -25.26]) kit.box(s.timber, ex, -0.035, 0.0, 11.56, 0.07, 0.22, 0, Math.PI / 2)
+  for (const ez of [-5.67, 5.67]) kit.box(s.timber, deckMidX, -0.035, ez, deckLenX - 0.44, 0.07, 0.22)
   // Flush dark-steel expansion joint plate where timber skywalk meets cantilevered panorama deck
   kit.box(s.steel, -25.14, 0.002, 0.0, 0.095, 0.004, 3.74)
   // Soft perimeter contact strips along lookout deck railings
@@ -704,7 +769,7 @@ export function createMaennlichen(s: Surfaces) {
   for (const side of [-1, 1]) {
     kit.contactStrip(deckMidX, 0.004, side * 5.47, 0.36, deckLenX - 0.2, side > 0 ? Math.PI / 2 : -Math.PI / 2)
   }
-  kit.box(s.planks, -24.86, -0.035, 3.75, 0.62, 0.07, 2.66)
+  kit.box(lookout, -24.86, -0.035, 3.75, 0.62, 0.07, 2.66)
   kit.box(s.steel, -24.58, -0.22, 3.75, 0.1, 0.36, 2.74)
   kit.box(s.steel, -36.47, -0.23, 0.0, 0.1, 0.38, 11.6)
   for (const ez of [-3.86, 3.86]) kit.box(s.steel, -25.16, -0.23, ez, 0.1, 0.38, 3.88)

@@ -12,12 +12,12 @@ Approximate scenery sizes on a cold cache, including shared textures but excludi
 
 | Journey | Base scenery | Extra for a full journey |
 | --- | ---: | ---: |
-| First Lift | 20.5 MB | 9.1 MB |
+| First Lift | 21.9 MB | 9.1 MB |
 | East River | 9.3 MB | 4.3 MB |
 | Sugarloaf | 14.4 MB | 7.2 MB |
 | Polar Night | 8.2 MB | 5.2 MB |
 
-On slower devices, East River, Sugarloaf and Polar Night can lower the resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter.
+On slower devices, all four journeys can lower the rendering resolution during the ride. Pausing or opening the camera restores full display detail. Print resolution is independent of this adjustment. Web Audio synthesizes the cabin, towers, rollers, doors, station chime, fountain, ridge wind, traffic, water, footsteps, passing car and camera shutter.
 
 ## Sources and licences
 
@@ -33,7 +33,7 @@ The route follows Swiss Federal Office of Transport [cableway 71.057](https://ap
 
 **©swisstopo** — Federal Office of Topography. Processed [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d), [Swiss 3D terrain](https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1/layer.json), [SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10), [swissBUILDINGS3D 2.0](https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-2-0) and [swissSURFACE3D Raster](https://www.swisstopo.admin.ch/en/height-model-swisssurface3d-raster). Retain [source attribution](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) when redistributing the scenery.
 
-The sightlines use [swisstopo gazetteer names and coordinates](https://api3.geo.admin.ch/rest/services/ech/SearchServer?searchText=Eiger&type=locations&origins=gazetteer&sr=2056) matched to the simplified skyline. Extra 2 m survey and aerial data cover the Eiger, Mönch, Jungfrau and Tschuggen. Summit labels describe the actual peaks, not the elevation of an individual mesh vertex.
+The sightlines use [swisstopo gazetteer names and coordinates](https://api3.geo.admin.ch/rest/services/ech/SearchServer?searchText=Eiger&type=locations&origins=gazetteer&sr=2056) matched to the simplified skyline. Extra 2 m survey and aerial data cover the Eiger, Mönch, Jungfrau, Tschuggen and the west wall of the Lauterbrunnen valley. Summit labels describe the actual peaks, not the elevation of an individual mesh vertex.
 
 ### New York
 
@@ -67,9 +67,23 @@ The ready-to-use files are in `public\wengen`, `public\new-york`, `public\rio` a
 
 ### Swiss terrain and foliage
 
-`python -m tools.bake` simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE.
+`python -m tools.bake` simplifies terrain based on what is visible from the route, extracts roof geometry and tree positions, and generates the texture maps. Some imagery comes from the current edition of SWISSIMAGE. `west.webp` combines the 2024 aerial survey with fine relief from 2025 elevations across a 6 × 8 km area. It follows the terrain rather than the camera, so the ridges shift against one another during the climb.
 
-`terrain.bin` uses a 32-bit vertex count, signed 16-bit horizontal offsets, unsigned 16-bit decimetre elevations and 32-bit triangle indices. Rebuild the terrain and dependent assets together. `tools\daylight.py` calculates sunlight and terrain occlusion offline. After baking the terrain, run `python -m tools.alpine_detail` to pack the CC0 rock, turf, twig and flower scans, canopy shade and cloud field. The two halves of `trails.png` encode the village and ridge path edges, aerial roof corrections and local shadows. `spruces.bin` and `verge.bin` place the nearby plants. The scenery clock follows the ride, including pause and reduced-motion settings.
+`terrain.bin` uses a 32-bit vertex count, signed 16-bit horizontal offsets, unsigned 16-bit decimetre elevations and 32-bit triangle indices. Rebuild the terrain and dependent assets together. `tools\daylight.py` calculates sunlight and terrain occlusion offline. After baking the terrain, run `python -m tools.alpine_detail` to pack the CC0 rock, turf, twig and flower scans, canopy shade and cloud field. `canopy.webp` stores the height of shadows cast by roofs and trees, from 900 to 2,100 m. The two halves of `trails.png` encode the village and ridge path edges, aerial roof corrections and local shadows. `spruces.bin` and `verge.bin` place the nearby plants.
+
+The lower cloud layer, light on the cabin and platforms, and shadows across the landscape use the same moving cloud map. The scenery clock follows the ride, including pause and reduced-motion settings.
+
+### Wengen cabin fittings
+
+The passenger car uses `public\wengen\cabin.glb` in both modes. Its curved lining, handrails and door hardware are an interpretation. The frame, glass, doors and suspension still come from the shared cabin code. The game attaches the kickplates to the sliding leaves, hangs the grips from the ceiling rails and draws the current stop and elevation on the signs.
+
+To rebuild just the fittings, use Blender 5.3.1 and [glTF Transform CLI](https://gltf-transform.dev/cli) 4.5.1. With both executables on `PATH`, run this from the repository root:
+
+```powershell
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python .\tools\wengen_cabin.py
+```
+
+Alternatively, pass `-- "path\to\gltf-transform.cmd"` after the script name. The script reuses `timber.webp`, bakes contact shading into vertex colours, saves an editable `Wengen.blend` under `.cache\wengen-study`, then packs the texture and compresses the geometry. Only the final GLB ships. Neither tool is needed to play, build or host Fernweh.
 
 ### New York streets and river
 

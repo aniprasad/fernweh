@@ -153,7 +153,7 @@ export function meadow(buffer: ArrayBuffer, verge: ArrayBuffer, time: THREE.IUni
       ${trailMap}
       varying vec2 st;
       varying vec3 vColor;
-      varying float vFade;
+      varying float vFade, vBloom;
       void main() {
         vec3 root = modelMatrix[3].xyz;
         vec3 base = root + tuft.xyz * .01;
@@ -166,50 +166,63 @@ export function meadow(buffer: ArrayBuffer, verge: ArrayBuffer, time: THREE.IUni
           return;
         }
         vec3 site = trailField(base.xz,upper);
-        float verge = smoothstep(-.04,.72,site.r);
-        vFade = (1. - smoothstep(46.,104.,camDist)) * smoothstep(0.,.14,verge);
-        float growth = .5 + .5*sin(dot(base.xz,vec2(.81,.52)) + sin(base.z*1.7));
-        float height = (.21 + .17*seed + .11*growth) * (.38+.62*verge) * (upper ? 1. : .74);
-        float width = height * (1.28 + .38*seed2);
+        float verge = smoothstep(0.,.94,site.r);
+        float proximity = 1.-smoothstep(47.+9.*seed,94.+10.*seed2,camDist);
+        vFade = proximity * smoothstep(0.,.16,verge);
+        // The green channel stored at each root and a pair of broad swales
+        // group the taller stems and flowers without lining them up in rows.
+        vec2 swale = mat2(.63,.37,-.41,.52)*base.xz;
+        float growth = clamp(.35 + .26*sin(swale.x+sin(swale.y*.61)) + .19*cos(swale.y+sin(swale.x*1.42))
+                           + .30*smoothstep(61.,141.,tuft.w),0.,1.);
+        float height = (.27 + .22*seed + .31*growth) * (.32+.68*verge) * (upper ? .89 : 1.);
+        float width = height * (1.31 + .46*seed2);
         float angle = 6.283185 * seed;
         float ca = cos(angle), sa = sin(angle);
         float t = position.y;
         float side = step(.5,uv.x)*2.-1.;
-        vec2 offset = side*vec2(seed2-.5,seed-.5)*.47 + side*t*vec2(.22,.15);
+        vec2 offset = side*vec2(seed2-.5,seed-.5)*.44 + side*t*vec2(.08+.21*growth,.17);
         vec2 localXZ = mat2(ca,sa,-sa,ca)*(position.xz+offset)*width;
-        vec3 p = base + vec3(localXZ.x, (t - .21) * height, localXZ.y);
+        // Recover the slope along the sun bearing from incidence and normal Y
+        // so the feet of broad clumps follow the hillside rather than hovering.
+        vec3 slope = textureLod(contact,base.xz/3072.+.5,0.).rgb;
+        float incidence = slope.g*2.-1.;
+        float grade = (sunDirection.y-incidence/max(.7,slope.b)) / dot(sunDirection.xz,sunDirection.xz);
+        float ground = dot(localXZ,sunDirection.xz)*clamp(grade,-.8,.8);
+        float rise = t * (1.+.29*side*(seed2-.5)) - .16 - .42*(1.-proximity);
+        vec3 p = base + vec3(localXZ.x, ground+rise*height, localXZ.y);
         float waveA = sin(dot(base.xz, vec2(.095, -.042)) + time * .78);
         float waveB = sin(dot(base.xz, vec2(.24, .16)) - time * 1.32 + seed2 * 6.28);
         float bend = t * t * height * (.132 * waveA + .058 * waveB);
         p.xz += vec2(-.94, .34) * bend;
         p.y -= abs(bend) * .16;
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
-        float flowers = step(.75, .55*seed2 + .45*growth) * step(.68,verge);
+        float flowers = step(.69, .42*seed2 + .58*growth) * step(.69,verge);
         st = vec2(uv.x, .004 + .492*(1.-uv.y) + .5*flowers);
 
         vec3 photo = upper ? textureLod(ridge, (base.xz-root.xz)/512.+.5, 0.).rgb
                            : textureLod(wengen, (base.xz-vec2(-865.,325.))/1536.+.5, 0.).rgb;
-        vec2 slope = textureLod(contact,base.xz/3072.+.5,0.).rg;
-        float sun = max(0.,slope.g*2.-1.) * slope.r * cloudSun(base) * (1.-site.b);
+        float sun = max(0.,incidence) * slope.r * cloudSun(base) * (1.-site.b);
         vec3 viewDir = normalize(p - cameraPosition);
         float sheen = (pow(max(0.,dot(viewDir,sunDirection)),3.) + .29*waveA) * t;
         vec3 sunLight = vec3(.68,.77,.91) + sun*(vec3(.86,.69,.44) + vec3(.28,.25,.09)*sheen);
-        float tip = mix(.87,1.22,t) * (.93+.14*seed2);
-        vColor = photo * vec3(1.13,1.15,.98) * sunLight * tip;
-        vFade *= 1.-.55*smoothstep(.45,.93,-viewDir.y);
+        float tip = mix(.71,1.37,t) * (.91+.18*seed2);
+        vec3 tint = mix(vec3(1.25,1.09,.90),vec3(1.09,1.14,.98),growth);
+        vColor = photo * tint * sunLight * tip;
+        vBloom = .60 + .43*sun;
+        vFade *= 1.-.42*smoothstep(.45,.93,-viewDir.y);
       }`,
     fragmentShader: `
       uniform sampler2D herbs;
       varying vec2 st;
       varying vec3 vColor;
-      varying float vFade;
+      varying float vFade, vBloom;
       void main() {
         vec4 grass = texture2D(herbs,st);
         float alpha = smoothstep(.20,.82,grass.a) * vFade;
         if (alpha < .13) discard;
         float petal = step(.5,st.y)*smoothstep(.56,.82,max(grass.r,grass.b));
         vec3 blade = vColor * (.41 + grass.rgb*vec3(1.49,1.44,2.55));
-        gl_FragColor = vec4(mix(blade,grass.rgb*.94,petal),alpha);
+        gl_FragColor = vec4(mix(blade,grass.rgb*vBloom,petal),alpha);
       }`,
   })
   const plants = new THREE.Group()
@@ -225,7 +238,7 @@ export function meadow(buffer: ArrayBuffer, verge: ArrayBuffer, time: THREE.IUni
     for (let i = 0; i < samples.length; i += 4) bounds.expandByPoint(local.fromArray(samples,i))
     blades.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere())
     blades.boundingSphere.center.multiplyScalar(.01)
-    blades.boundingSphere.radius = blades.boundingSphere.radius*.01 + 1
+    blades.boundingSphere.radius = blades.boundingSphere.radius*.01 + 2.5
     plants.add(patch)
   }
   return plants

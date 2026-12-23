@@ -16,10 +16,10 @@ const TIERS: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>> = [
 ]
 
 const SPECIES_ALBEDO: ReadonlyArray<readonly [number, number, number]> = [
-  [.180,.262,.175], // mature Norway spruce
-  [.212,.296,.180], // montane spruce
-  [.162,.252,.198], // silver fir
-  [.252,.312,.178], // alpine larch
+  [.191,.261,.176], // mature Norway spruce
+  [.224,.298,.168], // montane spruce
+  [.176,.251,.202], // silver fir
+  [.278,.333,.174], // alpine larch
 ]
 
 function hash2(x: number, z: number, salt: number): number {
@@ -28,15 +28,23 @@ function hash2(x: number, z: number, salt: number): number {
 }
 
 function standPatch(x: number, z: number): number {
-  const a = Math.sin(x * 0.011 + z * 0.0085 + 1.3) * Math.cos(x * 0.0065 - z * 0.0125 + 0.4)
-  const b = Math.sin(x * 0.023 - z * 0.019 - 0.8) * 0.5
-  return Math.max(0, Math.min(1, 0.5 + 0.36 * a + 0.18 * b))
+  const bend = Math.sin(x*.046 - z*.025) + .46*Math.cos(z*.087 + x*.031)
+  const grove = Math.sin(x*.021 + z*.016 + bend) * Math.cos(z*.026 - x*.014 + .5*bend)
+  return .36*grove + .14*Math.sin(x*.048 - z*.061 + Math.sin(z*.039))
 }
 
-function createCardGeometry() {
+function createCardGeometry(close: boolean) {
   const geo = new THREE.InstancedBufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5,0,0, .5,0,0, -.33,1,0, .33,1,0],3))
-  geo.setIndex([0,1,2, 2,1,3])
+  if (close) {
+    // Fold both wings away from the leader, leaving the trunk on its surveyed axis.
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([
+      -.5,0,.16, 0,0,0, .5,0,.12, -.27,1,.08, 0,1,0, .27,1,.06,
+    ],3))
+    geo.setIndex([0,1,3, 3,1,4, 1,2,4, 4,2,5])
+  } else {
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-.5,0,0, .5,0,0, -.27,1,0, .27,1,0],3))
+    geo.setIndex([0,1,2, 2,1,3])
+  }
   return geo
 }
 
@@ -44,23 +52,24 @@ function createWhorlGeometry(close: boolean) {
   const geo = new THREE.InstancedBufferGeometry()
   const pos: number[] = [], normals: number[] = [], uv: number[] = [], index: number[] = []
   if (close) {
-    // Five independent, folded sprays per tier. Each has its own reach,
-    // twist and droop so we see through the gaps from the side and above.
-    for (let i = 0; i < 5; i++) {
-      const a = TAU*i/5 + .092*Math.sin(3.7*i)
+    // Fold the heavy middle of each bough below its upturned growing tip.
+    for (let i = 0; i < 4; i++) {
+      const a = TAU*i/4 + .24*Math.sin(3.7*i)
       const c = Math.cos(a), s = Math.sin(a)
-      const length = .96 + .115*Math.sin(2.3*i)
-      const twist = .18*Math.cos(8.2*i)
-      for (const t of [0, 1]) {
-        for (const side of [-1,0,1]) {
-          const edge = .36 * side + twist*t*.37
-          const y = 1 - t*(1+twist) - Math.abs(side)*.36 + side*twist
+      const length = .94 + .17*Math.sin(2.3*i)
+      const twist = .24*Math.cos(8.2*i)
+      for (const t of [0, .57, 1]) {
+        const joint = t > 0 && t < 1
+        for (const side of joint ? [-1,0,1] : [-1,1]) {
+          const edge = (joint ? .47 : .32)*side + twist*t*t
+          const y = 1 - t*(.84+twist) + side*twist*t - (joint ? .28+.54*Math.abs(side) : 0)
           pos.push(c*length*t-s*edge, y, s*length*t+c*edge)
-          normals.push(.48*c-.8*s*side, .79-.32*Math.abs(side), .48*s+.8*c*side)
+          normals.push(.48*c-.8*s*side, .79-.39*Math.abs(side), .48*s+.8*c*side)
           uv.push(i+.5+.495*side, .992-.985*t)
         }
       }
-      for (const j of [6*i,6*i+1]) index.push(j,j+1,j+3, j+1,j+4,j+3)
+      const j = 7*i
+      index.push(j,j+1,j+3, j,j+3,j+2, j+1,j+4,j+3, j+2,j+3,j+5, j+3,j+4,j+6, j+3,j+6,j+5)
     }
   } else {
     pos.push(0,1,0)
@@ -68,8 +77,10 @@ function createWhorlGeometry(close: boolean) {
     uv.push(.5,.5)
     for (let i = 0; i < 7; i++) {
       const c = Math.cos(TAU*i/7), s = Math.sin(TAU*i/7)
-      pos.push(c,.087*Math.sin(8.9*i),s)
-      normals.push(c,.36,s)
+      const radius = 1 + .18*Math.sin(3.83*i)
+      const droop = .39*Math.sin(8.9*i+.7)
+      pos.push(radius*c,droop,radius*s)
+      normals.push(c,.32+.4*droop,s)
       uv.push(.5+.49*c,.5+.49*s)
       index.push(0,(i+1)%7+1,i+1)
     }
@@ -100,34 +111,33 @@ const wind = `
     float phase = dot(root,vec2(.104,-.026));
     float gust = sin(phase+time*.67) + .48*sin(phase*.38+time*.43);
     float shake = sin(time*1.69+dot(root,vec2(.47,.73)));
-    vec2 lean = .017*sin(root*.317 + root.yx*.134);
+    vec2 lean = .026*sin(root*.317 + root.yx*.134);
     return height * (lean + vec2(-.98,.21) * (.008*gust+.0028*shake));
   }
   vec3 localTint(vec2 root, vec3 pigment) {
-    vec3 g = textureLod(valley,(root-vec2(300.,100.))/8000.+.5,0.).rgb;
+    vec3 g = textureLod(valley,(root-vec2(300.,100.))/8000.+.5,2.5).rgb;
     float lum = dot(g,vec3(.25,.62,.13));
-    float w = clamp((g.g-g.b)/max(lum,.08),-.2,.35);
-    return pigment*mix(.86,1.12,smoothstep(.06,.28,lum))*vec3(1.+w*.09,1.+w*.10,1.-w*.08);
+    float w = clamp((g.r-g.b)/max(lum,.08),-.2,.35);
+    return pigment*mix(.88,1.13,smoothstep(.11,.33,lum))*vec3(1.+w*.32,1.+w*.12,1.-w*.31);
   }
 `
 
 const foliage = `
-  uniform sampler2D canopy;
   varying vec3 vTint;
   vec3 needles(vec3 albedo, vec3 n, vec3 ray, float height, float reach, float gain) {
     // Compare against the projected neighbour, not the darkness at the
     // roots. A crown can catch the sun while its lower tiers are in shade.
-    float above = world.y - (1040. + 1020.*textureLod(canopy,world.xz/2560.+.5,0.).r);
-    float sky = mix(.61,1.,smoothstep(-16.,1.,above));
-    float sun = sunVisibility(world)*mix(.12,1.,smoothstep(-5.5,2.,above+reach));
+    float above = canopyGap(world);
+    float sky = mix(.75,1.,smoothstep(-17.,2.,above));
+    float sun = sunVisibility(world)*mix(.12,1.,smoothstep(-7.,3.,above+reach));
     float ao = mix(.53,1.,smoothstep(.04,.87,height))*mix(.67,1.,smoothstep(0.,.71,reach));
-    float wrap = clamp((dot(n,sunDirection)+.21)/1.21,0.,1.);
-    float scatter = pow(max(0.,dot(ray,sunDirection)),3.5)*(.14+.37*reach);
+    float wrap = clamp((dot(n,sunDirection)+.31)/1.31,0.,1.);
+    float scatter = pow(max(0.,dot(ray,sunDirection)),3.5)*(.08+.39*reach);
     float wax = pow(max(0.,dot(reflect(ray,n),sunDirection)),9.)*wrap*reach;
-    vec3 ambient = mix(vec3(.35,.42,.51),vec3(.55,.68,.85),.5+.5*n.y)*(.46+.54*ao)*sky;
-    vec3 direct = vec3(1.16,1.06,.81)*wrap*(.67+.59*ao);
-    vec3 rgb = albedo*(ambient+sun*(direct+vec3(.84,.69,.25)*scatter))*gain;
-    rgb += vec3(.030,.037,.021)*wax*sun + vec3(.008,.015,.025)*(1.-sun*wrap);
+    vec3 ambient = mix(vec3(.40,.49,.58),vec3(.59,.73,.88),.5+.5*n.y)*(.64+.36*ao)*sky;
+    vec3 direct = vec3(1.16,1.,.75)*wrap*(.70+.43*ao);
+    vec3 rgb = albedo*(ambient+sun*(direct+vec3(.91,.69,.25)*scatter))*gain;
+    rgb += vec3(.034,.035,.021)*wax*sun + vec3(.012,.018,.028)*(1.-sun*wrap);
     return aerial(rgb);
   }
 `
@@ -146,7 +156,7 @@ function treeMaterials(maps: SpruceMaps, atmosphere: string, time: THREE.IUnifor
         vAxis = vec2(cos(aCard.y),sin(aCard.y));
         world = aTree.xyz;
         world.y += position.y*aTree.w;
-        world.xz += vAxis*position.x*aCard.x + bend(aTree.xz,position.y*aTree.w);
+        world.xz += mat2(vAxis,vec2(-vAxis.y,vAxis.x))*position.xz*aCard.x + bend(aTree.xz,position.y*aTree.w);
         vCard = position.xy;
         vColFlip = aCard.z;
         vTint = localTint(aTree.xz,aTint);
@@ -168,15 +178,16 @@ function treeMaterials(maps: SpruceMaps, atmosphere: string, time: THREE.IUnifor
         float h = clamp(vCard.y,0.,1.);
         float r = clamp(abs(vCard.x)/mix(.44,.09,h),0.,1.);
         float lum = dot(tex.rgb,vec3(.25,.62,.13));
-        float detail = mix(clamp(lum*4.9,.46,1.15),clamp(lum*4.4,.62,1.06),smoothstep(300.,1050.,dist));
+        float detail = mix(clamp(lum*5.1,.52,1.15),clamp(lum*4.8,.65,1.06),smoothstep(300.,1050.,dist));
         float bark = smoothstep(.02,.13,tex.r-tex.g)*(1.-smoothstep(.04,.26,h));
         vec3 shoot = mix(vec3(.90,.96,1.05),vec3(1.05,1.03,.94),smoothstep(.25,.92,h));
-        vec3 green = mix(vTint,vTint*(tex.rgb/max(lum,.04)),.38)*shoot*detail;
+        vec3 green = mix(vTint,vTint*(tex.rgb/max(lum,.04)),.19)*shoot*detail;
         vec3 albedo = mix(green,vec3(.21,.16,.12)*clamp(lum*4.5,.36,1.),bark);
-        vec2 perp = (gl_FrontFacing ? 1. : -1.) * vec2(-vAxis.y,vAxis.x);
-        vec2 rad = vAxis*(vCard.x*2.15) + perp*max(0.,.72-abs(vCard.x)*1.45);
+        vec3 ray = (world-cameraPosition)/max(.01,dist);
+        vec2 perp = vec2(-vAxis.y,vAxis.x);
+        vec2 rad = vAxis*(vCard.x*2.15) - perp*dot(perp,ray.xz)*max(0.,.79-abs(vCard.x)*1.45);
         vec3 n = normalize(vec3(rad.x,.30+.22*h+(detail-.82)*.46,rad.y));
-        vec3 rgb = needles(albedo,n,(world-cameraPosition)/max(.01,dist),h,r,1.);
+        vec3 rgb = needles(albedo,n,ray,h,r,1.);
         gl_FragColor = vec4(rgb,smoothstep(cut-.10,cut+.16,tex.a));
       }`,
   })
@@ -233,15 +244,16 @@ function treeMaterials(maps: SpruceMaps, atmosphere: string, time: THREE.IUnifor
           vec3 n = normalize(vBranch+vec3(0.,.58*(detail-.94),0.));
           vec3 tint = mix(vTint,tex.rgb*vec3(.77,.88,1.09),.24);
         #else
-          float detail = clamp(tex.r*1.35,.49,1.11);
+          float detail = clamp(tex.r*1.26,.49,1.10);
           vec2 local = tex.gb*2.-1.;
           vec2 rad = mat2(vYaw.x,vYaw.y,-vYaw.y,vYaw.x)*local;
-          vec3 n = normalize(vBranch+vec3(rad.x,.46,rad.y));
+          vec3 n = normalize(vBranch+vec3(rad.x,.30+.68*(detail-.84),rad.y));
           vec3 tint = vTint;
         #endif
         vec3 newGrowth = mix(vec3(.87,.94,1.04),vec3(1.09,1.05,.91),smoothstep(.42,1.,r));
-        float gain = vGain*(gl_FrontFacing ? 1. : .75);
-        vec3 rgb = needles(tint*newGrowth*detail,n,(world-cameraPosition)/max(.01,dist),vHeight,r,gain);
+        vec3 ray = (world-cameraPosition)/max(.01,dist);
+        float gain = vGain*mix(.83,1.,smoothstep(-.5,.5,-dot(ray,n)));
+        vec3 rgb = needles(tint*newGrowth*detail,n,ray,vHeight,r,gain);
         gl_FragColor = vec4(rgb,smoothstep(cut-.11,cut+.17,tex.a));
       }`,
   })
@@ -254,6 +266,29 @@ interface Tree {
   z: number
   h: number
   band: number
+  cover: number
+}
+
+// A tree in a clearing keeps a broad, low skirt. Sweep the survey once, in
+// decimetres, so trees across draw-cell boundaries still shade one another.
+function canopyCover(raw: Int16Array) {
+  const cover = new Float32Array(raw.length/4)
+  const rows = Array.from({ length: cover.length }, (_,i) => i*4).sort((a,b) => raw[a+2]-raw[b+2])
+  const radius = 160, mature = 220
+  for (let i = 0; i < rows.length; i++) {
+    const a = rows[i]
+    for (let j = i-1; j >= 0; j--) {
+      const b = rows[j]
+      const dz = raw[a+2]-raw[b+2]
+      if (dz >= radius) break
+      const dx = raw[a]-raw[b]
+      const overlap = 1 - (dx*dx + dz*dz)/(radius*radius)
+      if (overlap <= 0) continue
+      cover[a/4] += overlap*Math.min(1,raw[b+3]/mature)
+      cover[b/4] += overlap*Math.min(1,raw[a+3]/mature)
+    }
+  }
+  return cover
 }
 
 function grove(trees: Tree[], materials: ReturnType<typeof treeMaterials>) {
@@ -262,49 +297,52 @@ function grove(trees: Tree[], materials: ReturnType<typeof treeMaterials>) {
   const base: number[] = [], shape: number[] = [], crown: number[] = [], extra: number[] = []
   const box = new THREE.Box3()
   const point = new THREE.Vector3()
-  for (const { x, y, z, h, band } of trees) {
+  for (const { x, y, z, h, band, cover } of trees) {
     const s0 = hash2(x,z,1), s1 = hash2(x,z,2), s2 = hash2(x,z,3)
     const patch = standPatch(x,z)
-    const larchBias = y > 1540 ? .055 : y < 1380 ? .025 : .015
-    const roll = s0*.62 + patch*.38
-    const species = roll < .44-larchBias*.5 ? 0 : roll < .72-larchBias*.5 ? 1 : roll < .90-larchBias ? 2 : 3
+    const open = 1 - THREE.MathUtils.smoothstep(cover,.25,3.8)
     const age = THREE.MathUtils.clamp((h-9)/28,0,1)
     const alpine = THREE.MathUtils.clamp((y-1680)/340,0,1)
-    const width = species === 1 ? 1.15 : species === 2 ? 1.07 : species === 3 ? .96 : 1
-    const diameter = .78 * h**.78 * width * (1+.10*alpine) * (.76+s1*.50)
+    const roll = s0 + patch*.72
+    const species = roll < .18 ? 2 : roll < .59 ? 0 : roll < 1-.05*open-.11*alpine ? 1 : 3
+    const width = species === 1 ? 1.12 : species === 2 ? 1.18 : .96
+    const diameter = .78 * h**.78 * width * (.91+.19*open+.13*alpine) * (.79+s1*.45)
+    const lift = age*(.22-.19*open) + (species === 3 ? .055 : 0)
     const [br,bg,bb] = SPECIES_ALBEDO[species]
-    const shift = (patch-.5)*.032, ageS = (.5-age)*.022, gain = .80+s2*.36
-    const red = (br+shift*1.1+ageS*.9+alpine*.014)*gain
-    const green = (bg+shift+ageS*1.1+alpine*.008)*gain
-    const blue = (bb-shift*.4+ageS*.25+alpine*.008)*gain
+    const shift = patch*.049, ageS = (.5-age)*.029, gain = .84+s2*.30
+    const red = (br+shift*1.2+ageS+alpine*.014)*gain
+    const green = (bg+shift*.77+ageS+alpine*.008)*gain
+    const blue = (bb-shift*.42+alpine*.008)*gain
     const yaw = hash2(x,z,4)*TAU
     box.expandByPoint(point.set(x-diameter,y-1,z-diameter))
     box.expandByPoint(point.set(x+diameter,y+h+1,z+diameter))
 
     // Keep a narrow central leader beneath the near boughs. At distance
     // the original upright silhouettes take over most of the crown.
-    const count = band === 1 ? 3 : 2
+    const count = band === 1 && open > .45 ? 3 : 2
     for (let c = 0; c < count; c++) {
       const col = (species + (c === 1 && s1 > .55 ? 1 : 0) + (c === 2 ? 2 : 0)) & 3
       cardTree.push(x,y-.3,z,h+.3)
-      cardShape.push(diameter*((close ? .81 : 1.16)+(hash2(x,z,15+c)-.5)*.16),
+      cardShape.push(diameter*((close ? .88 : 1.13)-lift*.63+(hash2(x,z,15+c)-.5)*.20),
         yaw+c/count*Math.PI+(hash2(x,z,20+c)-.5)*.24, col+(hash2(x,z,30+c)>.5 ? 4 : 0))
       tint.push(red,green,blue)
     }
-    const tiers = TIERS[band]
+    const tiers = TIERS[h < 14 && band > 0 ? Math.min(4,band+1) : band]
     for (let t = 0; t < tiers.length; t++) {
+      if (close && t > 0 && t < tiers.length-2 && hash2(x,z,80+t) < .15) continue
       const [rim,drop,radius] = tiers[t]
-      const height = rim + (hash2(x,z,40+t)-.5)*(close ? .044 : .08)
-      const spread = diameter*radius*(close ? .54 : .66)*(.86+hash2(x,z,50+t)*.28)
+      const height = lift + (1-lift)*(rim + (hash2(x,z,40+t)-.5)*(close ? .055 : .11))
+      const taper = species === 2 ? 1+.19*rim : species === 3 ? 1-.23*rim : 1
+      const spread = diameter*radius*taper*(close ? .53 : .63)*(.81+hash2(x,z,50+t)*.38)
       base.push(x,y+h*height,z,spread)
-      shape.push(h*drop*(.84+hash2(x,z,60+t)*.32), yaw+t*GOLDEN+(hash2(x,z,70+t)-.5)*.44,
+      shape.push(h*drop*(1-lift)*(.77+hash2(x,z,60+t)*.46), yaw+t*GOLDEN+(hash2(x,z,70+t)-.5)*.68,
         (species+t+Math.floor(s1*4)) & 3)
       crown.push(y,h,red,green)
-      extra.push(blue,.86+.18*t/Math.max(1,tiers.length-1))
+      extra.push(blue,.83+.12*rim+.11*hash2(x,z,90+t))
     }
   }
   const attribute = (data: number[], size: number) => new THREE.InstancedBufferAttribute(new Float32Array(data),size)
-  const trunks = createCardGeometry()
+  const trunks = createCardGeometry(close)
   trunks.setAttribute('aTree', attribute(cardTree,4))
   trunks.setAttribute('aCard', attribute(cardShape,3))
   trunks.setAttribute('aTint', attribute(tint,3))
@@ -333,6 +371,7 @@ export function forest(buffer: ArrayBuffer, maps: SpruceMaps, atmosphere: string
     track(point, i / 256, 0)
     return point
   })
+  const cover = canopyCover(raw)
   const cells = new Map<number, Tree[]>()
   for (let i = 0; i < raw.length; i += 4) {
     const x = raw[i]*.1, y = raw[i+1]*.1, z = raw[i+2]*.1, h = raw[i+3]*.1
@@ -351,7 +390,7 @@ export function forest(buffer: ArrayBuffer, maps: SpruceMaps, atmosphere: string
     const size = band === 0 ? 238 : 590
     const key = Math.floor(x/size)*100 + Math.floor(z/size) + (band === 0 ? 10000 : 0)
     const cell = cells.get(key)
-    const tree = { x,y,z,h,band }
+    const tree = { x,y,z,h,band,cover: cover[i/4] }
     if (cell) cell.push(tree)
     else cells.set(key,[tree])
   }

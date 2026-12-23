@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { Frustum, Group, Matrix4, PerspectiveCamera, Texture, Vector3 } from 'three'
+import { Frustum, Group, Matrix4, MeshStandardMaterial, PerspectiveCamera, Raycaster, Texture, Vector3 } from 'three'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { streetTrees } from '../src/cityTrees.ts'
 import { avenueCrossing, fareCustomer } from '../src/commuters.ts'
@@ -22,6 +23,7 @@ import { avenueLight, avenueTraffic } from '../src/traffic.ts'
 import { waterHeight } from '../src/tidalWater.ts'
 import { visitorCast } from '../src/visitors.ts'
 import { hikingPaths } from '../src/walkers.ts'
+import { mountFittings } from '../src/wengenCabin.ts'
 
 function walk(trip, seconds = 30) {
   trip.interact()
@@ -96,6 +98,58 @@ test('a full lap waits at both stops, opens only after stopping and can be repea
   assert.equal(trip.phase, 'closing')
 })
 
+test('the Wengen guide frames the other car from the preview and both full-journey directions', () => {
+  const rider = { car: new Group(), bogie: new Group() }
+  const other = { car: new Group(), bogie: new Group() }
+  const camera = new PerspectiveCamera(86, 390 / 844, .12, 36000)
+  rider.car.add(camera)
+  const full = new Journey('round')
+  for (const trip of [new Journey('quick'), full, full]) {
+    if (!trip.quick) {
+      walk(trip)
+      trip.interact()
+      trip.advance(2.4)
+    }
+    for (const offset of [-2, -1, 0, 1, 2]) {
+      trip.advance(trip.duration / 2 + offset - trip.seconds)
+      trip.move(1 / 60, 0, 0, false)
+      placeCar(rider, trip, true, true)
+      placeCar(other, trip, false, true)
+      camera.position.set(trip.x, 1.62, trip.z)
+      camera.rotation.set(trip.pitch, trip.yaw, 0, 'YXZ')
+      rider.car.updateMatrixWorld()
+      const centre = other.car.position.clone().add(new Vector3(0, 1.35, 0)).project(camera)
+      assert.ok(Math.abs(centre.x) < .5 && Math.abs(centre.y) < .4 && Math.abs(centre.z) < 1)
+      assert.ok(Math.abs(trip.x) <= 1.52 && Math.abs(trip.z) <= 2.48)
+    }
+    if (!trip.quick) {
+      trip.advance(trip.duration / 2 + 3)
+      walk(trip)
+    }
+  }
+})
+
+test('the Wengen passing view stays paused and yields permanently to rider input or reduced motion', () => {
+  const pose = trip => [trip.x, trip.z, trip.yaw, trip.pitch]
+  for (const takeOver of [
+    trip => trip.look(.3, .2),
+    trip => trip.move(.05, 1, 0, false),
+    trip => trip.cancelGuidedView(),
+    trip => trip.move(.05, 0, 0, false, true),
+  ]) {
+    const trip = new Journey('quick')
+    const before = pose(trip)
+    trip.advance(25)
+    trip.move(.05, 0, 0, true)
+    assert.deepEqual(pose(trip), before)
+    takeOver(trip)
+    const manual = pose(trip)
+    trip.advance(5)
+    trip.move(.05, 0, 0, false)
+    assert.deepEqual(pose(trip), manual)
+  }
+})
+
 test('the leaves meet before the door seals and unseat before they slide open', () => {
   const trip = new Journey('round', 'nyc', true)
   walk(trip)
@@ -116,6 +170,32 @@ test('the leaves meet before the door seals and unseat before they slide open', 
   trip.advance(.75)
   assert.equal(trip.doorPlug, 1)
   assert.ok(trip.doorSlide > 0 && trip.doorSlide < 1)
+})
+
+test('Wengen kickplates follow the opening leaves and leave the boarding aisle clear', async () => {
+  const bytes = readFileSync(new URL('../public/wengen/cabin.glb', import.meta.url))
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  // Decode the actual fittings in Node without a browser image decoder.
+  loader.register(() => ({ name: 'geometry-only', loadMaterial: async () => new MeshStandardMaterial() }))
+  const { scene } = await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')
+  const car = new Group()
+  const doors = [new Group(), new Group()]
+  car.add(...doors)
+  const swing = mountFittings({ car, doors }, scene)
+  swing(0, new Journey('round'))
+  car.updateMatrixWorld()
+  const blocked = (x, y, z) => {
+    const ray = new Raycaster(new Vector3(0, y, z), new Vector3(x, 0, 0), 0, 2.1)
+    return ray.intersectObject(car).length > 0
+  }
+  for (const z of [-.42, .42]) assert.ok(blocked(-1, .32, z))
+  doors[0].position.set(-.064, 0, -.8)
+  doors[1].position.set(-.064, 0, .8)
+  car.updateMatrixWorld()
+  for (const z of [-.42, .42]) {
+    assert.ok(blocked(1, .32, z), 'opposite doors stay shut')
+    for (const y of [.15, .32, .58, .85, 1.62, 2]) assert.ok(!blocked(-1, y, z))
+  }
 })
 
 test('the suspended cabins lag at departure and lead on braking without lifting the bogies off the cable', () => {

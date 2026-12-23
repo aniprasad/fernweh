@@ -184,6 +184,17 @@ def pack(target, *fields, size):
     Image.merge("RGB", channels).save(target, quality=94, method=5)
 
 
+def roof_heights(out, size, step):
+    roofs = Image.new("F", (size, size))
+    draw = ImageDraw.Draw(roofs)
+    raw = np.fromfile(out/"village.bin", "<i2").reshape(-1, 12)
+    triangles = raw[:, :9].reshape(-1, 3, 3)*.1
+    levels = triangles[:, :, 1].mean(axis=1)
+    for i in np.argsort(levels):
+        draw.polygon([(x/step+size/2, z/step+size/2) for x, _, z in triangles[i]], fill=float(levels[i]))
+    return np.asarray(roofs)
+
+
 def bake_light(out, regional, ground):
     # Red: lit face direction. Green: whether the sun clears the ridgeline.
     # Blue: sky occlusion from surrounding ridges and shallow gullies.
@@ -201,15 +212,7 @@ def bake_light(out, regional, ground):
     base = np.arange(size, dtype=np.float32) - size/2 + .5
     ground = ndimage.map_coordinates(ground, np.meshgrid((1900+base)/2-.5, (1700+base)/2-.5,
                                     indexing="ij"), order=1)
-    roofs = Image.new("F", (size, size))
-    draw = ImageDraw.Draw(roofs)
-    raw = np.fromfile(out/"village.bin", "<i2").reshape(-1, 12)
-    triangles = raw[:, :9].reshape(-1, 3, 3)*.1
-    levels = triangles[:, :, 1].mean(axis=1)
-    for i in np.argsort(levels):
-        triangle = triangles[i]
-        draw.polygon([(x+size/2, z+size/2) for x, _, z in triangle], fill=float(levels[i]))
-    buildings = np.maximum(np.asarray(roofs) - ground, 0.)
+    buildings = np.maximum(roof_heights(out, size, 1) - ground, 0.)
     surface = ground + buildings
     trees = np.fromfile(out/"trees.bin", "<i2").reshape(-1, 4)*.1
     for x, y, z, h in trees:

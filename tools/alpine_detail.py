@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageEnhance
 from scipy import interpolate, ndimage, spatial
 
 from .bake import CACHE, OUT, download
+from .daylight import roof_heights
 from .rio_surfaces import bleed
 
 
@@ -344,12 +345,12 @@ def verges():
 
 def canopy():
     # The ground's contact map cannot tell whether a crown rises out of
-    # a neighbour's shadow. Sweep a sun-facing ceiling over the LiDAR trees.
+    # a neighbour's shadow. Sweep over both LiDAR trees and village roofs.
     xz, y, _ = terrain()
     local = np.max(np.abs(xz),axis=1) < 1740
     surface = interpolate.LinearNDInterpolator(xz[local, ::-1], y[local])
     axis = np.arange(-1279, 1280, 2)
-    heights = surface(axis[:, None], axis[None, :])
+    heights = np.maximum(surface(axis[:, None], axis[None, :]), roof_heights(OUT, len(axis), 2))
     trees = np.fromfile(OUT/'trees.bin', '<i2').reshape(-1,4)*.1
     row, col = np.mgrid[-5:6, -5:6]
     for x, y, z, h in trees:
@@ -360,7 +361,7 @@ def canopy():
     for i in range(len(axis)-2, -1, -1):
         sun = (4*heights[:-1,i+1] + 5*heights[1:,i+1] - 22)/9
         heights[:-1,i] = np.maximum(heights[:-1,i], sun)
-    encoded = np.clip((heights-1040)/4+.5, 0, 255).astype('uint8')
+    encoded = np.clip((heights-900)*255/1200+.5, 0, 255).astype('uint8')
     Image.fromarray(encoded).save(OUT/'canopy.webp', lossless=True, method=6)
 
 

@@ -16,7 +16,7 @@ import numpy as np
 import requests
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage, interpolate, spatial
-from .daylight import alpine_meadow, bake_light, refine_ridges, refine_span, summit_detail
+from .daylight import alpine_meadow, bake_light, refine_ridges, refine_span, summit_detail, sunlight
 from .facades import build_atlas
 from .foliage import spruces
 
@@ -86,6 +86,33 @@ def summit_survey(points):
         atlas.paste(image, (left, top))
     atlas.save(OUT / "summits.webp", quality=91, method=5)
     return points
+
+
+def west_wall():
+    # The window looks across the valley all the way up. The regional
+    # panorama has 14 m texels on this slope; keep the paths and gullies.
+    height = mosaic("swissalti3d", "2025", 2630, 1157, 6, 8)
+    photo = mosaic("swissimage-dop10", "2024", 2630, 1157, 6, 8)
+    if not np.isfinite(height).all() or height.min() <= 0:
+        raise ValueError("Missing survey for the west wall")
+
+    # Separate the small ribs from the broad lighting in relief.webp.
+    dz, dx = np.gradient(height, 2.)
+    up = 1 / np.sqrt(1 + dx * dx + dz * dz)
+    exposure = (11 - 9 * dx - 5 * dz) * up / np.sqrt(227.)
+    direct = sunlight(height, 2.) * exposure.clip(0, 1)
+    facets = direct - ndimage.uniform_filter(direct, 19)
+    hollows = (height - ndimage.uniform_filter(height, 31)) * up
+    shape = .49 * facets + .17 * np.tanh(hollows / 3.)
+
+    # Open up the shadows in the original photo before relighting.
+    grey = np.asarray(Image.fromarray(photo).convert("L"), np.float32) / 255
+    soft = ndimage.gaussian_filter(grey, 2.)
+    gain = (1 + shape) * (1 + .44 * (grey - soft))
+    lift = .062 * (1 - np.clip(soft / .26, 0, 1)) ** 2
+    colour = photo.astype(np.float32) / 255 * gain[..., None] + lift[..., None]
+    wall = Image.fromarray(np.rint(colour.clip(0, 1) * 255).astype(np.uint8))
+    wall.resize((1536, 2048), Image.Resampling.LANCZOS).save(OUT / "west.webp", quality=87, method=6)
 
 
 def photo(level, step, size, east=0, south=0):
@@ -306,13 +333,19 @@ def forest(ground, built, mesh):
             top = np.asarray(image).reshape(500, 4, 500, 4).max(axis=(1, 3))
         canopy[500+j*500:1000+j*500, i*500:(i+1)*500] = top
 
-    each_tile(surface, np.ndindex(3, 2))
+    each_tile(surface, [*np.ndindex(3, 2), (0, 2), (1, 2)])
     height = ndimage.gaussian_filter(np.maximum(canopy-ground, 0), .65)
     peaks = (height == ndimage.maximum_filter(height, size=3)) & (height > 4) & (height < 45) & ~built
     j, i = np.where(peaks)
     rng = np.random.default_rng(7)
     x, z = i*2+1+2636000-E, j*2+1+N-1164000
     density = np.clip((1260 - np.hypot(x, z))/660, 0, 1)
+    # The far side of the village is still in front of the rider, even
+    # though it is a long way from midspan. Fade before the canopy map ends.
+    village = np.hypot(x+705, z-325)
+    rim = np.clip((1260 - np.maximum(abs(x), abs(z)))/140, 0, 1)
+    woodland = np.clip((1010-village)/650, 0, 1) * rim
+    density = np.maximum(density, woodland * (village > 105))
     # Thin trees near the alpine treeline; lidar also picks up cliff edges.
     density *= np.clip((2040 - ground[j, i])/170, 0, 1)
     keep = rng.random(len(i)) < density
@@ -321,9 +354,9 @@ def forest(ground, built, mesh):
 
 
 def seat_trees(trees, mesh):
-    # Triangulate in the same axis order as save_mesh. Swapping the axes
+    # Use the same decimetres and axis order as write_mesh. Swapping the axes
     # flips diagonals on regular tiles, enough to float trees on a cliff.
-    terrain = interpolate.LinearNDInterpolator(mesh[:, [1, 0]], mesh[:, 2])
+    terrain = interpolate.LinearNDInterpolator(mesh[:, [1, 0]], np.rint(mesh[:, 2]*10)*.1)
     trees[:, 1] = terrain(trees[:, [2, 0]]) - 1.2
     np.rint(trees * 10).astype("<i2").tofile(OUT / "trees.bin")
     print(f"Forest: {len(trees)} crowns")
@@ -404,6 +437,7 @@ if __name__ == "__main__":
     spruces()
     save_photo(photo(26, .5, 2560), "slope.webp", 2048)
     save_photo(photo(20, 10, 3584), "peaks.webp", 2560)
+    west_wall()
     sky()
     reflection(axis, heights)
     cliff()

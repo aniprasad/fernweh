@@ -33,6 +33,7 @@ export function village(
   atmosphere: string,
   relief: THREE.Texture,
   clouds: THREE.Texture,
+  canopy: THREE.Texture,
   time: THREE.IUniform<number>,
 ) {
   const raw = new Int16Array(buffer)
@@ -180,7 +181,7 @@ export function village(
 
     const approxArea = upArea > 1 ? upArea * 0.85 : spanX * spanZ * 0.65
     let arch: ArchId
-    if (approxArea > 290 || visibleH > 12.8 || Math.max(spanX, spanZ) > 23.5) arch = Arch.GrandHotel
+    if (approxArea > 465 || visibleH > 17.5 || Math.max(spanX, spanZ) > 34) arch = Arch.GrandHotel
     else if (approxArea < 46 || (visibleH < 5.2 && approxArea < 82)) arch = Arch.RusticBarn
     else if (h1 < 0.37) arch = Arch.DarkChalet
     else if (h1 < 0.70) arch = Arch.HoneyChalet
@@ -286,11 +287,12 @@ export function village(
     for (let pi = 0; pi < panels.length; pi++) {
       const p = panels[pi], tx = p.nz, tz = -p.nx
       const panelEave = Math.min(p.eaveL, p.eaveR)
-      if (p.isPrimary && arch !== Arch.RusticBarn && arch !== Arch.GrandHotel && p.width >= 5.8) {
+      const facingLift = p.nx * .887 - p.nz * .461
+      if ((p.isPrimary || facingLift > .54) && arch !== Arch.RusticBarn && p.width >= 5.8) {
         const clearH = panelEave - (yMin + 3.0)
         if (clearH >= floorH * 1.45) {
-          p.bal0 = hash13(bId, pi, 101) < 0.74
-          p.bal1 = clearH > floorH * 2.45 && hash13(bId, pi, 203) < 0.42
+          p.bal0 = hash13(bId, pi, 101) < (arch === Arch.GrandHotel ? .51 : .74)
+          p.bal1 = clearH > floorH * 2.45 && hash13(bId, pi, 203) < (p.bal0 ? .78 : .30)
           p.flowers = hash13(bId, pi, 307) < 0.40
         }
       }
@@ -408,7 +410,7 @@ export function village(
   geo.setAttribute('aProf', new THREE.Float32BufferAttribute(prof, 4))
 
   const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    uniforms: { chalets: { value: chalets }, relief: { value: relief }, clouds: { value: clouds }, time },
+    uniforms: { chalets: { value: chalets }, relief: { value: relief }, clouds: { value: clouds }, canopy: { value: canopy }, time },
     side: THREE.FrontSide,
     vertexShader: /* glsl */ `
       attribute vec3 aRoof;
@@ -482,7 +484,7 @@ export function village(
 
       vec3 shade(vec3 albedo, vec3 N, vec3 V, float sunVis, float ao, float dirSh, float specS, float specP, float met) {
         float ndl = max(0.0, dot(N, sunDirection));
-        vec3 sun = vec3(1.18, 1.11, 0.96) * ndl * sunVis * dirSh;
+        vec3 sun = vec3(1.12, 0.99, 0.78) * ndl * sunVis * dirSh;
         vec3 amb = mix(vec3(0.39, 0.37, 0.31), vec3(0.45, 0.56, 0.72), 0.5 + 0.5 * N.y) * (0.86 + 0.14 * sunVis) * ao;
         amb += vec3(0.07, 0.10, 0.14) * max(0.0, dot(N, normalize(vec3(-0.6, 0.2, -0.75)))) * ao;
         vec3 lit = albedo * (amb + sun);
@@ -504,6 +506,11 @@ export function village(
       void main() {
         vec3 N = normalize(vNormal), V = normalize(cameraPosition - world);
         float sunVis = sunVisibility(world);
+        // Step outside the building's own roof cell before testing whether
+        // a neighbouring roof or tree intercepts the morning light.
+        float outside = max(abs(world.x), abs(world.z));
+        float gap = canopyGap(world + 2.2*N + 4.*sunDirection);
+        sunVis *= 1. - .88*(1.-smoothstep(-3.,2.5,gap))*(1.-smoothstep(1190.,1270.,outside));
         vec2 dSpanX = dFdx(vSpan.xy), dSpanY = dFdy(vSpan.xy);
         vec2 dWallX = dFdx(vec2(vSpan.x, -world.y)), dWallY = dFdy(vec2(vSpan.x, -world.y));
         vec2 wallFW = max(abs(dWallX) + abs(dWallY), vec2(0.004));
@@ -552,7 +559,7 @@ export function village(
           }
           float slopeShift = (hash13(vec3(bId, pId, 91.0)) - 0.5) * 0.06;
           float macro = 0.92 + 0.16 * valueNoise(world.xz * 0.13 + vec2(bId * 0.37, 0.0));
-          vec3 albedo = clamp(tex * tint * (macro + slopeShift) * mix(0.88, 1.03, smoothstep(0.0, 0.25, vSpan.z)), vec3(0.04), vec3(0.88));
+          vec3 albedo = clamp(tex * tint * (macro + slopeShift) * mix(0.77, .95, smoothstep(0.0, 0.25, vSpan.z)), vec3(0.04), vec3(0.88));
           gl_FragColor = vec4(aerial(shade(albedo, N, V, sunVis, mix(0.88, 1.0, vSpan.z), 1.0, specS, specP, met)), 1.0);
           return;
         }
@@ -603,6 +610,9 @@ export function village(
           wallCol = inPlinth
             ? sampleTile(vec2(0.0, 1.0), wpPos / vec2(4.2, 3.0), dWallX / vec2(4.2, 3.0), dWallY / vec2(4.2, 3.0), false, false) * vec3(1.06, 1.04, 1.00)
             : sampleTile(hSub < 0.6 ? vec2(3.0, 2.0) : vec2(3.0, 0.0), wpPos / vec2(5.0, 3.2), dWallX / vec2(5.0, 3.2), dWallY / vec2(5.0, 3.2), false, false) * plasterTint(hTint, true);
+          if (inGable || (floorIdx == 0. && hSub < .42)) {
+            wallCol = sampleTile(vec2(1.,0.),wpPos/4.,dWallX/4.,dWallY/4.,false,false) * (.81+.31*hTint);
+          }
         } else if (arch > 1.5) {
           wallCol = inGable
             ? sampleTile(hSub < 0.55 ? vec2(1.0, 0.0) : vec2(0.0, 0.0), wpPos / vec2(4.2, 3.0), dWallX / vec2(4.2, 3.0), dWallY / vec2(4.2, 3.0), false, false)
@@ -629,7 +639,7 @@ export function village(
         float eaveDepth = (arch > 2.5 && arch < 3.5) ? 0.85 : 1.45;
         float eaveSunSh = mix(0.28, 1.0, smoothstep(0.04, eaveDepth, roofGap));
         float eaveAmbAO = mix(0.64, 1.0, smoothstep(0.0, eaveDepth * 1.15, roofGap));
-        float groundAO = mix(0.76, 1.0, smoothstep(yMin + 1.8, yMin + 6.0, world.y));
+        float groundAO = mix(0.55, 1.0, smoothstep(yMin + 2., yMin + 9., world.y));
 
         float margin = arch > 2.5 && arch < 3.5 ? 0.65 : (arch > 3.5 ? 0.85 : 0.74);
         float usable = panelW - 2.0 * margin;

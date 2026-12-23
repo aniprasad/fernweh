@@ -35,7 +35,7 @@ Your connection affects how quickly the [scenery downloads](docs/scenery.md#load
 
 On an **NVIDIA Quadro P620 at 1280 × 720**, the four default departures averaged **44–51 FPS in Preview** and **38–47 FPS during the guided walk to the cabin**. These are short samples from one PC, not full-trip benchmarks: 12 seconds per route and mode after a 3-second warm-up in headless Chromium 143. Integrated graphics haven't been measured.
 
-**If the ride stutters**, check that hardware acceleration is on and try a smaller browser window. New York, Rio and Tromsø can automatically lower the rendering resolution during slow stretches. Pause with **P** or open the camera with **C** to restore normal detail.
+**If the ride stutters**, check that hardware acceleration is on and try a smaller browser window. All four journeys can automatically lower the rendering resolution during slow stretches. Pause with **P** or open the camera with **C** to restore normal detail.
 
 ## Run locally
 

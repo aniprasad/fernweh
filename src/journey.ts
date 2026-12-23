@@ -59,7 +59,7 @@ export class Journey {
   private doorTime = 0
   private visit: 'boarding' | 'arrived' | 'exploring' = 'boarding'
   private path: Point[] = []
-  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay' | 'transfer' | 'summit' | 'fjord' | 'terrace'
+  private guideView?: 'board' | 'exit' | 'scope' | 'river' | 'bay' | 'transfer' | 'summit' | 'pass' | 'terrace'
   private telescopeRequested = false
 
   constructor(mode: Mode, route: Route = 'wengen', evening = false) {
@@ -81,13 +81,14 @@ export class Journey {
       this.yaw = -3.02
       this.pitch = -.154
     } else if (this.quick && route === 'tromso') {
-      this.guideView = 'fjord'
+      this.guideView = 'pass'
       this.x = .13
       this.z = -2.31
       this.yaw = .38
       this.pitch = this.aurora ? -.046 : -.15
     } else if (this.quick) {
       const city = route === 'nyc'
+      if (route === 'wengen') this.guideView = 'pass'
       this.x = city ? -1.36 : .14
       this.z = city ? -1.65 : -1.83
       this.yaw = city ? 1.15 : .37
@@ -391,18 +392,18 @@ export class Journey {
     // A guided passenger first sees the doors close, then the floor fall away.
     // Any manual look, walk or camera use cancels the turn for this departure.
     const boarding = this.guideView === 'board' && this.phase === 'moving' && !paused
-    if ((this.guideView === 'fjord' && !paused) || (boarding && this.route === 'tromso')) {
+    if ((this.guideView === 'pass' && !paused) || (boarding && (this.route === 'tromso' || this.route === 'wengen'))) {
       if (reducedMotion) this.cancelGuidedView()
+      else if (this.route === 'wengen') this.valleyView()
       else this.fjordView(this.seconds - this.duration / 2)
     } else if (boarding && this.route === 'rio') {
       if (reducedMotion) this.cancelGuidedView()
       else this.rioView()
     } else if (boarding && !reducedMotion) {
       const t = smooth(Math.min(1, this.seconds / 10))
-      const departure = this.route === 'nyc' ? .36 : -.21
-      const yaw = 2.21 * (1 - t) + departure * t
+      const yaw = 2.21 * (1 - t) + .36 * t
       this.yaw += limit(Math.atan2(Math.sin(yaw - this.yaw), Math.cos(yaw - this.yaw)), dt * 1.6)
-      this.pitch = -.05 - (this.route === 'nyc' ? .035 : .155) * t
+      this.pitch = -.05 - .035 * t
       if (t === 1 && Math.cos(yaw - this.yaw) > .999) this.cancelGuidedView()
     }
     if (this.guided && !paused) {
@@ -515,22 +516,44 @@ export class Journey {
 
   // The second car approaches uphill of the passenger, then drops out of
   // sight below the side window. On the way down it rises from the town.
-  private fjordView(pass: number) {
-    const leave = this.quick ? 1 : ease(this.seconds, 0, 12)
+  private passingWindow(pass: number) {
+    const swiss = this.route === 'wengen'
+    // The Swiss preview rides the opposite line to the walk-in journey.
+    const side = swiss && this.quick ? -1 : 1
     const t = this.ascending ? pass : -pass
-    const window = ease(t, -11, -3.9) * ease(t, 7.7, 2.43)
+    const window = ease(t, -11, -3.9) * ease(t, 7.7, swiss ? 3.4 : 2.43)
     const turn = ease(pass, -15, -2.4) * ease(pass, 13, 2.4)
     // Lean past the door stile as the other car sweeps through the pane.
-    const lean = Math.tanh(.78 * t)
-    const follow = -1.69 + .84 * Math.tanh(1.01 * (t-.13))
-    const down = -.042 - .38 * Math.tanh(t*1.08)
+    const lean = (swiss ? .56 : .364) * Math.tanh(.78 * t)
+    const follow = swiss ? -1.66 + 1.12 * Math.tanh(.89 * (t-.1)) : -1.69 + .84 * Math.tanh(1.01 * (t-.13))
+    const down = swiss ? -.06 - .49 * Math.tanh(t*1.12) : -.042 - .38 * Math.tanh(t*1.08)
+    this.x += (side*1.5 - this.x) * window
+    this.z += (-1.79 + lean - this.z) * window
+    this.yaw += (side*follow - this.yaw) * turn
+    this.pitch += (down - this.pitch) * turn
+  }
+
+  private valleyView() {
+    const outside = ease(this.seconds, 0, 10) * ease(this.duration - this.seconds, 0, 10)
+    const climb = this.ascending ? this.seconds : this.duration - this.seconds
+    const roofs = ease(climb, 10, 30) * ease(climb, 85, 40)
+    const valley = ease(climb, 25, 95)
+    const ridge = ease(climb, 213, 278)
+    this.x = this.quick ? .14 : .08
+    this.z = this.quick ? -1.83 : -1.79
+    this.yaw = this.quick ? .37 : 2.21 + outside * (-2.42 + .64 * valley - .31 * ridge)
+    this.pitch = this.quick ? -.18 : -.05 + outside * (-.155 - .135 * roofs + .07 * valley - .12 * ridge)
+    this.passingWindow(this.seconds - this.duration / 2)
+  }
+
+  private fjordView(pass: number) {
+    const leave = this.quick ? 1 : ease(this.seconds, 0, 12)
     const roofs = this.quick ? 0 : ease(this.seconds, 9, 26) * ease(this.seconds, 82, 38)
-    const yaw = 2.21 - 1.83 * leave - .41 * roofs - .265 * ease(pass, 12, 27)
-    const pitch = -.05 + (this.aurora ? .004 : -.10) * leave - (this.ascending ? .185 : .068) * roofs
-    this.x = .08 + .05 * leave + 1.37 * window
-    this.z = -2.23 - .08 * leave + (.52 + .364 * lean) * window
-    this.yaw = yaw + (follow - yaw) * turn
-    this.pitch = pitch + (down - pitch) * turn
+    this.x = .08 + .05 * leave
+    this.z = -2.23 - .08 * leave
+    this.yaw = 2.21 - 1.83 * leave - .41 * roofs - .265 * ease(pass, 12, 27)
+    this.pitch = -.05 + (this.aurora ? .004 : -.10) * leave - (this.ascending ? .185 : .068) * roofs
+    this.passingWindow(pass)
     if (pass >= 27) this.cancelGuidedView()
   }
 

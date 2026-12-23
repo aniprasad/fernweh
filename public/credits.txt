@@ -23,7 +23,8 @@ for the station footprints. Relief and light fields use the terrain mesh.
 https://www.swisstopo.admin.ch/en/height-model-swissalti3d
 https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1/layer.json
 SWISSIMAGE: resampled and relit. Used for terrain, roof colours, visible
-summit detail, footpaths and the layout of the village recreation ground.
+summit detail, the west wall of the Lauterbrunnen valley, footpaths and
+the layout of the village recreation ground.
 https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10
 swissBUILDINGS3D 2.0: reduced building meshes with interpreted facades.
 https://www.swisstopo.admin.ch/en/landscape-model-swissbuildings3d-2-0
@@ -107,6 +108,18 @@ Charlotte Baglioni: Grass Ground and Pebble Embedded Pavement.
 https://polyhaven.com/a/grass_ground
 https://polyhaven.com/a/pebble_embedded_pavement
 Rico Cilliers: Shrub 03. https://polyhaven.com/a/shrub_03
+
+WENGEN CABIN
+
+The interior fittings, route plate and altitude displays are an artistic
+interpretation of the Wengen cabin. The wood finish reuses the CC0 Oak
+Wood Planks scan credited above.
+
+The cabin model uses the meshoptimizer 0.22 decoder bundled with Three.js.
+https://github.com/zeux/meshoptimizer/tree/v0.22
+Copyright (c) 2016-2024 Arseny Kapoulkine
+The MIT permission notice and warranty disclaimer below also apply to
+this decoder under the preceding copyright notice.
 
 VISITORS
 
